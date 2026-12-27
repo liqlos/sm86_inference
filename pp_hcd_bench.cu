@@ -71,7 +71,29 @@ static void launch(int mode, const uint4* q, const bf16* s, float* r, const floa
     constexpr int threads = 32 * (HCD_ROWS / 16);
     if (mode == 0) k_hcd_pf1<UPD><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
     else if (mode == 1) sm86_hcd_warp<UPD, 1><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
-    else sm86_hcd_warp<UPD, 2><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 2) sm86_hcd_warp<UPD, 2><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 3) sm86_hcd_warp<UPD, 2, 1><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 4) sm86_hcd_warp<UPD, 2, 2><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 5) sm86_hcd_warp<UPD, 2, 3><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 6) sm86_hcd_warp<UPD, 2, 4><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 7) sm86_hcd_warp<UPD, 2, 5><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 8) sm86_hcd_warp<UPD, 2, 6><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 9) sm86_hcd_warp<UPD, 2, 7><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 10) sm86_hcd_warp<UPD, 2, 8><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 11) sm86_hcd_warp<UPD, 2, 16><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 12) sm86_hcd_warp<UPD, 2, 24><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 13) sm86_hcd_warp<UPD, 2, 32><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 14) sm86_hcd_warp<UPD, 2, 40><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 15) sm86_hcd_warp<UPD, 2, 48><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 16) sm86_hcd_warp<UPD, 2, 56><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 17) sm86_hcd_warp<UPD, 2, 64><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 18) sm86_hcd_warp<UPD, 2, 72><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 19) sm86_hcd_warp<UPD, 2, 80><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 20) sm86_hcd_warp<UPD, 2, 88><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 21) sm86_hcd_warp<UPD, 2, 96><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 22) sm86_hcd_warp<UPD, 2, 104><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 23) sm86_hcd_warp<UPD, 2, 112><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 24) sm86_hcd_warp<UPD, 2, 120><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
     check(cudaGetLastError());
 }
 
@@ -80,7 +102,7 @@ int main(int argc, char** argv) {
     int selected = argc > 2 ? atoi(argv[2]) : -1;
     int upd = argc > 3 ? atoi(argv[3]) : 1;
     bool profile = getenv("PROFILE") && atoi(getenv("PROFILE"));
-    if (m < 1 || m > 65536 || selected < -1 || selected > 2 || upd < 0 || upd > 1 || (profile && selected < 0)) return 2;
+    if (m < 1 || m > 65536 || selected < -1 || selected > 24 || upd < 0 || upd > 1 || (profile && selected < 0)) return 2;
     size_t nr = (size_t)m * RW, ny = (size_t)m * H, ni = (size_t)m * HC;
     size_t nu = (size_t)m * HC * HCD_ROWS;
     auto q = alloc<uint4>((size_t)(HCD_ROWS / 16) * (RW / 32) * 32);
@@ -113,7 +135,9 @@ int main(int argc, char** argv) {
     run(0, r0, u0, ss0);
     check(cudaDeviceSynchronize());
     std::vector<int> modes;
-    if (selected < 0) modes = {0, 1, 2};
+    if (selected < 0) {
+        for (int i = 0; i <= 24; ++i) modes.push_back(i);
+    }
     else modes = {selected};
     for (int mode : modes) {
         reset(r1, u1, ss1);

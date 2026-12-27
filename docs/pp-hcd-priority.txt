@@ -1,0 +1,150 @@
+parity m=4096 upd=1 mode=0 mismatched_words=0
+parity m=4096 upd=1 mode=1 mismatched_words=0
+parity m=4096 upd=1 mode=2 mismatched_words=0
+parity m=4096 upd=1 mode=3 mismatched_words=0
+parity m=4096 upd=1 mode=4 mismatched_words=0
+parity m=4096 upd=1 mode=5 mismatched_words=0
+parity m=4096 upd=1 mode=6 mismatched_words=0
+parity m=4096 upd=1 mode=7 mismatched_words=0
+parity m=4096 upd=1 mode=8 mismatched_words=0
+parity m=4096 upd=1 mode=9 mismatched_words=0
+parity m=4096 upd=1 mode=10 mismatched_words=0
+parity m=4096 upd=1 mode=11 mismatched_words=0
+parity m=4096 upd=1 mode=12 mismatched_words=0
+parity m=4096 upd=1 mode=13 mismatched_words=0
+parity m=4096 upd=1 mode=14 mismatched_words=0
+parity m=4096 upd=1 mode=15 mismatched_words=0
+parity m=4096 upd=1 mode=16 mismatched_words=0
+parity m=4096 upd=1 mode=17 mismatched_words=0
+parity m=4096 upd=1 mode=18 mismatched_words=0
+parity m=4096 upd=1 mode=19 mismatched_words=0
+parity m=4096 upd=1 mode=20 mismatched_words=0
+parity m=4096 upd=1 mode=21 mismatched_words=0
+parity m=4096 upd=1 mode=22 mismatched_words=0
+parity m=4096 upd=1 mode=23 mismatched_words=0
+parity m=4096 upd=1 mode=24 mismatched_words=0
+timing m=4096 upd=1 mode=9 n=21 us_q25=506.470 us_median=506.778 us_q75=507.085
+timing m=4096 upd=1 mode=7 n=21 us_q25=506.368 us_median=506.675 us_q75=507.187
+timing m=4096 upd=1 mode=12 n=21 us_q25=485.171 us_median=485.786 us_q75=486.707
+timing m=4096 upd=1 mode=6 n=21 us_q25=487.629 us_median=487.834 us_q75=488.243
+timing m=4096 upd=1 mode=13 n=21 us_q25=538.726 us_median=539.750 us_q75=540.774
+timing m=4096 upd=1 mode=21 n=21 us_q25=573.952 us_median=575.283 us_q75=576.922
+timing m=4096 upd=1 mode=1 n=21 us_q25=528.691 us_median=529.101 us_q75=529.408
+timing m=4096 upd=1 mode=5 n=21 us_q25=506.266 us_median=506.573 us_q75=506.982
+timing m=4096 upd=1 mode=19 n=21 us_q25=482.509 us_median=483.021 us_q75=483.533
+timing m=4096 upd=1 mode=11 n=21 us_q25=480.666 us_median=481.075 us_q75=481.485
+timing m=4096 upd=1 mode=24 n=21 us_q25=567.910 us_median=569.037 us_q75=570.470
+timing m=4096 upd=1 mode=15 n=21 us_q25=522.445 us_median=523.059 us_q75=525.005
+timing m=4096 upd=1 mode=14 n=21 us_q25=551.424 us_median=552.243 us_q75=553.779
+timing m=4096 upd=1 mode=16 n=21 us_q25=540.058 us_median=540.672 us_q75=541.594
+timing m=4096 upd=1 mode=23 n=21 us_q25=545.690 us_median=547.123 us_q75=547.738
+timing m=4096 upd=1 mode=0 n=21 us_q25=489.472 us_median=489.882 us_q75=490.394
+timing m=4096 upd=1 mode=18 n=21 us_q25=492.442 us_median=493.466 us_q75=494.694
+timing m=4096 upd=1 mode=20 n=21 us_q25=487.424 us_median=488.346 us_q75=488.960
+timing m=4096 upd=1 mode=17 n=21 us_q25=485.376 us_median=486.195 us_q75=486.912
+timing m=4096 upd=1 mode=3 n=21 us_q25=505.958 us_median=506.573 us_q75=507.290
+timing m=4096 upd=1 mode=22 n=21 us_q25=612.864 us_median=614.195 us_q75=614.810
+timing m=4096 upd=1 mode=10 n=21 us_q25=492.032 us_median=493.363 us_q75=497.254
+timing m=4096 upd=1 mode=8 n=21 us_q25=487.629 us_median=488.038 us_q75=488.550
+timing m=4096 upd=1 mode=4 n=21 us_q25=486.810 us_median=487.526 us_q75=488.243
+timing m=4096 upd=1 mode=2 n=21 us_q25=1156.915 us_median=1159.578 us_q75=1160.294
+parity m=993 upd=1 mode=0 mismatched_words=0
+parity m=993 upd=1 mode=1 mismatched_words=0
+parity m=993 upd=1 mode=2 mismatched_words=0
+parity m=993 upd=1 mode=3 mismatched_words=0
+parity m=993 upd=1 mode=4 mismatched_words=0
+parity m=993 upd=1 mode=5 mismatched_words=0
+parity m=993 upd=1 mode=6 mismatched_words=0
+parity m=993 upd=1 mode=7 mismatched_words=0
+parity m=993 upd=1 mode=8 mismatched_words=0
+parity m=993 upd=1 mode=9 mismatched_words=0
+parity m=993 upd=1 mode=10 mismatched_words=0
+parity m=993 upd=1 mode=11 mismatched_words=0
+parity m=993 upd=1 mode=12 mismatched_words=0
+parity m=993 upd=1 mode=13 mismatched_words=0
+parity m=993 upd=1 mode=14 mismatched_words=0
+parity m=993 upd=1 mode=15 mismatched_words=0
+parity m=993 upd=1 mode=16 mismatched_words=0
+parity m=993 upd=1 mode=17 mismatched_words=0
+parity m=993 upd=1 mode=18 mismatched_words=0
+parity m=993 upd=1 mode=19 mismatched_words=0
+parity m=993 upd=1 mode=20 mismatched_words=0
+parity m=993 upd=1 mode=21 mismatched_words=0
+parity m=993 upd=1 mode=22 mismatched_words=0
+parity m=993 upd=1 mode=23 mismatched_words=0
+parity m=993 upd=1 mode=24 mismatched_words=0
+timing m=993 upd=1 mode=9 n=21 us_q25=146.637 us_median=147.251 us_q75=147.763
+timing m=993 upd=1 mode=7 n=21 us_q25=146.944 us_median=147.149 us_q75=147.866
+timing m=993 upd=1 mode=12 n=21 us_q25=140.288 us_median=140.595 us_q75=140.800
+timing m=993 upd=1 mode=6 n=21 us_q25=142.643 us_median=143.053 us_q75=143.565
+timing m=993 upd=1 mode=13 n=21 us_q25=144.589 us_median=145.101 us_q75=145.715
+timing m=993 upd=1 mode=21 n=21 us_q25=154.522 us_median=154.726 us_q75=155.034
+timing m=993 upd=1 mode=1 n=21 us_q25=163.021 us_median=163.328 us_q75=163.840
+timing m=993 upd=1 mode=5 n=21 us_q25=146.637 us_median=146.944 us_q75=147.456
+timing m=993 upd=1 mode=19 n=21 us_q25=141.926 us_median=142.336 us_q75=142.541
+timing m=993 upd=1 mode=11 n=21 us_q25=139.674 us_median=140.083 us_q75=140.288
+timing m=993 upd=1 mode=24 n=21 us_q25=154.317 us_median=154.419 us_q75=154.726
+timing m=993 upd=1 mode=15 n=21 us_q25=142.541 us_median=142.950 us_q75=143.053
+timing m=993 upd=1 mode=14 n=21 us_q25=144.794 us_median=145.101 us_q75=145.408
+timing m=993 upd=1 mode=16 n=21 us_q25=143.974 us_median=144.077 us_q75=144.384
+timing m=993 upd=1 mode=23 n=21 us_q25=152.064 us_median=152.371 us_q75=152.474
+timing m=993 upd=1 mode=0 n=21 us_q25=143.565 us_median=143.872 us_q75=144.179
+timing m=993 upd=1 mode=18 n=21 us_q25=143.565 us_median=143.974 us_q75=144.077
+timing m=993 upd=1 mode=20 n=21 us_q25=142.336 us_median=142.746 us_q75=143.258
+timing m=993 upd=1 mode=17 n=21 us_q25=144.896 us_median=145.101 us_q75=145.408
+timing m=993 upd=1 mode=3 n=21 us_q25=146.637 us_median=147.149 us_q75=147.661
+timing m=993 upd=1 mode=22 n=21 us_q25=163.021 us_median=163.430 us_q75=163.533
+timing m=993 upd=1 mode=10 n=21 us_q25=142.541 us_median=143.053 us_q75=143.258
+timing m=993 upd=1 mode=8 n=21 us_q25=142.950 us_median=143.155 us_q75=143.565
+timing m=993 upd=1 mode=4 n=21 us_q25=142.643 us_median=143.155 us_q75=143.565
+timing m=993 upd=1 mode=2 n=21 us_q25=261.018 us_median=261.222 us_q75=261.837
+parity m=2048 upd=0 mode=0 mismatched_words=0
+parity m=2048 upd=0 mode=1 mismatched_words=0
+parity m=2048 upd=0 mode=2 mismatched_words=0
+parity m=2048 upd=0 mode=3 mismatched_words=0
+parity m=2048 upd=0 mode=4 mismatched_words=0
+parity m=2048 upd=0 mode=5 mismatched_words=0
+parity m=2048 upd=0 mode=6 mismatched_words=0
+parity m=2048 upd=0 mode=7 mismatched_words=0
+parity m=2048 upd=0 mode=8 mismatched_words=0
+parity m=2048 upd=0 mode=9 mismatched_words=0
+parity m=2048 upd=0 mode=10 mismatched_words=0
+parity m=2048 upd=0 mode=11 mismatched_words=0
+parity m=2048 upd=0 mode=12 mismatched_words=0
+parity m=2048 upd=0 mode=13 mismatched_words=0
+parity m=2048 upd=0 mode=14 mismatched_words=0
+parity m=2048 upd=0 mode=15 mismatched_words=0
+parity m=2048 upd=0 mode=16 mismatched_words=0
+parity m=2048 upd=0 mode=17 mismatched_words=0
+parity m=2048 upd=0 mode=18 mismatched_words=0
+parity m=2048 upd=0 mode=19 mismatched_words=0
+parity m=2048 upd=0 mode=20 mismatched_words=0
+parity m=2048 upd=0 mode=21 mismatched_words=0
+parity m=2048 upd=0 mode=22 mismatched_words=0
+parity m=2048 upd=0 mode=23 mismatched_words=0
+parity m=2048 upd=0 mode=24 mismatched_words=0
+timing m=2048 upd=0 mode=9 n=21 us_q25=190.054 us_median=192.307 us_q75=193.536
+timing m=2048 upd=0 mode=7 n=21 us_q25=190.669 us_median=191.283 us_q75=193.126
+timing m=2048 upd=0 mode=12 n=21 us_q25=179.405 us_median=179.712 us_q75=180.122
+timing m=2048 upd=0 mode=6 n=21 us_q25=187.392 us_median=187.904 us_q75=188.211
+timing m=2048 upd=0 mode=13 n=21 us_q25=175.002 us_median=176.435 us_q75=177.869
+timing m=2048 upd=0 mode=21 n=21 us_q25=178.790 us_median=180.019 us_q75=180.838
+timing m=2048 upd=0 mode=1 n=21 us_q25=198.758 us_median=199.782 us_q75=200.909
+timing m=2048 upd=0 mode=5 n=21 us_q25=190.157 us_median=191.488 us_q75=192.512
+timing m=2048 upd=0 mode=19 n=21 us_q25=177.971 us_median=178.483 us_q75=178.893
+timing m=2048 upd=0 mode=11 n=21 us_q25=179.610 us_median=180.019 us_q75=180.122
+timing m=2048 upd=0 mode=24 n=21 us_q25=170.189 us_median=170.394 us_q75=170.906
+timing m=2048 upd=0 mode=15 n=21 us_q25=170.701 us_median=171.315 us_q75=171.725
+timing m=2048 upd=0 mode=14 n=21 us_q25=170.086 us_median=170.394 us_q75=171.110
+timing m=2048 upd=0 mode=16 n=21 us_q25=171.110 us_median=171.520 us_q75=172.134
+timing m=2048 upd=0 mode=23 n=21 us_q25=171.315 us_median=171.930 us_q75=172.339
+timing m=2048 upd=0 mode=0 n=21 us_q25=187.699 us_median=188.211 us_q75=188.518
+timing m=2048 upd=0 mode=18 n=21 us_q25=182.579 us_median=182.886 us_q75=183.091
+timing m=2048 upd=0 mode=20 n=21 us_q25=177.766 us_median=178.176 us_q75=178.688
+timing m=2048 upd=0 mode=17 n=21 us_q25=185.037 us_median=185.549 us_q75=185.754
+timing m=2048 upd=0 mode=3 n=21 us_q25=188.723 us_median=190.054 us_q75=192.000
+timing m=2048 upd=0 mode=22 n=21 us_q25=174.490 us_median=175.002 us_q75=175.616
+timing m=2048 upd=0 mode=10 n=21 us_q25=184.218 us_median=184.422 us_q75=184.832
+timing m=2048 upd=0 mode=8 n=21 us_q25=187.290 us_median=187.802 us_q75=188.211
+timing m=2048 upd=0 mode=4 n=21 us_q25=186.982 us_median=187.290 us_q75=187.802
+timing m=2048 upd=0 mode=2 n=21 us_q25=189.235 us_median=190.054 us_q75=190.771

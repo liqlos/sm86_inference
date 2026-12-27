@@ -1,0 +1,3 @@
+{"arm": "stock", "batch": 1, "block": 0, "steps": 4, "warm": 4, "context": 139264, "audit": 2, "nbytes": 188117600, "tensors": 5176, "tokens": "reference"}
+{"arm": "inp8+hu7+rt15+dn31+side143+att4+rec8+hd81+gu20+out22+mid13+sh6+idx21+ix3+ab1+patt8+rows4+pgu8+pdn2+pjobs5+pidx10+phu5", "batch": 1, "block": 0, "steps": 4, "warm": 4, "context": 139264, "audit": 2, "nbytes": 188117600, "tensors": 5176, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side143+att4+rec8+hd90+gu20+out22+mid13+sh6+idx21+ix3+ab1+patt8+rows4+pgu8+pdn2+pjobs5+pidx10+phu5", "batch": 1, "block": 0, "steps": 4, "warm": 4, "context": 139264, "audit": 2, "nbytes": 188117600, "tensors": 5176, "tokens": "equal"}

@@ -15,6 +15,14 @@ struct Arm {
 };
 
 static Arm arm{};
+
+static int sm86_idx_rows(const Plan& p, int normal) {
+    static const int rows = env_int("FLASH_SM86_IDX_ROWS", 0);
+    CHECK(!rows || rows == 128 || rows == 256, "sm86 index rows must be 0, 128 or 256");
+    return rows && p.ngpu == 1 ? std::min(rows, normal) : normal;
+}
+void sm86_lane_down(int, const HcW&, const float*, float*, const float*, const float*, float*, float*, cudaStream_t);
+void sm86_lane_mix(int, const HcW&, const float*, bf16*, __half*, float*, const float*, cudaStream_t, __half*, float*, __half*);
 static std::map<std::pair<int, long long>, long long> pp_keys;
 static __device__ unsigned long long pp_words[16];
 
