@@ -46,6 +46,8 @@ python3 opencode/parallel_report.py results/opencode/parallel-{native,fast}{0,1,
 
 ## Навигация
 
+[Короткая инструкция для агентов](AGENTS.md) указывает, что прочитать перед работой и как найти уже проверенные гипотезы.
+
 - [Методика и карта кода](docs/METHOD.md) — профилировщики, SASS, проверка точности, MTP и память.
 - [Сборка и replay 2.7.1](docs/QENGINE-271.md) и [серверный эксперимент с MTP](docs/OPENCODE-MTP.md) используют разные конфигурации.
 - [План дальнейшей работы](ROADMAP.md) — переключение ядер, pipeline parallelism, Muse Glimmer и NemoChonk Nano.
