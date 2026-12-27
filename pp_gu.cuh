@@ -125,6 +125,13 @@ inline void sm86_prefill_gate(int mode, int blocks, const PfJob* jobs, const int
     else if (mode == 34) run.template operator()<27,0,true>();
 #endif
 #ifdef SM86_GATE_PROBE
+    else if (mode == 39) run.template operator()<39,0,true>();
+    else if (mode == 40) run.template operator()<40,0,true>();
+    else if (mode == 41) run.template operator()<41,0,true>();
+    else if (mode == 42) run.template operator()<42,0,true>();
+    else if (mode == 43) run.template operator()<43,0,true>();
+    else if (mode == 44) run.template operator()<44,0,true>();
+    else if (mode == 45) run.template operator()<45,0,true>();
     else if (mode == 26) run.template operator()<26>();
     else if (mode == 28) run.template operator()<28>();
     else if (mode == 29) run.template operator()<29>();

@@ -11,6 +11,7 @@ namespace flash {
 
 static constexpr int Layers = 12;
 #include "moe_grid.cuh"
+#include "gu_one.cuh"
 
 static __global__ void init_gate(MoeJob* jobs, uint4* gw, float* jw, __half* input) {
     const int j = blockIdx.x, t = threadIdx.x;
@@ -127,6 +128,27 @@ static void bench_dn(int m, int nj, const std::vector<int>& variants) {
         if (mode == 0 || mode == 4) {
             sm86_gate_up(0, mode ? 20 : 16, nj, j, c, w, x, a, m, st);
             sm86_down(31, j, c, a, o, m, st);
+        } else if (mode >= 16) {
+            switch (mode) {
+                case 16: sm86_gu_one<0,8,false><<<516,128,0,st>>>(j,w,x,a); break;
+                case 17: sm86_gu_one<1,8,false><<<516,128,0,st>>>(j,w,x,a); break;
+                case 18: sm86_gu_one<2,8,false><<<516,128,0,st>>>(j,w,x,a); break;
+                case 19: sm86_gu_one<0,6,true><<<516,128,0,st>>>(j,w,x,a); break;
+                case 20: sm86_gu_one<1,6,true><<<516,128,0,st>>>(j,w,x,a); break;
+                case 21: sm86_gu_one<2,6,true><<<516,128,0,st>>>(j,w,x,a); break;
+                case 22: sm86_gu_one<1,6,false><<<516,128,0,st>>>(j,w,x,a); break;
+                case 23: sm86_gu_one<1,5,false><<<516,128,0,st>>>(j,w,x,a); break;
+                case 24: sm86_gu_one<2,5,true><<<516,128,0,st>>>(j,w,x,a); break;
+                case 25: sm86_gu_one<2,8,false,2><<<516,128,0,st>>>(j,w,x,a); break;
+                case 26: sm86_gu_one<2,8,false,0><<<516,128,0,st>>>(j,w,x,a); break;
+                case 27: sm86_gu_one<2,8,false,3,1><<<516,128,0,st>>>(j,w,x,a); break;
+                case 28: sm86_gu_one<2,8,false,3,2><<<516,128,0,st>>>(j,w,x,a); break;
+                case 29: sm86_gu_one<2,8,false,3,4><<<516,128,0,st>>>(j,w,x,a); break;
+                case 30: sm86_gu_one<2,6,false,3,4><<<516,128,0,st>>>(j,w,x,a); break;
+                case 31: sm86_gu_one<2,4,true,3,2><<<516,128,0,st>>>(j,w,x,a); break;
+                default: std::abort();
+            }
+            sm86_down(31, j, c, a, o, m, st);
         } else if (mode >= 5) {
             auto lut = [&]<int Copies>() {
                 sm86_gate_groups<true,3,6,true,true,Copies><<<516,128,0,st>>>(paired + l * nj, c, w, x, a, m);
@@ -155,6 +177,7 @@ static void bench_dn(int m, int nj, const std::vector<int>& variants) {
     std::vector<cudaGraphExec_t> graphs(n);
     std::vector<int> order(n);
     std::vector<unsigned> gold(output), actual(output);
+    std::vector<unsigned short> gold_gu(jobs_count * GRP), got_gu(gold_gu.size());
     std::vector<std::vector<float>> results(n);
     for (int j = 0; j < n; ++j) {
         order[j] = j;
@@ -166,9 +189,13 @@ static void bench_dn(int m, int nj, const std::vector<int>& variants) {
         CUDA_CHECK(cudaGraphInstantiate(&graphs[j], g, 0));
         CUDA_CHECK(cudaGraphDestroy(g));
         CUDA_CHECK(cudaMemsetAsync(out, 255, output * sizeof(float), st));
+        CUDA_CHECK(cudaMemsetAsync(act, j ? 0x51 : 0x69, jobs_count * MAXM * GRP * 2, st));
         CUDA_CHECK(cudaGraphLaunch(graphs[j], st));
         CUDA_CHECK(cudaStreamSynchronize(st));
         CUDA_CHECK(cudaMemcpy(actual.data(), out, output * sizeof(float), cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy2D(got_gu.data(), GRP * 2, act, MAXM * GRP * 2, GRP * 2, jobs_count, cudaMemcpyDeviceToHost));
+        if (j == 0) gold_gu = got_gu;
+        CHECK(gold_gu == got_gu, "gate output mismatch at mode %d", variants[j]);
         if (j == 0) {
             gold = actual;
             CHECK(std::count(gold.begin(), gold.end(), 0u) < output / 8, "trivial down input");

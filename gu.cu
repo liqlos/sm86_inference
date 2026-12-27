@@ -7,7 +7,7 @@ namespace flash {
 
 static __device__ float shared_gate[8 * INTER];
 
-template<bool Shared, bool Stream, int Copies = 0, bool Linear = false>
+template<bool Shared, bool Stream, int Copies = 0, bool Linear = false, int Unroll = 8>
 static __device__ __forceinline__ void gate_up(float a[4], const uint4* q, const __half* s,
                                                 const __half* x, int row, int m) {
     const int lane = threadIdx.x % 32, warp = (threadIdx.x / 32) & 3, g = lane / 4;
@@ -62,7 +62,7 @@ static __device__ __forceinline__ void gate_up(float a[4], const uint4* q, const
         lut = pairs + (lane & (Copies - 1));
         __syncthreads();
     }
-#pragma unroll
+#pragma unroll Unroll
     for (int c = 0; c < 8; ++c) {
         const uint4 b0 = b[8 * c], b1 = b[8 * c + 1];
         unsigned h[2] = {};
