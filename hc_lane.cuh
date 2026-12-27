@@ -98,7 +98,8 @@ static __device__ __forceinline__ void hc_lane_body(const uint4* __restrict__ q,
     if (y && tid < H / 4) reinterpret_cast<float4*>(y)[tid] = make_float4(0,0,0,0);
     if constexpr (!(Mode & 16)) params();
     if constexpr (Mode & 64) fetch.template operator()<first,8>();
-    __syncthreads();
+    if constexpr (Mode & 2048) asm volatile("bar.sync 6, 256;" ::: "memory");
+    else __syncthreads();
     if (tn >= Count) return;
     float acc[2] = {};
 #pragma unroll

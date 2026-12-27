@@ -111,7 +111,8 @@ static __device__ __forceinline__ void hc_band_body(const uint4* __restrict__ q,
             p[wi * HCD_ROWS + tile * 16 + g + 8] = a8;
         }
     }
-    __syncthreads();
+    if constexpr (Hint & 2048) asm volatile("bar.sync 5, 256;" ::: "memory");
+    else __syncthreads();
     if (threadIdx.x < 16) {
         float acc = 0.f;
 #pragma unroll

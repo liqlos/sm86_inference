@@ -3,6 +3,7 @@
 namespace flash {
 #include "hc_split.cuh"
 #include "hc_relay.cuh"
+#include "hc_partition.cuh"
 }
 #include <algorithm>
 #include <cstdio>
@@ -144,6 +145,8 @@ int hc_experiment(int argc, char** argv) {
                     sm86_multi_up(mode,w,cap->dst,cap->x,cap->xh,cap->y,cap->rinv,a,cap->packed,nullptr,0,cap->inj,hh,m);
             } else if (mode >= 101 && mode <= 108) {
                 sm86_hc_relay(mode,w,R,cap->dst,cap->y,cap->inj,cap->rinv,pp,hh,cap->x,cap->xh,cap->packed,true,a);
+            } else if (mode >= 154) {
+                hc_partition_run(mode,w,R,cap->dst,cap->y,cap->inj,cap->rinv,pp,hh,cap->x,cap->xh,cap->packed,a);
             } else if (mode >= 133) {
                 auto launch = [&]<int W,int D,int U>() {
                     const auto& hd = D & 512 ? compact[i] : w;

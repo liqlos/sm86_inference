@@ -1,3 +1,4 @@
+template<bool Partition = false>
 static __device__ __forceinline__ void hc_grid_norm(int b, const float* R, const float* y,
         const float* inj, float* rinv, float* dst) {
     const int t = threadIdx.x;
@@ -24,7 +25,8 @@ static __device__ __forceinline__ void hc_grid_norm(int b, const float* R, const
         partial[t / 32] = ss[0];
         partial[t / 32 + 8] = ss[1];
     }
-    __syncthreads();
+    if constexpr (Partition) asm volatile("bar.sync 5, 256;" ::: "memory");
+    else __syncthreads();
     if (!t) {
         float sum = 0.f;
 #pragma unroll
