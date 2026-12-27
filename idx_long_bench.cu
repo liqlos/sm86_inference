@@ -30,11 +30,11 @@ static unsigned test_word(int kind, int i, int n, unsigned& state) {
     }
 }
 
+template<int Batch>
 static bool check_case(int mode, bool prefill, int stride, int kind, int start,
                        const std::vector<unsigned>& words, const int* lengths,
                        const std::vector<int>& expected, const int* ref,
                        float* score, int* pos, int* ids, int* counts, unsigned* seq) {
-    constexpr int Batch = 8;
     const size_t bytes = words.size() * sizeof(unsigned);
     CUDA_CHECK(cudaMemcpy(score, words.data(), bytes, cudaMemcpyHostToDevice));
     CUDA_CHECK(cudaMemcpy(pos, lengths, Batch * sizeof(int), cudaMemcpyHostToDevice));
@@ -60,8 +60,8 @@ static bool check_case(int mode, bool prefill, int stride, int kind, int start,
     return true;
 }
 
+template<int Batch>
 static bool correctness(const std::vector<int>& modes) {
-    constexpr int Batch = 8;
     constexpr int MaxStride = 131072;
     float* score;
     int *pos, *ids, *counts;
@@ -79,9 +79,9 @@ static bool correctness(const std::vector<int>& modes) {
             for (int start = 0; start < (prefill ? 3 : 1); ++start) {
                 int lengths[Batch], ref[Batch];
                 for (int r = 0; r < Batch; ++r) {
-                    const int sizes[Batch] = {1, 512, 513, stride - 1, stride - 63, stride / 2 + 1, stride, stride};
+                    const int sizes[] = {1, 512, 513, stride - 1, stride - 63, stride / 2 + 1, stride, stride};
                     lengths[r] = prefill ? (start == 0 ? 512 * 4 - 2 :
-                                             start == 1 ? (stride - 2) * 4 : stride * 2) : sizes[r] * 4 - 1;
+                                             start == 1 ? (stride - Batch / 4) * 4 : stride * 2) : sizes[r % 8] * 4 - 1;
                 }
                 for (int kind = 0; kind < 8; ++kind) {
                     std::fill(expected.begin(), expected.end(), -1);
@@ -105,12 +105,12 @@ static bool correctness(const std::vector<int>& modes) {
                         }
                     }
                     for (int mode : modes)
-                        if (!check_case(mode, prefill, stride, kind, start, words, lengths, expected, ref,
+                        if (!check_case<Batch>(mode, prefill, stride, kind, start, words, lengths, expected, ref,
                                         score, pos, ids, counts, seq)) return false;
                 }
             }
         }
-        std::printf("LONG,check,stride=%d,rows=8,ok\n", stride);
+        std::printf("LONG,check,stride=%d,rows=%d,ok\n", stride, Batch);
     }
     CUDA_CHECK(cudaFree(score));
     CUDA_CHECK(cudaFree(ids));
@@ -186,7 +186,7 @@ int main(int argc, char** argv) {
     std::vector<int> modes;
     for (int i = 1; i < argc; ++i) modes.push_back(std::atoi(argv[i]));
     if (modes.empty()) modes = {1, 2};
-    if (!correctness(modes)) return 1;
+    if (!correctness<8>(modes) || !correctness<12>(modes)) return 1;
     timing(modes);
     return 0;
 }

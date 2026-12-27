@@ -81,9 +81,13 @@ def main():
     turns = args.turns or len(data["caps"])
     require(0 < turns <= len(data["caps"]) and args.blocks > 0, "invalid request")
     require(not args.record or args.arm == "native", "record with native engine")
-    require(len(data["initial"]) + sum(map(len, data["inc"])) + sum(data["caps"]) +
-            len(data["separator"]) * turns < pool, "trace exceeds KV pool")
-    require(int(os.environ["FLASH_KV_POOL_TOKENS"]) >= pool, "KV pool too small")
+    history = data.get("history")
+    if history is None:
+        require(len(data["initial"]) + sum(map(len, data["inc"])) + sum(data["caps"]) +
+                len(data["separator"]) * turns < pool, "trace exceeds KV pool")
+    else:
+        require(len(history) + 1 == len(data["caps"]), "missing recorded turns")
+    require(int(os.environ.setdefault("FLASH_KV_POOL_TOKENS", str(pool))) >= pool, "KV pool too small")
     model = os.environ["MODEL"]
     eos = json.loads((Path(model) / "generation_config.json").read_bytes())["eos_token_id"]
     stops = set(eos if isinstance(eos, list) else [eos])
@@ -100,12 +104,13 @@ def main():
             ids = list(data["initial"])
             recorded, previous = [], 0
             for turn, cap in enumerate(data["caps"][:turns]):
+                require(len(ids) + cap < pool, "turn exceeds KV pool")
                 key = hashlib.sha256(np.asarray(ids, dtype="<u4").tobytes()).hexdigest()
                 if gold:
                     require(gold[turn]["key"] == key and gold[turn]["fixed"] == args.fixed, f"turn {turn} different input")
                 output, cached, raw, timing = measure(engine, ids, cap, stops, args.fixed, args.scores,
                                                       args.profile if turn == args.profile_turn else None)
-                require(0 <= cached <= len(ids) and (cached == 0 if not turn else cached >= previous * .9),
+                require(0 <= cached <= len(ids) and (cached == 0 if not turn else history is not None or cached >= previous * .9),
                         f"cache turn {turn} previous={previous} hit={cached}")
                 row = dict(key=key, cached=cached, fixed=args.fixed, output=output)
                 if gold:
@@ -135,13 +140,21 @@ def main():
                     timing["compared_u32_cumulative"] = words[:8]
                 recorded.append(row)
                 summary = dict(case=args.trace.stem, block=block, turn=turn, pool=pool, arm=args.arm,
+                               gpu=os.getenv("CUDA_VISIBLE_DEVICES"), library=Path(os.environ["QE_LIB"]).name,
+                               profile=args.profile, graph_mb=os.getenv("FLASH_GRAPH_MB"),
+                               idx_rows=os.getenv("FLASH_SM86_IDX_ROWS"), lend=os.getenv("FLASH_SM86_LEND"),
                                fixed=args.fixed, scores=len(raw) // 520, checked=bool(gold), prompt=len(ids), cached=cached,
                                new=len(ids)-cached, cap=cap, output=len(output), stop=output[-1] in stops, **timing)
                 print("SESSION", json.dumps(summary), flush=True)
                 previous = len(ids) + len(output) - 1
                 if turn + 1 < turns:
-                    ids.extend(output[:-1] if output[-1] in stops else output)
-                    ids.extend(data["separator"])
+                    if history is None:
+                        ids.extend(output[:-1] if output[-1] in stops else output)
+                        ids.extend(data["separator"])
+                    else:
+                        added = len(data["inc"][turn - 1]) if turn else data["opening_addition"]
+                        del ids[len(ids) - added:]
+                        ids.extend(history[turn])
                     ids.extend(data["inc"][turn])
             if args.record and not block:
                 with args.record.open("x") as f:

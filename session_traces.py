@@ -118,7 +118,7 @@ def renderer(model):
     return lambda msgs: render(msgs)[len(head):], intro, tail
 
 
-def collect(db, cutoff, source, model, turns, targets, medians):
+def collect(db, cutoff, source, model, turns, targets, medians, history=False):
     tok = Tokenizer.from_file(str(model / "tokenizer.json"))
     encode = lambda txt: tok.encode(txt, add_special_tokens=False).ids
     render, intro, tail = renderer(model)
@@ -178,7 +178,12 @@ def collect(db, cutoff, source, model, turns, targets, medians):
         print(json.dumps(dict(target=target, pool=pool, eligible=len(options), source_number=num, opening=len(initial),
                               extras=list(map(len, inc)), caps=caps, visible=visible,
                               bound=len(initial)+sum(caps)+sum(map(len, inc))+3*turns)))
-        yield target, dict(pool=pool, initial=initial, inc=inc, caps=caps, visible=visible, separator=encode("<|im_end|>\n"))
+        data = dict(pool=pool, initial=initial, inc=inc, caps=caps, visible=visible, separator=encode("<|im_end|>\n"))
+        if history:
+            data["opening_addition"] = len(window[0]["new"])
+            data["history"] = [prefix[a["pos"]:b["pos"]] for a, b in zip(window, window[1:])]
+            assert all(row["pos"] + len(row["new"]) + row["cap"] < pool for row in window)
+        yield target, data
 
 
 def main():
@@ -188,6 +193,7 @@ def main():
     p.add_argument("--cutoff", type=int)
     p.add_argument("--model", type=Path, default=Path("build/tokenizer"))
     p.add_argument("--turns", type=int, default=10)
+    p.add_argument("--history", action="store_true", help="restore recorded assistant messages before each next prompt")
     p.add_argument("--target", nargs=2, type=int, action="append", metavar=("START", "POOL"),
                    help="desired opening length and fixed KV pool, repeat for multiple lengths")
     p.add_argument("--output", type=Path, help="private directory outside git tracking")
@@ -200,9 +206,10 @@ def main():
     if args.source:
         targets = dict(args.target) if args.target else {65536: 81920, 118784: 139264, 178176: 196608, 245760: 262144, 393216: 425984}
         medians = [stats.median(row[i] for row in rows) for i in (2, 4, 3)]
-        for n, data in collect(db, cutoff, args.source, args.model, args.turns, targets, medians):
+        stem = "history" if args.history else "session"
+        for n, data in collect(db, cutoff, args.source, args.model, args.turns, targets, medians, args.history):
             if args.output:
-                with (args.output / f"session-{n}.json").open("x") as f:
+                with (args.output / f"{stem}-{n}.json").open("x") as f:
                     json.dump(data, f, separators=(",", ":"))
 
 

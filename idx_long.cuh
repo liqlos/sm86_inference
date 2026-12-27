@@ -128,8 +128,8 @@ static __global__ void __launch_bounds__(512) sm86_long_kernel(const float* __re
 
 static void sm86_long_select(int mode, bool prefill, int m, const float* scores, int stride,
         const int* pos, int* sel, int* nsel, unsigned* seq, cudaStream_t st) {
-    if (mode >= 5 && !prefill) {
-        CHECK(m <= 8 && mode <= 8, "sm86 index grid shape");
+    if (mode >= 5 && !prefill && m <= 8) {
+        CHECK(mode <= 8, "sm86 index grid mode");
         auto grid = [&]<int Items, int Policy>() {
             constexpr int stripe = Items * 512;
             sm86_idx_admit<Items,Policy><<<dim3((stride+stripe-1)/stripe,m),512,0,st>>>(scores,stride,pos);
@@ -145,7 +145,7 @@ static void sm86_long_select(int mode, bool prefill, int m, const float* scores,
             else sm86_sample_idx<false, U><<<m,1024,0,st>>>(scores,stride,pos,sel,nsel,seq);
         };
         if (mode == 2) go.template operator()<4>();
-        else if (mode == 3) go.template operator()<8>();
+        else if (mode == 3 || mode >= 5) go.template operator()<8>();
         else go.template operator()<16>();
     } else if (prefill) sm86_long_kernel<true><<<m, 512, 0, st>>>(scores, stride, pos, sel, nsel, seq);
     else sm86_long_kernel<false><<<m, 512, 0, st>>>(scores, stride, pos, sel, nsel, seq);
