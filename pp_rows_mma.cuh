@@ -1,10 +1,15 @@
-template <int KFixed, int WN = 4, int Stripe = 0, bool Packed = false, int Skew = 0>
-__global__ void __launch_bounds__(256, 1) sm86_rows_tile(const uint4* __restrict__ wq, const bf16* __restrict__ ws, int K, int N,
+#include "pp_rows_producer.cuh"
+
+template <int KFixed, int WN = 4, int Stripe = 0, bool Packed = false, int Skew = 0, int Loaders = 0, int Backoff = 0, int Shape = 0>
+__global__ void __launch_bounds__(256 + Loaders*32, Shape && Shape <= 2 ? 2 : 1) sm86_rows_tile(const uint4* __restrict__ wq, const bf16* __restrict__ ws, int K, int N,
                                                        const int8_t* __restrict__ xq, const float2* __restrict__ xsc,
                                                        float* __restrict__ y, int ldy, int m) {
     static_assert(KFixed == 2048 || KFixed == 4096);
     static_assert(WN == 2 || WN == 4);
-    constexpr int TA = 8 / WN, J = 2 * WN, NB = 128, NST = RM_NST;
+    static_assert(!Shape || !Loaders);
+    constexpr int TB = Shape & 1 ? 64 : 128, NB = Shape && !(Shape & 1) ? 64 : 128;
+    constexpr int TA = NB / (16 * WN), J = TB * WN / 64, NST = Shape ? 2 : RM_NST;
+    constexpr int Stage = (TB + NB) * 128 + TB * 4, Scale = NB * 2;
     constexpr int nks = KFixed >> 7, gl = KFixed >> 5;
     extern __shared__ __align__(16) unsigned char rq_smem[];
     const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, g = lane >> 2, t4 = lane & 3;
@@ -20,59 +25,70 @@ __global__ void __launch_bounds__(256, 1) sm86_rows_tile(const uint4* __restrict
         ny = inside / width;
     }
     if constexpr (Skew) tx = (tx + Skew * ny) % gridDim.x;
-    const int t0 = tx * RQ_TB, nb0 = ny * (NB / 16);
+    const int t0 = tx * TB, nb0 = ny * (NB / 16);
     const unsigned sm0 = (unsigned)__cvta_generic_to_shared(rq_smem);
-    const unsigned wss0 = sm0 + NST * RM_STAGE;
-    const unsigned bar0 = wss0 + NST * RM_WSS;
-    if (threadIdx.x == 0)
+    const unsigned wss0 = sm0 + NST * Stage;
+    const unsigned bar0 = wss0 + NST * Scale;
+    constexpr int Producers = Loaders ? 32*Loaders : 256;
+    if (!Shape && threadIdx.x == 0)
         for (int b = 0; b < NST; b++) {
-            asm volatile("mbarrier.init.shared.b64 [%0], %1;" ::"r"(bar0 + 8 * b), "r"(256));
+            asm volatile("mbarrier.init.shared.b64 [%0], %1;" ::"r"(bar0 + 8 * b), "r"(Producers));
             asm volatile("mbarrier.init.shared.b64 [%0], %1;" ::"r"(bar0 + 8 * (NST + b)), "r"(256/32));
         }
-    const uint4* wsrc[4];
-    unsigned wdst[4];
+    if constexpr (Loaders) {
+        __syncthreads();
+        if (warp >= 8) {
+            sm86_stage_row_bands<KFixed,Producers,Backoff>(sm0,wq,ws,nb0,xq,xsc,t0,m);
+            return;
+        }
+    }
+    const uint4* wsrc[NB/32];
+    unsigned wdst[NB/32];
 #pragma unroll
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < NB/32; i++) {
         const int pc = threadIdx.x + 256 * i, T = nb0 + (pc >> 7);
         wsrc[i] = wq + (size_t)T * gl * 32 + (pc & 127);
         wdst[i] = sm0 + pc * 16;
     }
-    const int8_t* xsrc[4];
-    unsigned xdst[4];
+    const int8_t* xsrc[TB/32];
+    unsigned xdst[TB/32];
 #pragma unroll
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < TB/32; i++) {
         const int pc = threadIdx.x + 256 * i, r = pc >> 3, p = pc & 7, t = min(t0 + r, m - 1);
         xsrc[i] = xq + (size_t)t * K + p * 16;
         xdst[i] = sm0 + NB * 128 + r * 128 + ((p ^ ((r & 1) << 2)) * 16);
     }
-    const float* ssrc = reinterpret_cast<const float*>(xsc + (size_t)min(t0 + (int)(threadIdx.x & 127), m - 1) * nks);
-    const unsigned sdst = sm0 + NB * 128 + RQ_TB * 128 + (threadIdx.x & 127) * 4;
-    const bf16* wssrc = ws + (size_t)(nb0 + ((threadIdx.x - (256 - 16)) >> 1)) * nks * 16 + 8 * (threadIdx.x & 1);
-    __syncthreads();
+    const float* ssrc = reinterpret_cast<const float*>(xsc + (size_t)min(t0 + (int)(threadIdx.x & (TB-1)), m - 1) * nks);
+    const unsigned sdst = sm0 + NB * 128 + TB * 128 + (threadIdx.x & (TB-1)) * 4;
+    const bf16* wssrc = ws + (size_t)(nb0 + ((threadIdx.x - (256 - NB/8)) >> 1)) * nks * 16 + 8 * (threadIdx.x & 1);
+    if constexpr (!Loaders && !Shape) __syncthreads();
     auto stage = [&](int ks, int slot) {
-        const unsigned bo = (unsigned)(slot * RM_STAGE);
+        const unsigned bo = (unsigned)(slot * Stage);
 #pragma unroll
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < NB/32; i++)
             asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"(wdst[i] + bo), "l"(wsrc[i] + ks * 128));
 #pragma unroll
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < TB/32; i++)
             asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"(xdst[i] + bo), "l"(xsrc[i] + ks * 128));
-        if (threadIdx.x < RQ_TB) asm volatile("cp.async.ca.shared.global [%0], [%1], 4;" ::"r"(sdst + bo), "l"(ssrc + 2 * ks));
-        if (threadIdx.x >= 256 - 16)
-            asm volatile("cp.async.ca.shared.global [%0], [%1], 16;" ::"r"(wss0 + (unsigned)(slot * RM_WSS) + (threadIdx.x - (256 - 16)) * 16),
+        if (threadIdx.x < TB) asm volatile("cp.async.ca.shared.global [%0], [%1], 4;" ::"r"(sdst + bo), "l"(ssrc + 2 * ks));
+        if (threadIdx.x >= 256 - NB/8)
+            asm volatile("cp.async.ca.shared.global [%0], [%1], 16;" ::"r"(wss0 + (unsigned)(slot * Scale) + (threadIdx.x - (256 - NB/8)) * 16),
                          "l"(wssrc + ks * 16));
-        asm volatile("cp.async.mbarrier.arrive.noinc.shared.b64 [%0];" ::"r"(bar0 + 8 * slot) : "memory");
+        if constexpr (Shape) asm volatile("cp.async.commit_group;" ::: "memory");
+        else asm volatile("cp.async.mbarrier.arrive.noinc.shared.b64 [%0];" ::"r"(bar0 + 8 * slot) : "memory");
     };
     float acc[TA][J][4] = {};
-    stage(0, 0);
-    stage(1, 1);
+    if constexpr (!Loaders) { stage(0, 0); stage(1, 1); }
     auto step = [&]<int B>(int ks, unsigned phase) {
         constexpr int prev = (B + 2) % NST;
-        rm_wait(bar0 + 8 * B, phase, 0);
-        const unsigned char* wsm = rq_smem + B * RM_STAGE;
+        if constexpr (Shape) {
+            asm volatile("cp.async.wait_group 1;" ::: "memory");
+            __syncthreads();
+        } else rm_wait(bar0 + 8 * B, phase, Backoff);
+        const unsigned char* wsm = rq_smem + B * Stage;
         const unsigned char* xsm = wsm + NB * 128;
-        const float* ssm = reinterpret_cast<const float*>(xsm + RQ_TB * 128);
-        const bf16* wsm2 = reinterpret_cast<const bf16*>(rq_smem + NST * RM_STAGE + B * RM_WSS);
+        const float* ssm = reinterpret_cast<const float*>(xsm + TB * 128);
+        const bf16* wsm2 = reinterpret_cast<const bf16*>(rq_smem + NST * Stage + B * Scale);
         float sw0[TA], sw8[TA];
         uint32_t A[TA][4][4];
 #pragma unroll
@@ -116,22 +132,35 @@ __global__ void __launch_bounds__(256, 1) sm86_rows_tile(const uint4* __restrict
                 acc[a][j][3] = __fmaf_rn(__fmaf_rn(__uint_as_float(ci[3]), sx.y, m1), sw8[a], acc[a][j][3]);
             }
         }
+        if constexpr (Shape) {
+            __syncthreads();
+            if (ks + 2 < nks) stage(ks + 2, B);
+            else asm volatile("cp.async.commit_group;" ::: "memory");
+            return;
+        }
         __syncwarp();
         if (lane == 0) asm volatile("mbarrier.arrive.shared.b64 _, [%0];" :: "r"(bar0 + 8 * (NST + B)) : "memory");
-        if (ks + 2 < nks) {
+        if (!Loaders && ks + 2 < nks) {
             if (ks != 0) rm_wait(bar0 + 8 * (NST + prev), phase ^ unsigned(B == 0), 0);
             stage(ks + 2, prev);
         }
     };
     int ks = 0;
-    for (; ks + 2 < nks; ks += 3) {
-        const unsigned phase = (ks / 3) & 1;
-        step.template operator()<0>(ks, phase);
-        step.template operator()<1>(ks + 1, phase);
-        step.template operator()<2>(ks + 2, phase);
+    if constexpr (Shape) {
+        for (; ks < nks; ks += 2) {
+            step.template operator()<0>(ks, 0);
+            step.template operator()<1>(ks + 1, 0);
+        }
+    } else {
+        for (; ks + 2 < nks; ks += 3) {
+            const unsigned phase = (ks / 3) & 1;
+            step.template operator()<0>(ks, phase);
+            step.template operator()<1>(ks + 1, phase);
+            step.template operator()<2>(ks + 2, phase);
+        }
+        if constexpr (nks % 3 >= 1) step.template operator()<0>(ks, (ks / 3) & 1);
+        if constexpr (nks % 3 >= 2) step.template operator()<1>(ks + 1, (ks / 3) & 1);
     }
-    if constexpr (nks % 3 >= 1) step.template operator()<0>(ks, (ks / 3) & 1);
-    if constexpr (nks % 3 >= 2) step.template operator()<1>(ks + 1, (ks / 3) & 1);
 #pragma unroll
     for (int a = 0; a < TA; a++) {
         const int row0 = (nb0 + TA * wn + a) * 16;

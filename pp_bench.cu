@@ -201,6 +201,13 @@ int main(int argc, char** argv) {
                 else if (mode == 47) sm86_rowp_retain<2,527><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
                 else if (mode == 48) sm86_rowp_retain<2,655><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
                 else if (mode == 49) sm86_rowp_retain<2,783><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 50) sm86_rowp_retain<2,1039><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 51) sm86_rowp_retain<2,1807><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 52) sm86_rowp_retain<2,3087><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 53) sm86_rowp_retain<2,3855><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 54) sm86_rowp_retain<2,5135><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 55) sm86_rowp_retain<2,5903><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 56) sm86_rowp_retain<2,2831><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
                 else if (mode == 40) sm86_rowp_retain<2,31><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,pk,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
                 else if (mode == 41) sm86_rowp_retain<2,95><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,pk,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
 #ifdef SM86_PAIR_TEST

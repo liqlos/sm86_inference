@@ -128,7 +128,7 @@ __global__ void __launch_bounds__(128, Mode == 1 ? 3 : 2) sm86_rowp_retain(const
         const int t = t0 + (two ? r : 0), h = kvh * HPG + (laneq >> 2);
         const int c = kk * 16 + (laneq & 3) * 2 + part * 8;
         const float2 q = __ldcg(reinterpret_cast<const float2*>(qb + ((size_t)t * (NQ + 4) + h) * HD + c));
-        const int at = Tweak & 2 ? (kk * 32 + laneq) * 4 + 2 * r + part : i;
+        const int at = Tweak & 2048 ? ((kk*2 + r) * 32 + laneq)*2 + part : Tweak & 2 ? (kk * 32 + laneq) * 4 + 2 * r + part : i;
         qsm[at] = f2h2(q.x * (1.f / 16.f), q.y * (1.f / 16.f));
     }
     __syncthreads();
@@ -194,8 +194,8 @@ __global__ void __launch_bounds__(128, Mode == 1 ? 3 : 2) sm86_rowp_retain(const
     if constexpr (Mode == 2) {
         if (warp < total) { stage(warp, false, 0); stage(warp, true, 1); }
     }
-    for (int t = warp; t < total; t += 4) {
-        const int s = stream(t), k0 = start(t, s);
+    auto cycle = [&]<int Part>(int t) {
+        const int s = Part < 0 ? stream(t) : Part, k0 = start(t, s);
         const bool r0 = s != 2, r1 = s != 1, next = t + 4 < total;
         if constexpr (Mode == 1) stage(t, false, 0);
         if constexpr (Mode == 1) asm volatile("cp.async.wait_group 0;" ::: "memory");
@@ -243,8 +243,17 @@ __global__ void __launch_bounds__(128, Mode == 1 ? 3 : 2) sm86_rowp_retain(const
                     } else f8x4_h(unsigned(q[0]) | (unsigned(q[4]) << 16), a[h], a[h + 2]);
                 }
             }
-            if constexpr (Tweak & 2) {
-                uint4 q = reinterpret_cast<const uint4*>(qsm)[kk * 32 + lane];
+            if constexpr (Tweak & 2048) {
+                const uint2* src = reinterpret_cast<const uint2*>(qsm) + kk * 64 + lane;
+                if (r0) { const uint2 q = src[0]; b0[0] = q.x; b0[1] = q.y; }
+                if (r1) { const uint2 q = src[32]; b1[0] = q.x; b1[1] = q.y; }
+            } else if constexpr (Tweak & 2) {
+                uint4 q;
+                if constexpr (Tweak & 4096) {
+                    const unsigned addr = __cvta_generic_to_shared(qsm + 4*(kk*32 + lane));
+                    asm volatile("ld.shared.v4.u32 {%0,%1,%2,%3}, [%4];" :
+                        "=r"(q.x),"=r"(q.y),"=r"(q.z),"=r"(q.w) : "r"(addr));
+                } else q = reinterpret_cast<const uint4*>(qsm)[kk * 32 + lane];
                 b0[0] = q.x; b0[1] = q.y; b1[0] = q.z; b1[1] = q.w;
             } else {
 #pragma unroll
@@ -291,6 +300,14 @@ __global__ void __launch_bounds__(128, Mode == 1 ? 3 : 2) sm86_rowp_retain(const
         }
         __syncwarp();
         if constexpr (Mode == 2) { if (next) stage(t + 4, true, 1); }
+    };
+    int t = warp;
+    if constexpr (Tweak & 1024) {
+        for (; t < nt[0]; t += 4) cycle.template operator()<0>(t);
+        for (; t < nt[0] + nt[1]; t += 4) cycle.template operator()<1>(t);
+        for (; t < total; t += 4) cycle.template operator()<2>(t);
+    } else {
+        for (; t < total; t += 4) cycle.template operator()<-1>(t);
     }
 #pragma unroll
     for (int r = 0; r < 2; ++r) {

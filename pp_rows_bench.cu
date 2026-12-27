@@ -87,14 +87,43 @@ static void bench(int m,int n,const std::vector<int>& modes) {
             case 33: return sm86_rows_tile<K,2,8,true>;
             case 34: return sm86_rows_tile<K,2,8>;
             case 35: return sm86_rows_exact<K>;
+            case 36: return sm86_rows_tile<K,4,0,false,0,1>;
+            case 37: return sm86_rows_tile<K,4,0,false,0,2>;
+            case 38: return sm86_rows_tile<K,4,0,false,0,4>;
+            case 39: return sm86_rows_tile<K,4,8,false,0,2>;
+            case 40: return sm86_rows_tile<K,4,8,false,0,4>;
+            case 41: return sm86_rows_tile<K,4,0,false,0,2,16>;
+            case 42: return sm86_rows_tile<K,4,0,false,0,4,16>;
+            case 43: return sm86_rows_tile<K,2,0,false,0,2>;
+            case 44: return sm86_rows_tile<K,2,0,false,0,4>;
+            case 45: return sm86_rows_tile<K,4,0,false,0,0,0,1>;
+            case 46: return sm86_rows_tile<K,4,0,false,0,0,0,2>;
+            case 47: return sm86_rows_tile<K,4,0,false,0,0,0,3>;
+            case 48: return sm86_rows_tile<K,4,0,false,0,0,0,4>;
+            case 49: return sm86_rows_tile<K,2,0,false,0,0,0,1>;
+            case 50: return sm86_rows_tile<K,2,0,false,0,0,0,2>;
+            case 51: return sm86_rows_tile<K,2,0,false,0,0,0,3>;
+            case 52: return sm86_rows_tile<K,2,0,false,0,0,0,4>;
+            case 53: return sm86_rows_tile<K,4,8,false,0,0,0,1>;
+            case 54: return sm86_rows_tile<K,4,8,false,0,0,0,2>;
+            case 55: return sm86_rows_tile<K,4,8,false,0,0,0,3>;
+            case 56: return sm86_rows_tile<K,4,8,false,0,0,0,4>;
+            case 57: return sm86_rows_tile<K,2,8,false,0,0,0,1>;
+            case 58: return sm86_rows_tile<K,2,8,false,0,0,0,2>;
+            case 59: return sm86_rows_tile<K,2,8,false,0,0,0,3>;
+            case 60: return sm86_rows_tile<K,2,8,false,0,0,0,4>;
             default: std::abort();
         }
     };
-    auto bytes=[](int mode) { return mode==23 ? sm86_rows_v2_smem<4> :
+    auto bytes=[](int mode) {
+        if (mode >= 45) return size_t(2*(192*128 + (mode & 1 ? 512 : 640)));
+        return mode==23 ? sm86_rows_v2_smem<4> :
             mode==22 || mode==24 ? sm86_rows_v2_smem<5> : RM_SMEM; };
     auto run=[&](int mode,float* y) {
         auto f=func(mode);
-        f<<<grid,mode>=9 && mode<=11 ? 512:256,bytes(mode)>>>((mode==2 || mode==7 || mode==8 || mode==10 || mode==19 || (mode>=30 && mode<=33)) ? tile:w,s,K,n,x,xs,y,n,m);
+        const int loaders = mode < 36 || mode >= 45 ? 0 : mode == 36 ? 1 : mode % 2 ? 2 : 4;
+        const dim3 tiles = mode < 45 ? grid : (mode & 1 ? dim3((m+63)/64,n/128) : dim3((m+127)/128,n/64));
+        f<<<tiles,mode>=9 && mode<=11 ? 512 : 256 + loaders*32,bytes(mode)>>>((mode==2 || mode==7 || mode==8 || mode==10 || mode==19 || (mode>=30 && mode<=33)) ? tile:w,s,K,n,x,xs,y,n,m);
     };
     CUDA_CHECK(cudaFuncSetAttribute(func(0),cudaFuncAttributeMaxDynamicSharedMemorySize,RM_SMEM));
     run(0,ref);
@@ -113,7 +142,7 @@ static void bench(int m,int n,const std::vector<int>& modes) {
     CUDA_CHECK(cudaEventCreate(&b));
     std::mt19937 gen(3090);
     auto order=modes;
-    std::vector<float> times[36];
+    std::vector<float> times[61];
     if (getenv("PROFILE")) {
         CUDA_CHECK(cudaProfilerStart());
         for (int mode:modes) run(mode,out);
