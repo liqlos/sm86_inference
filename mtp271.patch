@@ -1,0 +1,35 @@
+--- src/models/qfn/step_rows.cuh
++++ src/models/qfn/step_rows.cuh
+@@ -645,7 +645,8 @@
+         if (split == 8) z_tail();
+     }
+     float* cv = qbuf_;
+-    const int rec = measuring ? arm.rec : 0;
++    // Draft verification has dependent rows within a slot. Keep the engine's segmented recurrence.
++    const int rec = measuring && m == nsg ? arm.rec : 0;
+     if (rec >= 6) {
+         CHECK(ch == 8192 && ld == 12288 && vl == 32 && kl == 16 && m == nsg, "sm86 GDN convolution");
+         if (!split && parallel && rec >= 7) CUDA_CHECK(cudaStreamWaitEvent(st_, pfe1_, 0));
+@@ -666,7 +667,7 @@
+     observe("ab", proj2_, m * dn_ab_ld(vl), st_);
+     observe("cv", cv, m * ch, st_);
+     float* o = gates_;
+-    if (measuring && arm.rec) {
++    if (rec) {
+         CHECK(state16_mode() == 1 && nsg == m && abn == 1, "sm86 rec requires one row per slot, S16=1");
+         if (rec == 11) {
+             CHECK(!split && L.dn_out8.q && arm.dense_out >= 18, "sm86 fused GDN needs Z ready");
+@@ -904,10 +905,10 @@
+ void Worker::trunk_b(int m, const int* toks, int nseg, const int* srow) {
+     float* input_r = R_;
+     residual_ready = false;
+-    measuring = arm.id != 0;
++    measuring = arm.id != 0 && m <= 8;
+     if (measuring) {
+-        CHECK(p_.ngpu == 1 && p_.first() && p_.last() && m == nseg && m <= 8 && state16_mode() == 1,
+-              "sm86 requires 1 card, 1 row per slot, up to 8 slots, S16=1");
++        CHECK(p_.ngpu == 1 && p_.first() && p_.last() && state16_mode() == 1,
++              "sm86 requires 1 card, S16=1");
+         trace_size = 0;
+         trace_fields.clear();
+     }

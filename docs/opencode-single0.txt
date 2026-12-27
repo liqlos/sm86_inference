@@ -1,0 +1,11 @@
+[flash] GPU0 expert budget: 15.48 GiB free -> 39546 of 40960 routed groups on the device, 1414 host-backed (0.57 GB)
+sm86 arm enabled
+[stats] prompt eval time =      24.93 ms /    25 tokens (    1.00 ms per token,  1002.94 tokens per second)
+[stats]        eval time =      51.11 ms /     8 tokens (    6.39 ms per token,   156.53 tokens per second)
+[stats] prompt eval time =    5355.85 ms / 61285 tokens (    0.09 ms per token, 11442.64 tokens per second)
+[stats]        eval time =     893.24 ms /   144 tokens (    6.20 ms per token,   161.21 tokens per second)
+[stats] prompt eval time =    5611.83 ms / 63759 tokens (    0.09 ms per token, 11361.54 tokens per second)
+[stats]        eval time =   19074.25 ms /  3072 tokens (    6.21 ms per token,   161.05 tokens per second)
+[stats] prompt eval time =      32.31 ms /    44 tokens (    0.73 ms per token,  1361.79 tokens per second)
+[stats]        eval time =   10316.50 ms /  1636 tokens (    6.31 ms per token,   158.58 tokens per second)
+{"exit": 0, "first_event_s": 31.89459712500684, "elapsed_s": 42.34286170802079, "fixture_sha256": "894335c508e4baf4d358ed3a020d560fd9e14285d340c706a751347e617584e6", "text_sha256": "1bb28068ec6f5a61cf32c1cf6dbdd91bdaac7da62ac1fbea0302a10f80d23bd5", "broker_tps": [0.0, 0.0, 0.0, 0.0, 0.0, 15.02, 15.02, 23.96, 23.96, 23.96, 44.19, 44.19, 162.05, 162.05, 159.96, 159.96, 159.96, 161.18, 161.18, 160.78, 160.78, 157.11, 157.11, 157.11, 161.4, 161.4, 153.91, 153.91], "tokens": {"input": 44, "output": 1140, "reasoning": 496, "cache": {"read": 66830, "write": 0}}, "events": 6}

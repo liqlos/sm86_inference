@@ -1,0 +1,15 @@
+[flash] GPU0 expert budget: 15.48 GiB free -> 39547 of 40960 routed groups on the device, 1413 host-backed (0.57 GB)
+sm86 arm enabled
+[stats] SpecDecoding metrics: Mean acceptance length: 2.34, Accepted throughput: 159.74 tokens/s, Drafted throughput: 238.96 tokens/s, Accepted: 123 tokens, Drafted: 184 tokens, Avg Draft acceptance rate: 66.8% (MTP 123/184, lookup 0/0, 92 steps)
+[stats] prompt eval time =    5467.76 ms / 61285 tokens (    0.09 ms per token, 11208.43 tokens per second)
+[stats]        eval time =     770.01 ms /   216 tokens (    3.56 ms per token,   280.51 tokens per second)
+[stats] SpecDecoding metrics: Mean acceptance length: 2.28, Accepted throughput: 153.68 tokens/s, Drafted throughput: 240.51 tokens/s, Accepted: 1722 tokens, Drafted: 2695 tokens, Avg Draft acceptance rate: 63.9% (MTP 1722/2695, lookup 0/0, 1349 steps)
+[stats] prompt eval time =    5728.34 ms / 63758 tokens (    0.09 ms per token, 11130.27 tokens per second)
+[stats]        eval time =   11205.26 ms /  3072 tokens (    3.65 ms per token,   274.16 tokens per second)
+[stats] SpecDecoding metrics: Mean acceptance length: 2.27, Accepted throughput: 152.62 tokens/s, Drafted throughput: 240.08 tokens/s, Accepted: 1717 tokens, Drafted: 2701 tokens, Avg Draft acceptance rate: 63.6% (MTP 1717/2701, lookup 0/0, 1354 steps)
+[stats] prompt eval time =      34.94 ms /    44 tokens (    0.79 ms per token,  1259.34 tokens per second)
+[stats]        eval time =   11250.37 ms /  3072 tokens (    3.66 ms per token,   273.06 tokens per second)
+[stats] SpecDecoding metrics: Mean acceptance length: 2.14, Accepted throughput: 130.26 tokens/s, Drafted throughput: 228.71 tokens/s, Accepted: 524 tokens, Drafted: 920 tokens, Avg Draft acceptance rate: 57.0% (MTP 524/920, lookup 0/0, 460 steps)
+[stats] prompt eval time =      43.33 ms /    44 tokens (    0.98 ms per token,  1015.42 tokens per second)
+[stats]        eval time =    4022.65 ms /   985 tokens (    4.08 ms per token,   244.86 tokens per second)
+{"exit": 0, "first_event_s": 24.443286792142317, "elapsed_s": 39.98775283410214, "broker_tps": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 50.48, 50.48, 50.48, 52.11, 52.11, 272.24, 272.24, 272.24, 273.72, 273.72, 270.78, 270.78, 270.78, 287.28, 287.28, 264.97, 264.97, 252.86, 252.86], "tokens": {"input": 44, "output": 830, "reasoning": 155, "cache": {"read": 69944, "write": 0}}, "events": 9}
