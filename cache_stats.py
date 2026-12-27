@@ -23,7 +23,7 @@ def extract(path):
     gpu, power, free = re.search(r"(\d+), NVIDIA GeForce RTX 3090, 8.6, ([0-9.]+) W, .*?, (\d+) MiB", log).groups()
     library = re.search(r'QE_LIB="[^"]*/([\w.-]+\.so)"', path.with_name("command.sh").read_text())[1]
     return dict(job=path.parent.name, gpu=gpu, library=library, prompt=base["prompt"],
-                graph_MB=number(r"expert budget: (\d+) MB per card"), watts=power, free_MiB=free,
+                graph_MB=number(r"expert budget: (\d+) MB per card for the cached CUDA graphs"), watts=power, free_MiB=free,
                 link_GBs=number(r"host -> card link: ([0-9.]+) GB/s"), ready_s=number(r"qflash (\d+)s\] ready,"),
                 vram_groups=number(r"(\d+) of 40960 routed groups on the device"),
                 host_groups=host, logged_turns=len(rows), steps=steps,

@@ -7,7 +7,7 @@ namespace flash {
 
 static __device__ float shared_gate[8 * INTER];
 
-template<bool Shared, bool Stream>
+template<bool Shared, bool Stream, int Copies = 0, bool Linear = false>
 static __device__ __forceinline__ void gate_up(float a[4], const uint4* q, const __half* s,
                                                 const __half* x, int row, int m) {
     const int lane = threadIdx.x % 32, warp = (threadIdx.x / 32) & 3, g = lane / 4;
@@ -34,6 +34,34 @@ static __device__ __forceinline__ void gate_up(float a[4], const uint4* q, const
             else scales[i][j] = __half2float(sp[j * 8]) * kXhScale;
         }
     }
+    const uint32_t* lut = nullptr;
+    if constexpr (Copies) {
+        __shared__ uint32_t pairs[256 * Copies];
+        auto half_bits = [](unsigned i) {
+            const unsigned low = qe_prmt(kKfLo0, kKfLo1, i & 7) & 255;
+            const unsigned high = qe_prmt(kKfHi0, kKfHi1, i & 7) & 255;
+            return low | (high << 8) | ((i & 8) << 12);
+        };
+        const int tid = threadIdx.x;
+        if constexpr (Linear) {
+#pragma unroll
+            for (int i = tid; i < 128 * Copies; i += 128) {
+                const unsigned n = i / Copies;
+                const unsigned p = half_bits(n) | (half_bits(n >> 4) << 16);
+                pairs[i] = p;
+                pairs[128 * Copies + i] = p | 0x80000000u;
+            }
+        } else {
+            const unsigned p = half_bits(tid) | (half_bits(tid >> 4) << 16);
+#pragma unroll
+            for (int r = 0; r < Copies; ++r) {
+                pairs[tid * Copies + r] = p;
+                pairs[(tid + 128) * Copies + r] = p | 0x80000000u;
+            }
+        }
+        lut = pairs + (lane & (Copies - 1));
+        __syncthreads();
+    }
 #pragma unroll
     for (int c = 0; c < 8; ++c) {
         const uint4 b0 = b[8 * c], b1 = b[8 * c + 1];
@@ -47,7 +75,11 @@ static __device__ __forceinline__ void gate_up(float a[4], const uint4* q, const
             } else {
                 const uint4 r = weights[c];
                 unsigned words[4] = {r.x, r.y, r.z, r.w};
-                xh_dequant_kf(words[f], u);
+                if constexpr (Copies) {
+#pragma unroll
+                    for (int i = 0; i < 4; ++i)
+                        u[i] = lut[((words[f] >> (8 * i)) & 255) * Copies];
+                } else xh_dequant_kf(words[f], u);
             }
             const uint4 v = f < 2 ? b0 : b1;
             xh_mma(h, u, f & 1 ? v.z : v.x, f & 1 ? v.w : v.y);
@@ -246,7 +278,7 @@ void sm86_shared_gate(int mode, char* const* groups, const int* map, const __hal
     sm86_shared<<<dim3(16, NGRP), 128, 0, st>>>(map, x, m);
 }
 
-template<bool One, int Order, int Min, bool Stream, bool Pair>
+template<bool One, int Order, int Min, bool Stream, bool Pair, int Copies = 0, bool Linear = false>
 static __global__ void __launch_bounds__(128, Min) sm86_gate_groups(const MoeJob* __restrict__ jobs,
         const int* __restrict__ njobs, const float* __restrict__ jw, const __half* __restrict__ x,
         __half* __restrict__ acth, int m) { QE_IDLE_PROBE_SITE;
@@ -269,7 +301,7 @@ static __global__ void __launch_bounds__(128, Min) sm86_gate_groups(const MoeJob
     if (!One && j >= groups) return;
     const uint4* q = jobs[j].gq;
     float a[4] = {};
-    gate_up<false, Stream>(a, q, reinterpret_cast<const __half*>(q + GG_Q / 16), x, tile, rows);
+    gate_up<false, Stream, Copies, Linear>(a, q, reinterpret_cast<const __half*>(q + GG_Q / 16), x, tile, rows);
     finish_gu<Pair>(a, j, nullptr, jw, acth, rows, tile);
 }
 

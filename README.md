@@ -80,3 +80,5 @@ build/warp_timing 31 build/warp-?.cubin
 | pp_bench, пары E4M3 с NCU | 1910 | 2101 | 262599e87727 |
 | pp_rows_bench, обход CTA | 746 | 821 | ced20805688a |
 | pp_rows_bench, обход CTA с NCU | 772 | 850 | 04d159a317a1 |
+| moe_bench, KF4 LUT | 556 | 612 | 70db6f4ecd3f |
+| moe_bench, KF4 LUT с NCU | 624 | 687 | dde192c3d925 |

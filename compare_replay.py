@@ -13,7 +13,8 @@ def read_run(path, block):
         raise ValueError(f"{path} needs a complete sequence of at least two turns")
     if any(r["fixed"] or r["scores"] or r.get("head_rows") or r.get("profile") or "ptest" in r["arm"] for r in rows):
         raise ValueError(f"{path} contains diagnostic timings")
-    if any(r["arm"] != rows[0]["arm"] or r["case"] != rows[0]["case"] for r in rows):
+    settings = ("arm", "case", "gpu", "pool", "library", "graph_mb", "archive_gb", "plain", "idx_rows", "lend")
+    if any(r.get(k) != rows[0].get(k) for r in rows for k in settings):
         raise ValueError(f"{path} mixes experiments")
     return rows
 
@@ -31,10 +32,13 @@ def measure(rows):
 
 def compare(native, run):
     fields = ("case", "pool", "turn", "prompt", "cached", "new", "cap", "output", "stop")
+    for k in ("gpu", "archive_gb"):
+        if native[0].get(k) != run[0].get(k):
+            raise ValueError(f"different {k}")
     if native[0]["arm"] == "stock":
         if not all(r["checked"] for r in native):
             raise ValueError("stock kernels have no token reference")
-        for key in ("library", "idx_rows", "graph_mb", "plain"):
+        for key in ("library", "idx_rows", "graph_mb", "plain", "lend"):
             if native[0].get(key) != run[0].get(key):
                 raise ValueError(f"stock comparison changed {key}")
     elif native[0]["arm"] != "native":
@@ -42,7 +46,7 @@ def compare(native, run):
     if not all(r["checked"] for r in run):
         raise ValueError("expected candidate verified against a token file")
     for a, b in zip(native, run, strict=True):
-        if any(a[f] != b[f] for f in fields) or ("gpu" in a and "gpu" in b and a["gpu"] != b["gpu"]):
+        if any(a[f] != b[f] for f in fields):
             raise ValueError(f"different workload or GPU at turn {a['turn']}")
     ref = measure(native)
     obs = measure(run)

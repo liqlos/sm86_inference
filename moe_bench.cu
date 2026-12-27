@@ -37,6 +37,28 @@ static __global__ void init_gate(MoeJob* jobs, uint4* gw, float* jw, __half* inp
     }
 }
 
+static __global__ void pair_gate(const MoeJob* jobs, MoeJob* paired, uint4* buf) {
+    const int j = blockIdx.x;
+    auto* q = buf + j * ((GG_Q + GG_S) / 16);
+    const auto* src = reinterpret_cast<const unsigned*>(jobs[j].gq);
+    if (!threadIdx.x) {
+        MoeJob a = jobs[j];
+        if (j % 36 < 32) a.gq = q;
+        paired[j] = a;
+    }
+    if (j % 36 >= 32) return;
+    for (int i = threadIdx.x; i < (GG_Q + GG_S) / 4; i += blockDim.x) {
+        const unsigned v = src[i];
+        unsigned o = 0;
+#pragma unroll
+        for (int n = 0; n < 8; ++n) {
+            const unsigned sign = (v >> ((n % 4) * 8 + (n < 4 ? 4 : 0))) & 8;
+            o |= (((v >> (n * 4)) & 7) | sign) << (4 * n);
+        }
+        reinterpret_cast<unsigned*>(q)[i] = i < GG_Q / 4 ? o : v;
+    }
+}
+
 static __global__ void init_dn(MoeJob* jobs, __half* act, uint4* weights, int* counts,
                                int nj, int m) {
     const int job = blockIdx.x, t = threadIdx.x;
@@ -91,14 +113,41 @@ static void bench_dn(int m, int nj, const std::vector<int>& variants) {
     CUDA_CHECK(cudaMalloc(&jw, jobs_count * MAXM * sizeof(float)));
     CUDA_CHECK(cudaMalloc(&x, H * sizeof(__half)));
     init_gate<<<jobs_count, 256, 0, st>>>(jobs, gw, jw, x);
+    MoeJob* paired;
+    uint4* buf;
+    CUDA_CHECK(cudaMalloc(&paired, jobs_count * sizeof(MoeJob)));
+    CUDA_CHECK(cudaMalloc(&buf, jobs_count * (GG_Q + GG_S)));
+    pair_gate<<<jobs_count, 256, 0, st>>>(jobs, paired, buf);
     auto run = [&](int mode, int l) {
         auto* j = jobs + l * nj;
         auto* c = counts + l;
         auto* w = jw + l * nj * MAXM;
         auto* a = act + l * nj * MAXM * GRP;
         auto* o = out + l * H;
-        if (mode == 0) {
-            sm86_gate_up(0, 16, nj, j, c, w, x, a, m, st);
+        if (mode == 0 || mode == 4) {
+            sm86_gate_up(0, mode ? 20 : 16, nj, j, c, w, x, a, m, st);
+            sm86_down(31, j, c, a, o, m, st);
+        } else if (mode >= 5) {
+            auto lut = [&]<int Copies>() {
+                sm86_gate_groups<true,3,6,true,true,Copies><<<516,128,0,st>>>(paired + l * nj, c, w, x, a, m);
+            };
+            auto linear = [&]<int Copies>() {
+                sm86_gate_groups<true,3,8,false,false,Copies,true><<<516,128,0,st>>>(paired + l * nj, c, w, x, a, m);
+            };
+            switch (mode) {
+                case 5: lut.template operator()<1>(); break;
+                case 6: lut.template operator()<2>(); break;
+                case 7: lut.template operator()<4>(); break;
+                case 8: lut.template operator()<8>(); break;
+                case 9: lut.template operator()<16>(); break;
+                case 10: linear.template operator()<1>(); break;
+                case 11: linear.template operator()<2>(); break;
+                case 12: linear.template operator()<4>(); break;
+                case 13: linear.template operator()<8>(); break;
+                case 14: linear.template operator()<16>(); break;
+                case 15: linear.template operator()<32>(); break;
+                default: std::abort();
+            }
             sm86_down(31, j, c, a, o, m, st);
         } else sm86_grid_launch(mode, j, w, x, a, o, st);
     };
@@ -169,6 +218,8 @@ static void bench_dn(int m, int nj, const std::vector<int>& variants) {
     CUDA_CHECK(cudaFree(weights));
     CUDA_CHECK(cudaFree(out));
     CUDA_CHECK(cudaFree(gw));
+    CUDA_CHECK(cudaFree(buf));
+    CUDA_CHECK(cudaFree(paired));
     CUDA_CHECK(cudaFree(x));
     CUDA_CHECK(cudaFree(jw));
     CUDA_CHECK(cudaFree(counts));
