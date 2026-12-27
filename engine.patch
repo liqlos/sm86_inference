@@ -297,7 +297,7 @@
 +                    // The preceding attention is finished on this stream. No selection is live until scores are complete.
 +                    const size_t bytes = (size_t)mr * lbmax * 4;
 +                    if (arm.ptest) CUDA_CHECK(cudaMemsetAsync(iscore_, 0, bytes, st_));
-+                    sm86_score_frag(arm.pidx == 10 ? 3 : 5, L.ikb, iq, pp, lbmax, mr, iscore_, rbcur_, (uint4*)isel_, st_);
++                    sm86_score_frag(arm.pidx == 11 ? 5 : 3, L.ikb, iq, pp, lbmax, mr, iscore_, rbcur_, (uint4*)isel_, st_);
 +                    if (arm.ptest) {
 +                        float* ref = sm86_buffer<float>((size_t)mr * lbmax, st_);
 +                        CUDA_CHECK(cudaMemsetAsync(ref, 0, bytes, st_));
@@ -313,7 +313,7 @@
 -                        k_idx_sel1s<<<mr, 1024, kCap * 2, st_>>>(iscore_, pp, p_, lbmax, xi, isel_, insel_, kCap);
 +                        const int cap = arm.pidx ? std::min(lbmax, kCap) : kCap;
 +                        if (arm.pidx >= 3 && lbmax <= (arm.pidx >= 6 ? 131072 : 32768))
-+                            sm86_choose(arm.pidx >= 10 ? 34 : arm.pidx >= 6 ? arm.pidx + 26 : arm.pidx + 3, mr, iscore_, lbmax, pp, isel_, insel_, xi.seq, st_);
++                            sm86_choose(arm.pidx == 12 ? 42 : arm.pidx >= 10 ? 34 : arm.pidx >= 6 ? arm.pidx + 26 : arm.pidx + 3, mr, iscore_, lbmax, pp, isel_, insel_, xi.seq, st_);
 +                        else if (arm.pidx != 2 || !sm86_pp_idx_launch(iscore_, pp, p_, lbmax, xi, isel_, insel_, cap, mr, st_))
 +                            k_idx_sel1s<<<mr, 1024, cap * 2, st_>>>(iscore_, pp, p_, lbmax, xi, isel_, insel_, cap);
 +                        if (arm.pidx && arm.ptest) {
@@ -949,11 +949,11 @@
 @@ -305,4 +305,15 @@
          if (q) qe_hostmem::charged() += bytes;
          else { std::lock_guard<std::mutex> l(mu_); used_ -= bytes; }  // (free(nullptr) returns early: the bytes would stay counted)
-+        // A large KV segment needs one contiguous region, larger than a pinned slab.
++        // KV segments and branch checkpoints can spill beyond the pinned slabs.
 +        // Resolve its first write faults in parallel before the driver starts D2H.
 +        static const int touch = std::min(8, env_int("FLASH_SM86_TOUCH", 0));
-+        if (q && touch > 0 && bytes >= (size_t(128) << 20)) {
-+            constexpr size_t span = size_t(64) << 20;
++        if (q && touch > 0 && bytes >= (size_t(16) << 20)) {
++            const size_t span = (bytes < (size_t(256) << 20) ? size_t(2) : size_t(64)) << 20;
 +            flash_ng::NgPool::get().run(touch, [&](int k) {
 +                for (size_t start = k * span; start < bytes; start += touch * span)
 +                    for (size_t i = start; i < std::min(bytes, start + span); i += 4096)

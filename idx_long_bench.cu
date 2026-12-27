@@ -1,4 +1,5 @@
 #include "idx.cu"
+#include <cuda_profiler_api.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -155,7 +156,9 @@ static void timing(const std::vector<int>& modes) {
             CUDA_CHECK(cudaMemset(seq, 0, sizeof(unsigned)));
                 flash::sm86_long_select(mode, prefill, m, score, stride, pos, ids, counts, seq, nullptr);
                 CUDA_CHECK(cudaGetLastError());
-                const int repeats = prefill ? 3 : 15;
+                const bool profile = std::getenv("PROFILE") && stride == 106496;
+                if (profile) CUDA_CHECK(cudaProfilerStart());
+                const int repeats = profile ? 2 : prefill ? 11 : 31;
                 std::vector<float> samples;
                 for (int it = 0; it < repeats; ++it) {
                     CUDA_CHECK(cudaMemsetAsync(seq, 0, sizeof(unsigned), nullptr));
@@ -167,6 +170,7 @@ static void timing(const std::vector<int>& modes) {
                     CUDA_CHECK(cudaEventElapsedTime(&ms, begin, end));
                     samples.push_back(ms);
                 }
+                if (profile) CUDA_CHECK(cudaProfilerStop());
                 std::sort(samples.begin(), samples.end());
                 std::printf("LONG,time,mode=%d,prefill=%d,m=%d,stride=%d,median_ms=%.6f,min_ms=%.6f\n",
                             mode, prefill, m, stride, samples[samples.size() / 2], samples.front());
@@ -186,7 +190,7 @@ int main(int argc, char** argv) {
     std::vector<int> modes;
     for (int i = 1; i < argc; ++i) modes.push_back(std::atoi(argv[i]));
     if (modes.empty()) modes = {1, 2};
-    if (!correctness<8>(modes) || !correctness<12>(modes)) return 1;
+    if (!std::getenv("PROFILE") && (!correctness<8>(modes) || !correctness<12>(modes))) return 1;
     timing(modes);
     return 0;
 }

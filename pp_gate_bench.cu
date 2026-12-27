@@ -10,12 +10,12 @@
 #include <vector>
 
 using namespace flash;
-static constexpr int B = 4096, NI = (TOPK + 1) * B, NA = NI * NGRP;
+
 static constexpr int NW = (NE + 1) * NGRP;
 static constexpr int Rec = GG_Q + GG_S;
 static constexpr int Slack = SH8_GQ - GG_Q;
 
-__global__ void init_gate(char* records, int8_t* data) {
+__global__ void init_gate(char* records, int8_t* data, int B) {
     const int idx = blockIdx.x, t = threadIdx.x;
     const bool s8 = idx >= NE * NGRP;
     const int nr = s8 ? SH8_GQ : GG_Q;
@@ -65,7 +65,7 @@ __global__ void shuffle_kf(char* records, bool inverse, int* bad) {
     }
 }
 
-__global__ void check_gate(const unsigned* ref, const unsigned* got, int* wrong) {
+__global__ void check_gate(const unsigned* ref, const unsigned* got, int* wrong, int NA) {
     for (int j = threadIdx.x + blockIdx.x * blockDim.x; j < NA * 34; j += gridDim.x * blockDim.x) {
         int k = j / 34 * 64 + j % 34;
         if (ref[k] != got[k] && atomicAdd(wrong, 1) == 0)
@@ -78,10 +78,13 @@ template<typename T> T* allocate_gate(int count) {
 }
 
 int main(int argc, char** argv) {
+    int B = getenv("GATE_ROWS") ? atoi(getenv("GATE_ROWS")) : 4096;
+    if (B < 1 || B > 4096) return 2;
+    int NI = (TOPK + 1) * B, NA = NI * NGRP;
     char* weights = allocate_gate<char>(NW * Rec + NGRP * Slack);
     int8_t* xq = allocate_gate<int8_t>(B * XQ_LD);
     float2* xs = reinterpret_cast<float2*>(xq + H);
-    init_gate<<<NW, 256>>>(weights, xq);
+    init_gate<<<NW, 256>>>(weights, xq, B);
     int *tl = allocate_gate<int>(NI), *nj = allocate_gate<int>(1), *bad = allocate_gate<int>(1);
     float* wl = allocate_gate<float>(NI);
     __half *ref = allocate_gate<__half>(NA * GRP), *out = allocate_gate<__half>(NA * GRP);
@@ -125,7 +128,13 @@ int main(int argc, char** argv) {
         }
     }
     if (aoff != NA || tokens.size() != NI) return 2;
-    int n = work.size(), blocks = NA / 64 + NW;
+    int n = work.size(), blocks = (NA + 63) / 64 + NW;
+    int hist[8] = {};
+    for (const auto& j : work)
+        if (!(reinterpret_cast<uintptr_t>(j.w.gq) & 1)) ++hist[(j.n-1)/8];
+    printf("BINS,%d", B);
+    for (int v : hist) printf(",%d", v);
+    printf("\n");
     PfJob* jobs = allocate_gate<PfJob>(n);
     CUDA_CHECK(cudaMemcpy(tl,tokens.data(),NI * sizeof(int),cudaMemcpyHostToDevice));
     CUDA_CHECK(cudaMemcpy(wl,coeff.data(),NI * sizeof(float),cudaMemcpyHostToDevice));
@@ -158,7 +167,7 @@ int main(int argc, char** argv) {
         CUDA_CHECK(cudaMemset(out,0x55,NA*GRP*2));
         run(mode,out);
         CUDA_CHECK(cudaMemset(bad,0,sizeof(int)));
-        check_gate<<<512,256>>>((unsigned*)ref,(unsigned*)out,bad);
+        check_gate<<<512,256>>>((unsigned*)ref,(unsigned*)out,bad,NA);
         int errors;
         CUDA_CHECK(cudaMemcpy(&errors,bad,sizeof(int),cudaMemcpyDeviceToHost));
         if (errors) rc = 1;

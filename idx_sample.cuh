@@ -1,6 +1,6 @@
 // Sample ranks set an admission threshold only. Certify it over the entire
 // score row before using it. The final bitset keeps ties and original order.
-template<bool Prefill, int Unroll, bool Grid = false>
+template<bool Prefill, int Unroll, bool Grid = false, int Map = 0>
 static __global__ void __launch_bounds__(1024) sm86_sample_idx(const float* __restrict__ scores, int stride,
         const int* __restrict__ pos, int* __restrict__ ids, int* __restrict__ counts, unsigned* seq) { QE_IDLE_PROBE_SITE;
     constexpr int N = 1024, Cap = 3584, Words = 4096;
@@ -15,6 +15,7 @@ static __global__ void __launch_bounds__(1024) sm86_sample_idx(const float* __re
     __shared__ __align__(16) unsigned hist[256], bits[Words];
     __shared__ uint2 packed[Cap], digit;
     __shared__ unsigned admitted, totals[32];
+    constexpr bool vector = Map & 1, preload = Map & 2, all_warps = Map & 4;
     unsigned prefix = 0, k = IDX_TOPB;
     for (int j = tid; j < Words; j += N) bits[j] = 0;
     const int sample = ((tid >> 3) * (n / 8) / 128) * 8 + (tid & 7);
@@ -24,7 +25,7 @@ static __global__ void __launch_bounds__(1024) sm86_sample_idx(const float* __re
     };
     auto finish = [&] (int shift) {
         __syncthreads();
-        if (!warp) sm86_bin<false>(hist, k, &digit);
+        if (all_warps || !warp) sm86_bin<all_warps>(hist, k, &digit);
         __syncthreads();
         prefix |= digit.x << shift;
         k = digit.y;
@@ -72,16 +73,32 @@ static __global__ void __launch_bounds__(1024) sm86_sample_idx(const float* __re
     const int got = admitted;
     const bool fit = got >= IDX_TOPB && got <= Cap;
     const int size = fit ? got : n;
+    unsigned vreg[4];
+    if constexpr (preload) {
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const int i = tid + j*N;
+            vreg[j] = fit && i < got ? packed[i].x : 0;
+        }
+    }
     prefix = 0;
     k = IDX_TOPB;
 #pragma unroll 1
     for (int shift = 24; shift >= 0 && k; shift -= 8) {
         const unsigned keep = shift == 24 ? 0 : 0xffffffffu << (shift + 8);
         start();
-        for (int off = 0; off < size; off += N) {
-            const int i = off + tid;
-            const unsigned v = i >= size ? 0 : fit ? packed[i].x : sm86_long_key(src[i]);
-            sm86_long_hist_add(hist, (v >> shift) & 255u, i < size && (v & keep) == prefix);
+        if (preload && fit) {
+#pragma unroll
+            for (int j = 0; j < 4; ++j) {
+                const unsigned v = vreg[j];
+                sm86_long_hist_add(hist, (v >> shift) & 255u, tid + j*N < size && (v & keep) == prefix);
+            }
+        } else {
+            for (int off = 0; off < size; off += N) {
+                const int i = off + tid;
+                const unsigned v = i >= size ? 0 : fit ? packed[i].x : sm86_long_key(src[i]);
+                sm86_long_hist_add(hist, (v >> shift) & 255u, i < size && (v & keep) == prefix);
+            }
         }
         finish(shift);
     }
@@ -99,18 +116,37 @@ static __global__ void __launch_bounds__(1024) sm86_sample_idx(const float* __re
     }
     __syncthreads();
     unsigned v[4], rank[4], count = 0;
+    if constexpr (vector) {
+        const uint4 mask = reinterpret_cast<const uint4*>(bits)[tid];
+        v[0] = mask.x; v[1] = mask.y; v[2] = mask.z; v[3] = mask.w;
 #pragma unroll
-    for (int j = 0; j < 4; ++j) {
-        v[j] = bits[(warp*4 + j)*32 + lane];
-        const unsigned amount = __popc(v[j]);
-        unsigned inc = amount;
+        for (int j = 0; j < 4; ++j) {
+            rank[j] = count;
+            count += __popc(v[j]);
+        }
+        unsigned inc = count;
 #pragma unroll
         for (int d = 1; d < 32; d *= 2) {
             const unsigned prev = __shfl_up_sync(0xffffffffu, inc, d);
             if (lane >= d) inc += prev;
         }
-        rank[j] = count + inc - amount;
-        count += __shfl_sync(0xffffffffu, inc, 31);
+#pragma unroll
+        for (int j = 0; j < 4; ++j) rank[j] += inc - count;
+        count = __shfl_sync(0xffffffffu, inc, 31);
+    } else {
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            v[j] = bits[(warp*4 + j)*32 + lane];
+            const unsigned amount = __popc(v[j]);
+            unsigned inc = amount;
+#pragma unroll
+            for (int d = 1; d < 32; d *= 2) {
+                const unsigned prev = __shfl_up_sync(0xffffffffu, inc, d);
+                if (lane >= d) inc += prev;
+            }
+            rank[j] = count + inc - amount;
+            count += __shfl_sync(0xffffffffu, inc, 31);
+        }
     }
     if (!lane) totals[warp] = count;
     __syncthreads();
@@ -120,6 +156,6 @@ static __global__ void __launch_bounds__(1024) sm86_sample_idx(const float* __re
     for (int j = 0; j < 4; ++j) {
         int dst = base + rank[j];
         for (unsigned s = v[j]; s; s &= s-1)
-            ids[size_t(row)*stride + dst++] = ((warp*4+j)*32+lane)*32 + (__ffs(s) - 1);
+            ids[size_t(row)*stride + dst++] = (vector ? tid*4+j : (warp*4+j)*32+lane)*32 + (__ffs(s) - 1);
     }
 }

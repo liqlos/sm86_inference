@@ -5,7 +5,7 @@ namespace flash {
 #include "pp_gate_stream.cuh"
 #include "pp_gate_exact.cuh"
 
-template<bool SharedTile, int Mode = 0>
+template<bool SharedTile, int Mode = 0, int Split = 0, bool Fine = false>
 __global__ void __launch_bounds__(Mode >= 7 ? 512 : 256, 1) sm86_prefill_gu(const PfJob* __restrict__ jobs, const int* __restrict__ njobs,
         const int* __restrict__ tl, const float* __restrict__ wl, const int8_t* __restrict__ xq,
         const float2* __restrict__ xqs, __half* __restrict__ act) {
@@ -19,12 +19,17 @@ __global__ void __launch_bounds__(Mode >= 7 ? 512 : 256, 1) sm86_prefill_gu(cons
     for (int jb = blockIdx.x; jb < nj; jb += gridDim.x) {
         const int job = nj - 1 - jb;
         PfJob pj = jobs[job];
+        if constexpr (Split < 0) {
+            if (pj.n > -Split || job_s8<5>(pj.w.gq)) continue;
+        } else if constexpr (Split > 0) {
+            if (pj.n <= Split && !job_s8<5>(pj.w.gq)) continue;
+        }
         const int off = pj.aoff;
         pj.aoff = 0;
         __half* dst = act + (size_t)off * GRP;
         __half* tmp = SharedTile ? tile : dst;
         if constexpr (Mode >= 4) {
-            if (job_s8<5>(pj.w.gq)) {
+            if (Split >= 0 && job_s8<5>(pj.w.gq)) {
                 if constexpr (Mode >= 7)
                     sm86_stream_job<8,Mode == 33 ? 27 : Mode,true>(pj,tl,wl,xq,xqs,tmp,xs,ss,nullptr);
                 else {
@@ -38,10 +43,16 @@ __global__ void __launch_bounds__(Mode >= 7 ? 512 : 256, 1) sm86_prefill_gu(cons
                         sm86_exact_job<N>(pj,tl,wl,xq,xqs,tmp,xs,ss,reinterpret_cast<float*>(tile + 8192));
                     else sm86_stream_job<N,Mode>(pj,tl,wl,xq,xqs,tmp,xs,ss,reinterpret_cast<uint4*>(tile));
                 };
-                if (pj.n <= 16) go.template operator()<2>();
-                else if (pj.n <= 32) go.template operator()<4>();
-                else if (pj.n <= 48) go.template operator()<6>();
-                else go.template operator()<8>();
+                constexpr int low = Split > 0 ? Split : 0;
+                constexpr int high = Split < 0 ? -Split : 64;
+                if (Fine && low < 8 && pj.n <= 8) go.template operator()<1>();
+                else if (low < 16 && pj.n <= 16) go.template operator()<2>();
+                else if (Fine && low < 24 && high >= 24 && pj.n <= 24) go.template operator()<3>();
+                else if (low < 32 && high >= 32 && pj.n <= 32) go.template operator()<4>();
+                else if (Fine && low < 40 && high >= 40 && pj.n <= 40) go.template operator()<5>();
+                else if (low < 48 && high >= 48 && pj.n <= 48) go.template operator()<6>();
+                else if (Fine && high >= 56 && pj.n <= 56) go.template operator()<7>();
+                else if (high == 64) go.template operator()<8>();
             }
         } else {
             if (job_s8<5>(pj.w.gq))
@@ -91,14 +102,14 @@ __global__ void __launch_bounds__(Mode >= 7 ? 512 : 256, 1) sm86_prefill_gu(cons
 inline void sm86_prefill_gate(int mode, int blocks, const PfJob* jobs, const int* count, const int* tl,
         const float* wl, const int8_t* xq, const float2* xqs, __half* act, cudaStream_t st) {
     constexpr size_t stages = (size_t)GQ_NST * GQ_TT * (GQ_KS + (GQ_KS / 64) * sizeof(float2));
-    auto run = [&]<int Mode>() {
-        constexpr size_t bytes = stages + (Mode == 6 || Mode == 9 ? 49152 : Mode == 33 ? 32768 : 16384);
+    auto run = [&]<int Mode, int Split = 0, bool Fine = false>() {
+        constexpr size_t bytes = stages + (Mode == 6 || Mode == 9 ? 49152 : Mode == 33 ? 32768 : Split < 0 ? -Split * 256 : 16384);
         static const bool configured = [] {
-            CUDA_CHECK(cudaFuncSetAttribute(sm86_prefill_gu<true,Mode>, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes));
+            CUDA_CHECK(cudaFuncSetAttribute(sm86_prefill_gu<true,Mode,Split,Fine>, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes));
             return true;
         }();
         (void)configured;
-        sm86_prefill_gu<true,Mode><<<blocks, Mode >= 7 ? 512 : 256, bytes, st>>>(jobs, count, tl, wl, xq, xqs, act);
+        sm86_prefill_gu<true,Mode,Split,Fine><<<blocks, Mode >= 7 ? 512 : 256, bytes, st>>>(jobs, count, tl, wl, xq, xqs, act);
     };
     if (mode == 4) run.template operator()<4>();
     else if (mode == 5) run.template operator()<5>();
@@ -108,8 +119,10 @@ inline void sm86_prefill_gate(int mode, int blocks, const PfJob* jobs, const int
     else if (mode == 9) run.template operator()<9>();
 #ifdef SM86_KF_DIRECT
     else if (mode == 27) run.template operator()<31>();
+    else if (mode == 34) run.template operator()<31,0,true>();
 #else
     else if (mode == 27) run.template operator()<27>();
+    else if (mode == 34) run.template operator()<27,0,true>();
 #endif
 #ifdef SM86_GATE_PROBE
     else if (mode == 26) run.template operator()<26>();
@@ -119,6 +132,19 @@ inline void sm86_prefill_gate(int mode, int blocks, const PfJob* jobs, const int
     else if (mode == 31) run.template operator()<31>();
     else if (mode == 32) run.template operator()<32>();
     else if (mode == 33) run.template operator()<33>();
+    else if (mode == 35) {
+        run.template operator()<27,16>();
+        run.template operator()<27,-16>();
+    } else if (mode == 36) {
+        run.template operator()<27,32>();
+        run.template operator()<27,-32>();
+    } else if (mode == 37) {
+        run.template operator()<27,32,true>();
+        run.template operator()<27,-32,true>();
+    } else if (mode == 38) {
+        run.template operator()<27,16>();
+        run.template operator()<27,-16,true>();
+    }
 #endif
     else if (mode == 1) {
         constexpr size_t bytes = stages + (size_t)GQ_TT * GRP * sizeof(__half);

@@ -139,6 +139,8 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) modes.push_back(atoi(argv[i]));
     if (argc == 1) for (int i = 1; i <= 5; ++i) modes.push_back(i);
 #endif
+    const int common = getenv("PP_SHARED") ? atoi(getenv("PP_SHARED")) : 0;
+    if (common < 0 || common > 512) return 2;
     int times = getenv("REPS") ? atoi(getenv("REPS")) : 9;
     for (int s : positions) {
         int m = (s == 4097 || s == 1517 || s == 132097) ? 511 : Rows;
@@ -152,10 +154,10 @@ int main(int argc, char** argv) {
             if (!(r & 1) || order.empty()) {
                 order.resize(visible);
                 std::iota(order.begin(), order.end(), 0);
-                std::shuffle(order.begin(), order.end(), rng);
+                std::shuffle(order.begin() + common, order.end(), rng);
             } else {
                 const int identical = s == 15360 ? 510 : s == 32768 ? 0 : 300;
-                std::shuffle(order.begin() + identical, order.end(), rng);
+                std::shuffle(order.begin() + std::max(common, identical), order.end(), rng);
             }
             std::copy_n(order.begin(), n[r], ids.begin() + r * Width);
             std::sort(ids.begin() + r * Width, ids.begin() + r * Width + n[r]);
@@ -193,6 +195,12 @@ int main(int argc, char** argv) {
                 else if (mode == 37) sm86_rowp_retain<2,7><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
                 else if (mode == 38) sm86_rowp_retain<2,11><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
                 else if (mode == 39) sm86_rowp_retain<2,15><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 44) sm86_rowp_retain<2,143><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 45) sm86_rowp_retain<2,271><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 46) sm86_rowp_retain<2,399><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 47) sm86_rowp_retain<2,527><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 48) sm86_rowp_retain<2,655><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 49) sm86_rowp_retain<2,783><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
                 else if (mode == 40) sm86_rowp_retain<2,31><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,pk,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
                 else if (mode == 41) sm86_rowp_retain<2,95><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,pk,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
 #ifdef SM86_PAIR_TEST

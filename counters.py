@@ -18,7 +18,7 @@ METRICS = {
 
 
 def group(row):
-    name = re.sub(r"^(void )?(flash::|<unnamed>::)?", "", row["Kernel Name"]).split("(")[0]
+    name = re.sub(r"^(void )?(flash::|<unnamed>::)?", "", row["Kernel Name"]).replace("(int)", "").split("(")[0]
     return name, int(row["launch__grid_size"].replace(",", "")), int(row["launch__block_size"].replace(",", "")), int(row["launch__registers_per_thread"])
 
 

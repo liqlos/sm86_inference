@@ -147,6 +147,17 @@ __global__ void __launch_bounds__(128, Mode == 1 ? 3 : 2) sm86_rowp_retain(const
         const int first = k < key_count(s) ? key_pos(s, k) : 0;
         unsigned char* out = buf + (size_t)slot * QD_KEYS * Pitch;
         const uint8_t* srcbuf = value ? vc : kc;
+        constexpr int policy = (Tweak >> 7) & 7;
+        unsigned long long hint = 0;
+        if constexpr (policy >= 1 && policy <= 4) {
+            unsigned long long keep, stream_hint;
+            asm("createpolicy.fractional.L2::evict_last.b64 %0, 1.0;" : "=l"(keep));
+            asm("createpolicy.fractional.L2::evict_first.b64 %0, 1.0;" : "=l"(stream_hint));
+            if constexpr (policy == 1) hint = s == 0 ? keep : stream_hint;
+            if constexpr (policy == 2) hint = first < 2048 ? keep : stream_hint;
+            if constexpr (policy == 3) hint = stream_hint;
+            if constexpr (policy == 4) hint = keep;
+        }
 #pragma unroll
         for (int j = 0; j < 4; ++j) {
             const int key = (lane >> 3) * 4 + j;
@@ -157,7 +168,18 @@ __global__ void __launch_bounds__(128, Mode == 1 ? 3 : 2) sm86_rowp_retain(const
             for (int h = 0; h < 2; ++h) {
                 const int col = (lane & 7) * 16 + h * 128;
                 const unsigned addr = (unsigned)__cvta_generic_to_shared(out + key * Pitch + (col ^ ((key & 7) * 16)));
-                asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;" :: "r"(addr), "l"(src + col), "r"(ok ? 16 : 0) : "memory");
+                if constexpr (policy >= 1 && policy <= 4)
+                    asm volatile("cp.async.cg.shared.global.L2::cache_hint [%0], [%1], 16, %2, %3;" ::
+                        "r"(addr), "l"(src + col), "r"(ok ? 16 : 0), "l"(hint) : "memory");
+                else if constexpr (policy == 5)
+                    asm volatile("cp.async.cg.shared.global.L2::256B [%0], [%1], 16, %2;" ::
+                        "r"(addr), "l"(src + col), "r"(ok ? 16 : 0) : "memory");
+                else if constexpr (policy == 6)
+                    asm volatile("cp.async.ca.shared.global [%0], [%1], 16, %2;" ::
+                        "r"(addr), "l"(src + col), "r"(ok ? 16 : 0) : "memory");
+                else
+                    asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;" ::
+                        "r"(addr), "l"(src + col), "r"(ok ? 16 : 0) : "memory");
             }
         }
         asm volatile("cp.async.commit_group;" ::: "memory");
