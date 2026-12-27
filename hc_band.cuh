@@ -31,10 +31,27 @@ static __device__ __forceinline__ void hc_band_body(const uint4* __restrict__ q,
     };
     constexpr int first = (Hint & 16) ? 0 : (Hint & 32) ? 4 : 8;
     load.template operator()<0,first>();
+    if constexpr (Hint & 512) {
+        const uint2 p = __ldg(reinterpret_cast<const uint2*>(sc) + off*8 + g);
+        const bf16* packed = reinterpret_cast<const bf16*>(&p);
 #pragma unroll
-    for (int j = 0; j < 2; ++j) {
-        s0[j] = __bfloat162float(s[j * 16]);
-        s8[j] = __bfloat162float(s[j * 16 + 8]);
+        for (int j = 0; j < 2; ++j) {
+            s0[j] = __bfloat162float(packed[j*2]);
+            s8[j] = __bfloat162float(packed[j*2+1]);
+        }
+    } else if constexpr (Hint & 1024) {
+        const float s = __bfloat162float(sc[off*32+lane]);
+#pragma unroll
+        for (int j = 0; j < 2; ++j) {
+            s0[j] = __shfl_sync(0xffffffffu,s,j*16+g);
+            s8[j] = __shfl_sync(0xffffffffu,s,j*16+g+8);
+        }
+    } else {
+#pragma unroll
+        for (int j = 0; j < 2; ++j) {
+            s0[j] = __bfloat162float(s[j * 16]);
+            s8[j] = __bfloat162float(s[j * 16 + 8]);
+        }
     }
     if constexpr ((Hint & 7) > 0 && !(Hint & 1)) fetch();
     if constexpr (!(Hint & 64)) load.template operator()<first,8>();
@@ -76,11 +93,11 @@ static __device__ __forceinline__ void hc_band_body(const uint4* __restrict__ q,
             const uint4 z = weight[i];
             if constexpr (Aligned) {
                 uint4 v = hc_ldmatrix(&x[warp][i * 16 + lane / 8 * 4]);
-                hc_mma<(Hint >> 7)>(c, z.x, z.y, v.x, v.y);
-                hc_mma<(Hint >> 7)>(c, z.z, z.w, v.z, v.w);
+                hc_mma<((Hint >> 7) & 3)>(c, z.x, z.y, v.x, v.y);
+                hc_mma<((Hint >> 7) & 3)>(c, z.z, z.w, v.z, v.w);
             } else {
-                hc_mma<(Hint >> 7)>(c, z.x, z.y, b[i * 16], b[i * 16 + 4]);
-                hc_mma<(Hint >> 7)>(c, z.z, z.w, b[i * 16 + 8], b[i * 16 + 12]);
+                hc_mma<((Hint >> 7) & 3)>(c, z.x, z.y, b[i * 16], b[i * 16 + 4]);
+                hc_mma<((Hint >> 7) & 3)>(c, z.z, z.w, b[i * 16 + 8], b[i * 16 + 12]);
             }
         }
         a0 = __fmaf_rn(c[0], s0[j], a0);

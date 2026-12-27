@@ -1,7 +1,7 @@
 template<int Pack, int Min, bool Stream, int Order = 3, int Unroll = 8>
 static __global__ void __launch_bounds__(128, Min) sm86_gu_one(const MoeJob* __restrict__ jobs,
-        const float* __restrict__ jw, const __half* __restrict__ x, __half* __restrict__ act) {
-    const int block = blockIdx.x, tid = threadIdx.x;
+        const float* __restrict__ jw, const __half* __restrict__ x, __half* __restrict__ act, int offset = 0) {
+    const int block = blockIdx.x + offset, tid = threadIdx.x;
     constexpr int Fixed = TOPK * NGRP;
     if (block >= Fixed * 16) {
         const int i = block - Fixed * 16, dst = (Fixed + i) * MAXM;

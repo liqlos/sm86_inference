@@ -36,10 +36,31 @@ static __device__ __forceinline__ void hc_lane_body(const uint4* __restrict__ q,
         if (block >= 64) return;
     } else if constexpr (!(Mode & 2)) weights();
     auto params = [&]() {
+        if constexpr (Mode & 512) {
+            const uint4 s = __ldg(reinterpret_cast<const uint4*>(sc) + T*8 + g);
+            const unsigned packed[4] = {s.x,s.y,s.z,s.w};
 #pragma unroll
-        for (int j = 0; j < 4; ++j) {
-            scale[j][0] = __half2float(sc[T * 64 + j * 16 + g]);
-            scale[j][1] = __half2float(sc[T * 64 + j * 16 + 8 + g]);
+            for (int j = 0; j < 4; ++j) {
+                const float2 z = __half22float2(*reinterpret_cast<const __half2*>(&packed[j]));
+                scale[j][0] = z.x;
+                scale[j][1] = z.y;
+            }
+        } else if constexpr (Mode & 1024) {
+            const unsigned s = __ldg(reinterpret_cast<const unsigned*>(sc) + T*32 + lane);
+#pragma unroll
+            for (int j = 0; j < 4; ++j) {
+#pragma unroll
+                for (int i = 0; i < 2; ++i) {
+                    const unsigned p = __shfl_sync(0xffffffffu,s,j*8 + i*4 + g/2);
+                    scale[j][i] = __half2float(__ushort_as_half((unsigned short)(p >> (16*(g&1)))));
+                }
+            }
+        } else {
+#pragma unroll
+            for (int j = 0; j < 4; ++j) {
+                scale[j][0] = __half2float(sc[T * 64 + j * 16 + g]);
+                scale[j][1] = __half2float(sc[T * 64 + j * 16 + 8 + g]);
+            }
         }
         if constexpr (Mode & 32) {
             const int pos = br * H + T * 4;
@@ -89,11 +110,11 @@ static __device__ __forceinline__ void hc_lane_body(const uint4* __restrict__ q,
             const uint32_t* src = reinterpret_cast<const uint32_t*>(values + k*32) + t;
             if constexpr (Mode & 4) {
                 uint4 h = hc_ldmatrix(values + k*32 + (lane >> 3)*8);
-                hc_mma<(Mode >> 7)>(c,w[k].x,w[k].y,h.x,h.y);
-                hc_mma<(Mode >> 7)>(c,w[k].z,w[k].w,h.z,h.w);
+                hc_mma<((Mode >> 7) & 3)>(c,w[k].x,w[k].y,h.x,h.y);
+                hc_mma<((Mode >> 7) & 3)>(c,w[k].z,w[k].w,h.z,h.w);
             } else {
-                hc_mma<(Mode >> 7)>(c,w[k].x,w[k].y,src[0],src[4]);
-                hc_mma<(Mode >> 7)>(c,w[k].z,w[k].w,src[8],src[12]);
+                hc_mma<((Mode >> 7) & 3)>(c,w[k].x,w[k].y,src[0],src[4]);
+                hc_mma<((Mode >> 7) & 3)>(c,w[k].z,w[k].w,src[8],src[12]);
             }
         }
         acc[0] = __fmaf_rn(c[0],scale[j][0],acc[0]);

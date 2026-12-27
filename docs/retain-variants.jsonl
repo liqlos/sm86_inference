@@ -1,0 +1,16 @@
+{"mode": 1, "name": "unchanged", "changes": 0, "pcs": []}
+{"mode": 2, "name": "original_yield_off", "changes": 186, "pcs": []}
+{"mode": 3, "name": "yield_1", "changes": 1039, "pcs": []}
+{"mode": 4, "name": "yield_2", "changes": 519, "pcs": []}
+{"mode": 5, "name": "yield_4", "changes": 259, "pcs": []}
+{"mode": 6, "name": "yield_8", "changes": 128, "pcs": []}
+{"mode": 7, "name": "yield_16", "changes": 63, "pcs": []}
+{"mode": 8, "name": "yield_32", "changes": 31, "pcs": []}
+{"mode": 9, "name": "qk_tile", "changes": 6, "pcs": ["0x7300", "0x9800", "0xdac0", "0xfa70", "0x12ae0", "0x14a90"]}
+{"mode": 10, "name": "softmax_tile", "changes": 6, "pcs": ["0x9800", "0xb250", "0xfa70", "0x10820", "0x14a90", "0x15850"]}
+{"mode": 11, "name": "pv_tile", "changes": 6, "pcs": ["0xbe70", "0xd0e0", "0x11250", "0x12110", "0x163f0", "0x17130"]}
+{"mode": 12, "name": "loop_tile", "changes": 6, "pcs": ["0x7300", "0xd0e0", "0xdac0", "0x12110", "0x12ae0", "0x17130"]}
+{"mode": 13, "name": "qk_start", "changes": 6, "pcs": ["0x7300", "0x9800", "0xdac0", "0xfa70", "0x12ae0", "0x14a90"]}
+{"mode": 14, "name": "softmax_start", "changes": 6, "pcs": ["0x9800", "0xb250", "0xfa70", "0x10820", "0x14a90", "0x15850"]}
+{"mode": 15, "name": "pv_start", "changes": 6, "pcs": ["0xbe70", "0xd0e0", "0x11250", "0x12110", "0x163f0", "0x17130"]}
+{"mode": 16, "name": "loop_start", "changes": 6, "pcs": ["0x7300", "0xd0e0", "0xdac0", "0x12110", "0x12ae0", "0x17130"]}

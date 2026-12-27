@@ -1,0 +1,12 @@
+{"arm":"stock","batch":1,"block":0,"steps":2,"warm":4,"context":0,"audit":2,"nbytes":88631600,"tensors":2588,"tokens":"reference"}
+{"arm":"inp8+hu7+rt30+dn31+side143+att4+rec8+hd119+gu20+out22+mid13+sh6+idx26+ix3+ab1+patt49+rows4+pgu34+pdn2+pjobs5+pidx12+phu5","batch":1,"block":0,"steps":2,"warm":4,"context":0,"audit":2,"nbytes":88631600,"tensors":2588,"tokens":"equal"}
+{"arm":"inp8+hu7+rt30+dn31+side143+att4+rec8+hd119+gu20+out22+mid13+sh6+idx21+ix3+ab1+patt39+rows4+pgu27+pdn2+pjobs5+pidx10+phu5","batch":1,"block":0,"steps":2,"warm":4,"context":0,"audit":2,"nbytes":88631600,"tensors":2588,"tokens":"equal"}
+{"arm":"stock","batch":2,"block":0,"steps":2,"warm":4,"context":0,"audit":2,"nbytes":178583520,"tensors":2588,"tokens":"reference"}
+{"arm":"inp8+hu7+rt30+dn31+side143+att4+rec8+hd119+gu20+out22+mid13+sh6+idx26+ix3+ab1+patt49+rows4+pgu34+pdn2+pjobs5+pidx12+phu5","batch":2,"block":0,"steps":2,"warm":4,"context":0,"audit":2,"nbytes":178583520,"tensors":2588,"tokens":"equal"}
+{"arm":"inp8+hu7+rt30+dn31+side143+att4+rec8+hd119+gu20+out22+mid13+sh6+idx21+ix3+ab1+patt39+rows4+pgu27+pdn2+pjobs5+pidx10+phu5","batch":2,"block":0,"steps":2,"warm":4,"context":0,"audit":2,"nbytes":178583520,"tensors":2588,"tokens":"equal"}
+{"arm":"stock","batch":4,"block":0,"steps":2,"warm":4,"context":0,"audit":2,"nbytes":362480960,"tensors":2588,"tokens":"reference"}
+{"arm":"inp8+hu7+rt30+dn31+side143+att4+rec8+hd119+gu20+out22+mid13+sh6+idx26+ix3+ab1+patt49+rows4+pgu34+pdn2+pjobs5+pidx12+phu5","batch":4,"block":0,"steps":2,"warm":4,"context":0,"audit":2,"nbytes":362480960,"tensors":2588,"tokens":"equal"}
+{"arm":"inp8+hu7+rt30+dn31+side143+att4+rec8+hd119+gu20+out22+mid13+sh6+idx21+ix3+ab1+patt39+rows4+pgu27+pdn2+pjobs5+pidx10+phu5","batch":4,"block":0,"steps":2,"warm":4,"context":0,"audit":2,"nbytes":362480960,"tensors":2588,"tokens":"equal"}
+{"arm":"stock","batch":8,"block":0,"steps":2,"warm":4,"context":0,"audit":2,"nbytes":746250240,"tensors":2588,"tokens":"reference"}
+{"arm":"inp8+hu7+rt30+dn31+side143+att4+rec8+hd119+gu20+out22+mid13+sh6+idx26+ix3+ab1+patt49+rows4+pgu34+pdn2+pjobs5+pidx12+phu5","batch":8,"block":0,"steps":2,"warm":4,"context":0,"audit":2,"nbytes":746250240,"tensors":2588,"tokens":"equal"}
+{"arm":"inp8+hu7+rt30+dn31+side143+att4+rec8+hd119+gu20+out22+mid13+sh6+idx21+ix3+ab1+patt39+rows4+pgu27+pdn2+pjobs5+pidx10+phu5","batch":8,"block":0,"steps":2,"warm":4,"context":0,"audit":2,"nbytes":746250240,"tensors":2588,"tokens":"equal"}

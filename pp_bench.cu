@@ -116,7 +116,9 @@ int main(int argc, char** argv) {
 #ifdef SM86_PP_TIMING
     std::vector<CUfunction> functions(argc);
     std::string name;
-    if (!(std::ifstream("build/row.symbol") >> name)) return 2;
+    const char* symbol = getenv("PP_SYMBOL");
+    if (!(std::ifstream(symbol ? symbol : "build/row.symbol") >> name)) return 2;
+    const bool retain = name.find("sm86_rowp_retain") != std::string::npos;
     for (int i = 1; i < argc; ++i) {
         CUmodule module;
         loaded(cuModuleLoad(&module, argv[i]));
@@ -142,6 +144,7 @@ int main(int argc, char** argv) {
     const int common = getenv("PP_SHARED") ? atoi(getenv("PP_SHARED")) : 0;
     if (common < 0 || common > 512) return 2;
     int times = getenv("REPS") ? atoi(getenv("REPS")) : 9;
+    const int profile_pos = getenv("PP_PROFILE_POS") ? atoi(getenv("PP_PROFILE_POS")) : 65024;
     const char* path = getenv("FLASH_SM86_INDEX_FILE");
     FILE* trace = path ? fopen(path, "rb") : nullptr;
     if (path && !trace) return 2;
@@ -188,6 +191,7 @@ int main(int argc, char** argv) {
             std::sort(ids.begin() + r * Width, ids.begin() + r * Width + n[r]);
         }
         if (trace) printf("ACCESS,%zu,%d,%d,%d,%d\n",it,s,m,overlap,unique);
+        if (getenv("PROFILE") && s != profile_pos) continue;
         CUDA_CHECK(cudaMemcpy(pos, &s, 4, cudaMemcpyHostToDevice));
         CUDA_CHECK(cudaMemcpy(base, rb.data(), 4 * m, cudaMemcpyHostToDevice));
         CUDA_CHECK(cudaMemcpy(sel, ids.data(), 4 * m * Width, cudaMemcpyHostToDevice));
@@ -201,7 +205,8 @@ int main(int argc, char** argv) {
                     int stride = Width;
                     void* args[] = {&q,&k,&v,&ks,&vs,&pos,&d,&plan,&xq,&sel,&count,&stride,&m,&base,&map,&q16};
                     constexpr int smem = 4 * QD_KEYS * 2 * (HD + 16) + 4 * 2 * QD_KEYS * 4;
-                    loaded(cuLaunchKernel(functions[mode],(m+1)/2,NKV,1,128,1,1,smem,0,args,nullptr));
+                    const int stage_bytes = 8 * QD_KEYS * HD + 4 * (NQ / NKV) * HD;
+                    loaded(cuLaunchKernel(functions[mode],(m+1)/2,NKV,1,128,1,1,retain ? stage_bytes : smem,0,args,nullptr));
                 }
 #else
 #ifdef SM86_PAIR_TEST
@@ -231,6 +236,13 @@ int main(int argc, char** argv) {
                 else if (mode == 51) sm86_rowp_retain<2,1807><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
                 else if (mode == 52) sm86_rowp_retain<2,3087><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
                 else if (mode == 53) sm86_rowp_retain<2,3855><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 57) sm86_rowp_retain<2,12047><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 58) sm86_rowp_retain<2,20239><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 59) sm86_rowp_retain<2,28431><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 60) sm86_rowp_retain<2,36623><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 61) sm86_rowp_retain<2,44815><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 62) sm86_rowp_retain<2,53007><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 63) sm86_rowp_retain<2,61199><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
                 else if (mode == 54) sm86_rowp_retain<2,5135><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
                 else if (mode == 55) sm86_rowp_retain<2,5903><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
                 else if (mode == 56) sm86_rowp_retain<2,2831><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
@@ -239,6 +251,14 @@ int main(int argc, char** argv) {
 #ifdef SM86_PAIR_TEST
                 else if (mode == 42) sm86_rowp_retain<2,63><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,sk,sv,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
                 else if (mode == 43) sm86_rowp_retain<2,127><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,sk,sv,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 64) sm86_rowp_retain<2,3967><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,sk,sv,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 65) sm86_rowp_retain<2,12159><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,sk,sv,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 66) sm86_rowp_retain<2,20351><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,sk,sv,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 67) sm86_rowp_retain<2,28543><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,sk,sv,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 68) sm86_rowp_retain<2,3903><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,sk,sv,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 69) sm86_rowp_retain<2,12095><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,sk,sv,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 70) sm86_rowp_retain<2,20287><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,sk,sv,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 71) sm86_rowp_retain<2,28479><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,sk,sv,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
 #endif
                 else if (mode == 23) sm86_pp_attention_tile(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base,nullptr);
                 else if (mode) sm86_pp_attention(mode, q, mode == 9 || mode == 10 || mode == 21 || mode == 22 ? pk : k, v, ks, vs, pos, d, plan, xq, sel, count, Width, m, base, nullptr);
@@ -255,7 +275,7 @@ int main(int argc, char** argv) {
                 failures++;
                 continue;
             }
-            if (getenv("PROFILE") && s == 65024) CUDA_CHECK(cudaProfilerStart());
+            if (getenv("PROFILE") && s == profile_pos) CUDA_CHECK(cudaProfilerStart());
             std::vector<float> us;
             for (int r = -2; r < times; ++r) {
                 CUDA_CHECK(cudaEventRecord(a));
@@ -266,7 +286,7 @@ int main(int argc, char** argv) {
                 CUDA_CHECK(cudaEventElapsedTime(&ms, a, b));
                 if (r >= 0) us.push_back(ms * 1000.f);
             }
-            if (getenv("PROFILE") && s == 65024) CUDA_CHECK(cudaProfilerStop());
+            if (getenv("PROFILE") && s == profile_pos) CUDA_CHECK(cudaProfilerStop());
             std::sort(us.begin(), us.end());
             printf("PAIR,%d,%d,%d,%d,%.3f\n", s, m, mode, Cols * m, us[times / 2]);
         }

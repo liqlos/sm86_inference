@@ -52,6 +52,12 @@ __global__ void hc_relayout(unsigned *out, const unsigned* in, int size, bool sw
     out[i] = swap ? __byte_perm(w,0,0x3120) : w;
 }
 
+template<int Width>
+__global__ void hc_pack_scale(unsigned short* dst, const unsigned short* src) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    dst[i] = src[(i / Width) * Width + (i % Width) * 8 % Width + (i % Width) / (Width/8)];
+}
+
 template<class T> static T* hc_alloc(size_t n) {
     T* p = nullptr; CUDA_CHECK(cudaMalloc(&p,sizeof(T)*n)); return p;
 }
@@ -84,7 +90,20 @@ int hc_experiment(int argc, char** argv) {
     if (argc == 1) for (int i = m == 1 ? 47 : 55; i <= (m == 1 ? 54 : 70); ++i) modes.push_back(i);
     auto encoded = layers;
     auto swapped = layers;
-    if (*std::max_element(modes.begin(), modes.end()) >= 130) {
+    auto compact = layers;
+    if (std::any_of(modes.begin(), modes.end(), [](int v) { return v >= 133; })) {
+        for (auto& w : compact) {
+            const int dn = HCD_ROWS*RW/128, up = 8192*256/64;
+            auto* s = hc_alloc<unsigned short>(dn);
+            auto* u = hc_alloc<unsigned short>(up);
+            hc_pack_scale<32><<<dn / 256,256>>>(s,reinterpret_cast<const unsigned short*>(w.fd.s));
+            hc_pack_scale<64><<<up / 256,256>>>(u,reinterpret_cast<const unsigned short*>(w.us));
+            w.fd.s = reinterpret_cast<bf16*>(s);
+            w.us = reinterpret_cast<__half*>(u);
+        }
+        CUDA_CHECK(cudaDeviceSynchronize());
+    }
+    if (std::any_of(modes.begin(), modes.end(), [](int v) { return v >= 130 && v <= 132; })) {
         for (auto* v : {&encoded, &swapped}) {
             auto pack = [&](const uint4* p, int n) {
                 auto* data = hc_alloc<uint4>(n / 16);
@@ -102,7 +121,7 @@ int hc_experiment(int argc, char** argv) {
     std::vector<unsigned> gold(sizeof(*init)/4), got(gold.size());
     for (int mode : modes) {
         auto run = [&](int i, bool trace) {
-            const auto& w = (mode < 130 ? layers : mode == 130 ? encoded : swapped)[i];
+            const auto& w = (mode < 130 || mode >= 133 ? layers : mode == 130 ? encoded : swapped)[i];
             float* pp = trace ? cap->p : nullptr;
             __half* hh = trace ? cap->hh : nullptr;
             if ((mode >= 55 && mode <= 70) || (m > 1 && mode == 46)) {
@@ -125,6 +144,38 @@ int hc_experiment(int argc, char** argv) {
                     sm86_multi_up(mode,w,cap->dst,cap->x,cap->xh,cap->y,cap->rinv,a,cap->packed,nullptr,0,cap->inj,hh,m);
             } else if (mode >= 101 && mode <= 108) {
                 sm86_hc_relay(mode,w,R,cap->dst,cap->y,cap->inj,cap->rinv,pp,hh,cap->x,cap->xh,cap->packed,true,a);
+            } else if (mode >= 133) {
+                auto launch = [&]<int W,int D,int U>() {
+                    const auto& hd = D & 512 ? compact[i] : w;
+                    const auto& hu = U & 512 ? compact[i] : w;
+                    sm86_joined_hcd<true,D><<<72,256,0,a>>>(hd.fd.q,hd.fd.s,R,cap->dst,cap->y,cap->inj,cap->rinv,pp,w.uq);
+                    sm86_lane_up<W,U><<<(512+W-1)/W,W*32,0,a>>>(hu.uq,hu.us,hu.norm,cap->dst,cap->x,cap->xh,
+                                                               cap->y,cap->rinv,cap->packed,cap->inj,hh);
+                };
+                switch (mode) {
+                    case 133: launch.template operator()<8,104,13>(); break;
+                    case 134: launch.template operator()<8,616,13>(); break;
+                    case 135: launch.template operator()<8,104,525>(); break;
+                    case 136: launch.template operator()<8,616,525>(); break;
+                    case 137: launch.template operator()<8,1128,13>(); break;
+                    case 138: launch.template operator()<8,104,1037>(); break;
+                    case 139: launch.template operator()<8,1128,1037>(); break;
+                    case 140: launch.template operator()<7,104,13>(); break;
+                    case 141: launch.template operator()<6,104,13>(); break;
+                    case 142: launch.template operator()<5,104,13>(); break;
+                    case 143: launch.template operator()<4,104,13>(); break;
+                    case 144: launch.template operator()<7,616,525>(); break;
+                    case 145: launch.template operator()<6,616,525>(); break;
+                    case 146: launch.template operator()<5,616,525>(); break;
+                    case 147: launch.template operator()<4,616,525>(); break;
+                    case 148: launch.template operator()<8,616,517>(); break;
+                    case 149: launch.template operator()<8,616,533>(); break;
+                    case 150: launch.template operator()<8,616,541>(); break;
+                    case 151: launch.template operator()<8,616,557>(); break;
+                    case 152: launch.template operator()<8,616,589>(); break;
+                    case 153: launch.template operator()<8,616,621>(); break;
+                    default: return;
+                }
             } else if (mode >= 130) {
                 auto launch = [&]<int L>() {
                     sm86_joined_hcd<true,104+128*L><<<72,256,0,a>>>(w.fd.q,w.fd.s,R,cap->dst,cap->y,cap->inj,cap->rinv,pp,w.uq);

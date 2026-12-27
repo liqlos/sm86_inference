@@ -98,5 +98,9 @@ build/warp_timing 31 build/warp-?.cubin
 | idx_long_bench, четыре слова с NCU | 1182 | 1301 | e1b033440b77 |
 | pp_gdn_bench, подготовка DeltaNet | 768 | 845 | da0203e9c253 |
 | pp_gdn_bench с NCU | 1308 | 1439 | d71c512d272f |
+| moe_bench, перекрытие двух частей | 562 | 619 | 9456a698fce3 |
+| pp_bench, полное окно и пары E4M3 с NCU | 3494 | 3844 | 3399a67b9a3d |
+| pp_driver, 16 cubin sm86_rowp_retain | 1366 | 1503 | d118e0f44221 |
+| pp_driver, sm86_rowp_retain с NCU | 2470 | 2717 | 3922f05f68a6 |
 
 Для проверки портов регистров собрать bank_timing.cu теми же двумя командами nvcc, что для warp_timing.cu, заменив warp на bank в именах. Проверить интервал 0x2a0…0x490 в build/bank.cubin, выполнить python bank_variants.py с pyelftools, на карте запустить `build/bank_timing 21 build/bank-*-*.cubin`. Для разбора модели сохранить `cuobjdump -arch sm_86 -sass build/v49.so` в build/v49.sass и выполнить `python3 ffma_spans.py build/v49.sass` с cu++filt в PATH.

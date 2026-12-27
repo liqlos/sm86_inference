@@ -1,9 +1,8 @@
-__device__ __forceinline__ void sm86_tile_reg(RpRow& R, float sc[4], const float* kss, const float* vss, int k0, int nk, int g, int t4,
-                                        uint32_t* result, float factor = 1.f) {
+__device__ __forceinline__ void sm86_tile_values(RpRow& R, float sc[4], float kg, float kg8, float vg, float vg8,
+        int k0, int nk, int g, uint32_t* result) {
     // sc: S^T of 16 keys (rows g / g + 8) x heads 2 t4 (+1); keys k0 + key valid while < nk
     const bool okg = k0 + g < nk, okg8 = k0 + g + 8 < nk;
     {
-        const float kg = kss[g] * factor, kg8 = kss[g + 8] * factor;
         sc[0] = okg ? sc[0] * kg : -INFINITY;
         sc[1] = okg ? sc[1] * kg : -INFINITY;
         sc[2] = okg8 ? sc[2] * kg8 : -INFINITY;
@@ -35,11 +34,14 @@ __device__ __forceinline__ void sm86_tile_reg(RpRow& R, float sc[4], const float
     R.mb = nmb;
 #pragma unroll
     for (int j = 0; j < HD / 16; j++) { R.o[j][0] *= ca; R.o[j][1] *= cb; R.o[j][2] *= ca; R.o[j][3] *= cb; }
-    const float vg = vss[g] * factor, vg8 = vss[g + 8] * factor;
     const __half2 u = __floats2half2_rn(sc[0] * vg, sc[1] * vg);
     const __half2 v = __floats2half2_rn(sc[2] * vg8, sc[3] * vg8);
     asm("movmatrix.sync.aligned.m8n8.trans.b16 %0, %1;" : "=r"(result[0]) : "r"(*reinterpret_cast<const uint32_t*>(&u)));
     asm("movmatrix.sync.aligned.m8n8.trans.b16 %0, %1;" : "=r"(result[1]) : "r"(*reinterpret_cast<const uint32_t*>(&v)));
+}
+__device__ __forceinline__ void sm86_tile_reg(RpRow& R, float sc[4], const float* kss, const float* vss, int k0, int nk, int g, int t4,
+                                        uint32_t* result, float factor = 1.f) {
+    sm86_tile_values(R,sc,kss[g]*factor,kss[g+8]*factor,vss[g]*factor,vss[g+8]*factor,k0,nk,g,result);
 }
 static __device__ __forceinline__ void sm86_pair_bits(unsigned a, unsigned& first, unsigned& second) {
     first = a & 0xbf80bf80u;
@@ -500,7 +502,7 @@ __global__ void __launch_bounds__(128, 2) sm86_rowp(const float* __restrict__ qb
 static void sm86_pp_attention(int mode, const float* qb, const uint8_t* kc, const uint8_t* vc, const float* ks,
         const float* vs, const int* pos, AttnDst dst, Plan p, Xchg xq, const int* sel, const int* nsel,
         int lbmax, int m, const int* rbase, cudaStream_t st) {
-    if (mode == 34 || mode == 35 || mode == 39 || mode == 49 || mode == 53) {
+    if (mode == 34 || mode == 35 || mode == 39 || mode == 49 || mode == 53 || mode == 59) {
         const dim3 grid((m + 1) / 2, NKV);
         auto run = [&]<int Stages, int Tweak = 3>() {
             sm86_rowp_retain<Stages,Tweak><<<grid, 128, int(SM86_PP_RETAIN_SMEM<Stages>), st>>>(
@@ -510,6 +512,7 @@ static void sm86_pp_attention(int mode, const float* qb, const uint8_t* kc, cons
         else if (mode == 39) run.template operator()<2,15>();
         else if (mode == 49) run.template operator()<2,783>();
         else if (mode == 53) run.template operator()<2,3855>();
+        else if (mode == 59) run.template operator()<2,28431>();
         else run.template operator()<2>();
         return;
     }

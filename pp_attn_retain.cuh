@@ -142,9 +142,13 @@ __global__ void __launch_bounds__(128, Mode == 1 ? 3 : 2) sm86_rowp_retain(const
     unsigned char* buf = qd_sm + (size_t)warp * Slots * QD_KEYS * Pitch;
     auto stream = [&](int t) { return t < nt[0] ? 0 : t < nt[0] + nt[1] ? 1 : 2; };
     auto start = [&](int t, int s) { return (t - (s == 0 ? 0 : s == 1 ? nt[0] : nt[0] + nt[1])) * QD_KEYS; };
+    constexpr bool early_v = Tweak & 8192, reg_scale = Tweak & 16384, row_load = Tweak & 32768;
+    static_assert(!(early_v || reg_scale || row_load) || Mode == 2);
+    float next_k = 0.f, next_v = 0.f;
     auto stage = [&](int t, bool value, int slot) {
-        const int s = stream(t), k0 = start(t, s), k = k0 + (lane >> 3) * 4;
+        const int s = stream(t), k0 = start(t, s), k = k0 + (lane >> (row_load ? 4 : 3)) * 4;
         const int first = k < key_count(s) ? key_pos(s, k) : 0;
+        const int second = row_load && k + 8 < key_count(s) ? key_pos(s, k + 8) : 0;
         unsigned char* out = buf + (size_t)slot * QD_KEYS * Pitch;
         const uint8_t* srcbuf = value ? vc : kc;
         constexpr int policy = (Tweak >> 7) & 7;
@@ -160,13 +164,13 @@ __global__ void __launch_bounds__(128, Mode == 1 ? 3 : 2) sm86_rowp_retain(const
         }
 #pragma unroll
         for (int j = 0; j < 4; ++j) {
-            const int key = (lane >> 3) * 4 + j;
-            const bool ok = k + j < key_count(s);
-            const size_t row = ok ? (size_t)(first + j) : 0;
-            const uint8_t* src = srcbuf + (row * NKV + kvh) * HD;
 #pragma unroll
             for (int h = 0; h < 2; ++h) {
-                const int col = (lane & 7) * 16 + h * 128;
+                const int key = k - k0 + j + (row_load ? 8 * h : 0);
+                const bool ok = k0 + key < key_count(s);
+                const size_t row = ok ? (size_t)((row_load && h ? second : first) + j) : 0;
+                const uint8_t* src = srcbuf + (row * NKV + kvh) * HD;
+                const int col = row_load ? (lane & 15) * 16 : (lane & 7) * 16 + h * 128;
                 const unsigned addr = (unsigned)__cvta_generic_to_shared(out + key * Pitch + (col ^ ((key & 7) * 16)));
                 if constexpr (policy >= 1 && policy <= 4)
                     asm volatile("cp.async.cg.shared.global.L2::cache_hint [%0], [%1], 16, %2, %3;" ::
@@ -183,7 +187,14 @@ __global__ void __launch_bounds__(128, Mode == 1 ? 3 : 2) sm86_rowp_retain(const
             }
         }
         asm volatile("cp.async.commit_group;" ::: "memory");
-        if (!value && lane < QD_KEYS) {
+        if constexpr (reg_scale) {
+            if (!value) {
+                const int i = k0 + (lane & 15);
+                const size_t row = (size_t)(i < key_count(s) ? key_pos(s,i) : 0) * NKV + kvh;
+                next_k = i < key_count(s) ? ks[row] * 256.f : 0.f;
+                next_v = i < key_count(s) ? vs[row] * 256.f : 0.f;
+            }
+        } else if (!value && lane < QD_KEYS) {
             const int i = k0 + lane;
             const size_t row = (size_t)(i < key_count(s) ? key_pos(s, i) : 0) * NKV + kvh;
             kss[(t >> 2) & 1][warp][lane] = i < key_count(s) ? ks[row] * 256.f : 0.f;
@@ -266,22 +277,40 @@ __global__ void __launch_bounds__(128, Mode == 1 ? 3 : 2) sm86_rowp_retain(const
             if (r1) mma16(sc1, a, b1[0], b1[1]);
         }
         __syncwarp();
+        const float kg = next_k, vg = next_v;
         if constexpr (Mode == 1) stage(t, true, 0);
         else if (next) stage(t + 4, false, 0);
         uint32_t pb[2][2] = {};
-        if (r0) sm86_tile_reg(R[0], sc0, kss[(t >> 2) & 1][warp], vss[(t >> 2) & 1][warp], k0, key_count(s), g, t4, pb[0]);
-        if (r1) sm86_tile_reg(R[1], sc1, kss[(t >> 2) & 1][warp], vss[(t >> 2) & 1][warp], k0, key_count(s), g, t4, pb[1]);
+        if constexpr (reg_scale) {
+            const float ka = __shfl_sync(0xffffffffu,kg,g), kb = __shfl_sync(0xffffffffu,kg,g+8);
+            const float va = __shfl_sync(0xffffffffu,vg,g), vb = __shfl_sync(0xffffffffu,vg,g+8);
+            if (r0) sm86_tile_values(R[0],sc0,ka,kb,va,vb,k0,key_count(s),g,pb[0]);
+            if (r1) sm86_tile_values(R[1],sc1,ka,kb,va,vb,k0,key_count(s),g,pb[1]);
+        } else {
+            if (r0) sm86_tile_reg(R[0], sc0, kss[(t >> 2) & 1][warp], vss[(t >> 2) & 1][warp], k0, key_count(s), g, t4, pb[0]);
+            if (r1) sm86_tile_reg(R[1], sc1, kss[(t >> 2) & 1][warp], vss[(t >> 2) & 1][warp], k0, key_count(s), g, t4, pb[1]);
+        }
         if constexpr (Mode == 1) asm volatile("cp.async.wait_group 0;" ::: "memory");
         else if (next) asm volatile("cp.async.wait_group 1;" ::: "memory");
         else asm volatile("cp.async.wait_group 0;" ::: "memory");
         __syncwarp();
-#pragma unroll
-        for (int dp = 0; dp < HD / 16; dp += 2) {
+        auto read_v = [&](int dp, unsigned* val) {
             const int key = lane & 15, col = (dp * 16 + (lane >> 4) * 16) ^ ((key & 7) * 16);
             const unsigned addr = (unsigned)__cvta_generic_to_shared(buf + (Mode == 1 ? 0 : QD_KEYS * Pitch) + key * Pitch + col);
-            unsigned val[4];
             asm volatile("ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {%0,%1,%2,%3}, [%4];"
                          : "=r"(val[0]), "=r"(val[1]), "=r"(val[2]), "=r"(val[3]) : "r"(addr));
+        };
+        unsigned values[HD / 32][4];
+        if constexpr (early_v) {
+#pragma unroll
+            for (int dp = 0; dp < HD / 16; dp += 2) read_v(dp,values[dp/2]);
+            __syncwarp();
+            if (next) stage(t + 4,true,1);
+        }
+#pragma unroll
+        for (int dp = 0; dp < HD / 16; dp += 2) {
+            unsigned* val = values[dp/2];
+            if constexpr (!early_v) read_v(dp,val);
 #pragma unroll
             for (int pair = 0; pair < 2; ++pair) {
                 uint32_t a[4];
@@ -299,7 +328,7 @@ __global__ void __launch_bounds__(128, Mode == 1 ? 3 : 2) sm86_rowp_retain(const
             }
         }
         __syncwarp();
-        if constexpr (Mode == 2) { if (next) stage(t + 4, true, 1); }
+        if constexpr (Mode == 2 && !early_v) { if (next) stage(t + 4, true, 1); }
     };
     int t = warp;
     if constexpr (Tweak & 1024) {

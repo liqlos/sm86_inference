@@ -12,6 +12,7 @@ namespace flash {
 static constexpr int Layers = 12;
 #include "moe_grid.cuh"
 #include "gu_one.cuh"
+#include "moe_overlap.cuh"
 
 static __global__ void init_gate(MoeJob* jobs, uint4* gw, float* jw, __half* input) {
     const int j = blockIdx.x, t = threadIdx.x;
@@ -119,6 +120,13 @@ static void bench_dn(int m, int nj, const std::vector<int>& variants) {
     CUDA_CHECK(cudaMalloc(&paired, jobs_count * sizeof(MoeJob)));
     CUDA_CHECK(cudaMalloc(&buf, jobs_count * (GG_Q + GG_S)));
     pair_gate<<<jobs_count, 256, 0, st>>>(jobs, paired, buf);
+    cudaStream_t side;
+    cudaEvent_t start, done;
+    float2* tmp;
+    CUDA_CHECK(cudaStreamCreateWithFlags(&side,cudaStreamNonBlocking));
+    CUDA_CHECK(cudaEventCreateWithFlags(&start,cudaEventDisableTiming));
+    CUDA_CHECK(cudaEventCreateWithFlags(&done,cudaEventDisableTiming));
+    CUDA_CHECK(cudaMalloc(&tmp,128*64*sizeof(float2)));
     auto run = [&](int mode, int l) {
         auto* j = jobs + l * nj;
         auto* c = counts + l;
@@ -128,6 +136,21 @@ static void bench_dn(int m, int nj, const std::vector<int>& variants) {
         if (mode == 0 || mode == 4) {
             sm86_gate_up(0, mode ? 20 : 16, nj, j, c, w, x, a, m, st);
             sm86_down(31, j, c, a, o, m, st);
+        } else if (mode >= 32) {
+            auto divide = [&]<int Cut>() {
+                if (mode < 39) sm86_overlap<Cut,false,true>(j,w,x,a,o,tmp,st,side,start,done);
+                else if (mode < 46) sm86_overlap<Cut,true,true>(j,w,x,a,o,tmp,st,side,start,done);
+                else sm86_overlap<Cut,false,false>(j,w,x,a,o,tmp,st,side,start,done);
+            };
+            switch ((mode-32)%7) {
+                case 0: divide.template operator()<1>(); break;
+                case 1: divide.template operator()<2>(); break;
+                case 2: divide.template operator()<3>(); break;
+                case 3: divide.template operator()<4>(); break;
+                case 4: divide.template operator()<5>(); break;
+                case 5: divide.template operator()<6>(); break;
+                case 6: divide.template operator()<7>(); break;
+            }
         } else if (mode >= 16) {
             switch (mode) {
                 case 16: sm86_gu_one<0,8,false><<<516,128,0,st>>>(j,w,x,a); break;
@@ -250,6 +273,10 @@ static void bench_dn(int m, int nj, const std::vector<int>& variants) {
     CUDA_CHECK(cudaFree(x));
     CUDA_CHECK(cudaFree(jw));
     CUDA_CHECK(cudaFree(counts));
+    CUDA_CHECK(cudaFree(tmp));
+    CUDA_CHECK(cudaEventDestroy(start));
+    CUDA_CHECK(cudaEventDestroy(done));
+    CUDA_CHECK(cudaStreamDestroy(side));
     CUDA_CHECK(cudaStreamDestroy(st));
 }
 
