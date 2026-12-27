@@ -1,20 +1,20 @@
 #pragma once
 
-// A CTA owns one original warp's tiles. The four physical warps read four
-// tiles concurrently, then divide the columns and replay updates in tile order.
-template<int Tweak = 0>
-__global__ void __launch_bounds__(128) sm86_qd_tiles(
+// A CTA owns one original warp's tiles. W warps compute QK concurrently,
+// then four warps divide the V columns and replay all W tiles in order.
+template<int Tweak = 0, int W = 4>
+__global__ void __launch_bounds__(W*32) sm86_qd_tiles(
         const float* __restrict__ qb, const uint8_t* __restrict__ kc, const uint8_t* __restrict__ vc,
         const float* __restrict__ ks, const float* __restrict__ vs, const int* __restrict__ pos0,
         const __grid_constant__ AttnDst dst, const __grid_constant__ Xchg xq,
         const int* __restrict__ sel, const int* __restrict__ nsel,
         const int* __restrict__ rpos, const int* __restrict__ rbase) {
     constexpr int HPG = NQ / NKV;
-    static_assert(HPG == 8 && MAXM >= 4);
+    static_assert(HPG == 8 && MAXM >= 4 && (W == 4 || W == 5));
     constexpr int pitch = HD;
-    __shared__ __align__(16) unsigned char sm[4][2][QD_KEYS * pitch];
-    __shared__ float2 mx[4][4], scale[4][4], partial[4][32];
-    __shared__ uint2 prob[4][32];
+    __shared__ __align__(16) unsigned char sm[W][2][QD_KEYS * pitch];
+    __shared__ float2 mx[W][4], scale[W][4], partial[W][32];
+    __shared__ uint2 prob[W][32];
     const int kvh = blockIdx.x, z = blockIdx.z, group = blockIdx.y;
     const int warp = threadIdx.x / 32, lane = threadIdx.x & 31, g = lane >> 2, t = lane & 3;
     const int pos = rpos ? *rpos : *pos0, ns = sel ? *nsel : -1;
@@ -26,17 +26,19 @@ __global__ void __launch_bounds__(128) sm86_qd_tiles(
     float ma = -INFINITY, mb = -INFINITY, la = 0.f, lb = 0.f;
     float accum[4][4] = {};
     uint2 qf[16];
-    const float* query = qb + (kvh * HPG + g) * HD;
+    auto read_q = [&]() {
+        const float* query = qb + (kvh * HPG + g) * HD;
 #pragma unroll
-    for (int j = 0; j < 16; ++j) {
-        const float2 a = __ldcg(reinterpret_cast<const float2*>(query + j * 16 + 2 * t));
-        const float2 b = __ldcg(reinterpret_cast<const float2*>(query + j * 16 + 2 * t + 8));
-        qf[j] = make_uint2(f2h2(a.x / 16.f, a.y / 16.f), f2h2(b.x / 16.f, b.y / 16.f));
-    }
-
-    for (int start = first; start < end; start += 16) {
+        for (int j = 0; j < 16; ++j) {
+            const float2 a = __ldcg(reinterpret_cast<const float2*>(query + j * 16 + 2 * t));
+            const float2 b = __ldcg(reinterpret_cast<const float2*>(query + j * 16 + 2 * t + 8));
+            qf[j] = make_uint2(f2h2(a.x / 16.f, a.y / 16.f), f2h2(b.x / 16.f, b.y / 16.f));
+        }
+    };
+    if constexpr (!(Tweak & 2)) read_q();
+    for (int start = first; start < end; start += 4 * W) {
         const int tile = start + warp * 4, k0 = tile * 16;
-        const int n = min(4, (end - start + 3) / 4);
+        const int n = min(W, (end - start + 3) / 4);
         auto index = [&](int local) {
             const int it = k0 + local;
             if (it >= nk) return 0;
@@ -67,22 +69,44 @@ __global__ void __launch_bounds__(128) sm86_qd_tiles(
             }
             asm volatile("cp.async.commit_group;" ::: "memory");
         }
+        if constexpr (Tweak & 2) if (start == first) read_q();
         float sc[4] = {};
         asm volatile("cp.async.wait_group 1;" ::: "memory");
         __syncwarp();
+        unsigned packed[4];
 #pragma unroll
         for (int j = 0; j < 16; ++j) {
             uint32_t a[4];
+            if constexpr (Tweak & 4) {
+                if ((j & 1) == 0) {
+                    const int key = lane & 15, col = (j + (lane >> 4)) ^ (key & 7);
+                    unsigned addr = __cvta_generic_to_shared(sm[warp][0] + key * pitch + col * 16);
+                    asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
+                                 : "=r"(packed[0]), "=r"(packed[1]), "=r"(packed[2]), "=r"(packed[3]) : "r"(addr) : "memory");
+                }
 #pragma unroll
-            for (int h = 0; h < 2; ++h) {
-                const int col = (j * 16 + t * 2) ^ (g * 16);
-                const auto* q = reinterpret_cast<const unsigned short*>(sm[warp][0] + (g + h * 8) * pitch + col);
-                auto expand = [](unsigned word) {
-                    unsigned x = __byte_perm(word, 0, 0x1100);
-                    return ((x >> 1) & 0x3f803f80u) | (x & 0x80008000u);
-                };
-                a[h] = expand(q[0]);
-                a[h + 2] = expand(q[4]);
+                for (int h = 0; h < 2; ++h) {
+                    const unsigned x = packed[2 * (j & 1) + h];
+                    const unsigned lo = __shfl_sync(0xffffffffu, x, t >> 1, 4);
+                    const unsigned hi = __shfl_sync(0xffffffffu, x, 2 + (t >> 1), 4);
+                    const unsigned perm = (t & 1) ? 0x3322 : 0x1100;
+                    const unsigned p = __byte_perm(lo, 0, perm);
+                    const unsigned q = __byte_perm(hi, 0, perm);
+                    a[h] = ((p >> 1) & 0x3f803f80u) | (p & 0x80008000u);
+                    a[h+2] = ((q >> 1) & 0x3f803f80u) | (q & 0x80008000u);
+                }
+            } else {
+#pragma unroll
+                for (int h = 0; h < 2; ++h) {
+                    const int col = (j * 16 + t * 2) ^ (g * 16);
+                    const auto* q = reinterpret_cast<const unsigned short*>(sm[warp][0] + (g + h * 8) * pitch + col);
+                    auto expand = [](unsigned word) {
+                        unsigned x = __byte_perm(word, 0, 0x1100);
+                        return ((x >> 1) & 0x3f803f80u) | (x & 0x80008000u);
+                    };
+                    a[h] = expand(q[0]);
+                    a[h + 2] = expand(q[4]);
+                }
             }
             mma16(sc, a, qf[j].x, qf[j].y);
         }
@@ -101,7 +125,7 @@ __global__ void __launch_bounds__(128) sm86_qd_tiles(
         __syncthreads();
         float pa = ma, pb = mb;
 #pragma unroll
-        for (int w = 0; w < 4; ++w) {
+        for (int w = 0; w < W; ++w) {
             if (warp == w) { pa = ma; pb = mb; }
             ma = fmaxf(ma, mx[w][t].x);
             mb = fmaxf(mb, mx[w][t].y);
@@ -124,8 +148,9 @@ __global__ void __launch_bounds__(128) sm86_qd_tiles(
         asm("movmatrix.sync.aligned.m8n8.trans.b16 %0, %1;" : "=r"(pv.y) : "r"(v));
         prob[warp][lane] = pv;
         __syncthreads();
+        if (warp >= 4) continue;
 #pragma unroll
-        for (int w = 0; w < 4; ++w) {
+        for (int w = 0; w < W; ++w) {
             if (w >= n) break;
             const float2 c = scale[w][t];
             const uint2 p = prob[w][lane];
@@ -168,12 +193,20 @@ __global__ void __launch_bounds__(128) sm86_qd_tiles(
             stats[r + 4] = make_float2(mb, lb);
         }
     }
+    if (warp < 4) {
 #pragma unroll
-    for (int i = 0; i < 4; ++i) {
-        const int d = warp * 64 + i * 16 + 2 * g;
-        const int row = (kvh * HPG + t * 2) * 4 + group;
-        *reinterpret_cast<float2*>(out + row*HD + d) = make_float2(accum[i][0], accum[i][2]);
-        *reinterpret_cast<float2*>(out + (row+4)*HD + d) = make_float2(accum[i][1], accum[i][3]);
+        for (int i = 0; i < 4; ++i) {
+            const int d = warp * 64 + i * 16 + 2 * g;
+            const int row = (kvh * HPG + t * 2) * 4 + group;
+            *reinterpret_cast<float2*>(out + row*HD + d) = make_float2(accum[i][0], accum[i][2]);
+            *reinterpret_cast<float2*>(out + (row+4)*HD + d) = make_float2(accum[i][1], accum[i][3]);
+        }
+    }
+    // One GPU, no peer consumers. The next kernel in this stream waits
+    // for the grid and reads seq, no CTA in this grid consumes it.
+    if constexpr (Tweak & 1) {
+        if (threadIdx.x == 0 && kvh == 0 && z == 0 && group == 0) *xq.seq = *xq.seq + 1;
+        return;
     }
     __syncthreads();
     if (threadIdx.x == 0) {
@@ -186,7 +219,7 @@ __global__ void __launch_bounds__(128) sm86_qd_tiles(
     }
 }
 
-template<int Pack, bool Finish>
+template<int Pack, bool Finish, bool Solo = false>
 __global__ void sm86_qd_end(const __grid_constant__ AttnDst src, const __grid_constant__ AttnDst dst,
                             const float* __restrict__ gate, bf16* __restrict__ output, const __grid_constant__ Xchg xc) {
     __shared__ float as[8][Pack][32];
@@ -245,6 +278,10 @@ __global__ void sm86_qd_end(const __grid_constant__ AttnDst src, const __grid_co
                 L2 += c * L;
             }
             output[h * HD + d] = __float2bfloat16((a2 / L2) * sigm(gate[h * HD + d]));
+        }
+        if constexpr (Solo) {
+            if (threadIdx.x == 0 && h == 0 && blockIdx.y == 0) *xc.seq = *xc.seq + 1;
+            return;
         }
         __syncthreads();
         if (threadIdx.x == 0) {

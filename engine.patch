@@ -861,7 +861,7 @@
 +    if (measuring && arm.att >= 2) {
 +        CHECK(!kv4_ && !kvs_ && qd_mint(m, dec_split_) == 0, "sm86 requires FP8 unchunked resident KV");
 +        if (cohort) {
-+            sm86_qd_tiles<0><<<dim3(NKV,4,8),128,0,st_>>>(qbuf_, kb.kc, kb.vc, kb.ks, kb.vs, posd_, d, xq, isel_, insel_, rp, rb);
++            sm86_qd_tiles<3,5><<<dim3(NKV,4,8),160,0,st_>>>(qbuf_, kb.kc, kb.vc, kb.ks, kb.vs, posd_, d, xq, isel_, insel_, rp, rb);
 +        } else if (arm.att >= 4) {
 +            CHECK(sm86_qsa_pipe(4, qbuf_, kb.kc, kb.vc, kb.ks, kb.vs, posd_, d, p_, xq, isel_, insel_, lbmax, rp, rb,
 +                               false, kvmap(L), nullptr, 0, m, dec_split_, st_), "sm86 blocked pipe");
@@ -888,7 +888,7 @@
 @@ -692,6 +871,11 @@
      if (p_.ngpu > 1) k_xsend<<<dim3(p_.ngpu - 1, std::min(16, (m + 3) / 4)), 256, 0, st_>>>(attn_x_, m, xc, p_);
      xpull(xc, 1, m, (size_t)xper(p_) * 4, xper(p_));
-+    if (cohort) sm86_qd_end<2,true><<<dim3(NQ,4),256,0,st_>>>(d, AttnDst{}, proj_ + nqp * HD, ab_, xc);
++    if (cohort) sm86_qd_end<2,true,true><<<dim3(NQ,4),256,0,st_>>>(d, AttnDst{}, proj_ + nqp * HD, ab_, xc);
 +    else
 +    if (merge) k_attn_mcomb1<<<dim3(NQ, m), HD, 0, st_>>>(d, dec_split_, m, proj_, ld, ab_, ql * HD, xc, p_, nqp * HD, kv4_);
 +    else

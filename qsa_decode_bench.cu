@@ -2,6 +2,8 @@
 #include <cuda_profiler_api.h>
 #include <algorithm>
 #include <numeric>
+#include <cuda.h>
+#include <fstream>
 
 namespace flash {
 #include "qsa_pipe.cuh"
@@ -37,7 +39,8 @@ template<class T> static T* alloc(size_t n, const T* data = nullptr) {
 
 int main(int argc, char** argv) {
     std::vector<int> modes{0};
-    for (int i = 1; i < argc; i++) modes.push_back(atoi(argv[i]));
+    const bool patch = getenv("SM86_QD_SASS") != nullptr;
+    for (int i = 1; i < argc; i++) modes.push_back(patch ? i : atoi(argv[i]));
     std::vector<int> ends, counts, indices;
     auto append = [&](int end, int n) {
         ends.push_back(end);
@@ -101,14 +104,43 @@ int main(int argc, char** argv) {
     cudaStream_t stream;
     CUDA_CHECK(cudaStreamCreate(&stream));
     CUDA_CHECK(cudaDeviceSynchronize());
+    std::vector<CUfunction> function(argc);
+    if (patch) {
+        std::string name;
+        if (!(std::ifstream("build/qd.symbol") >> name)) return 3;
+        for (int i = 1; i < argc; ++i) {
+            CUmodule module;
+            if (cuModuleLoad(&module, argv[i]) != CUDA_SUCCESS ||
+                cuModuleGetFunction(&function[i], module, name.c_str()) != CUDA_SUCCESS) return 3;
+        }
+    }
     auto run = [&](int mode, int i, bool check = false) {
         const int* mask = sel + width * i;
         if (mode == 0) {
             k_qsa_dec<false><<<dim3(NKV, 1, splits), 128, QD_SMEM, stream>>>(q, k, v, ks, vs, pos + i, d, plan,
                             xq, mask, nsel + i, width);
-        } else if (mode >= 9) {
-            sm86_qd_tiles<0><<<dim3(NKV,4,8),128,0,stream>>>(q,k,v,ks,vs,pos+i,stage,xq,mask,nsel+i,nullptr,nullptr);
+        } else if (patch && mode) {
+            int *here = pos + i, *count = nsel + i, *none = nullptr;
+            const int* local = mask;
+            void* args[] = {&q,&k,&v,&ks,&vs,&here,&stage,&xq,&local,&count,&none,&none};
+            if (cuLaunchKernel(function[mode],NKV,4,8,160,1,1,0,stream,args,nullptr) != CUDA_SUCCESS) exit(4);
             if (check) sm86_qd_end<2,false><<<dim3(NQ,4),256,0,stream>>>(stage,d,nullptr,nullptr,xc);
+            sm86_qd_end<2,true,true><<<dim3(NQ,4),256,0,stream>>>(stage,AttnDst{},q,out,xc);
+            return;
+        } else if (mode >= 9) {
+            auto tile = mode == 17 ? sm86_qd_tiles<1,4> : mode == 18 ? sm86_qd_tiles<1,5> :
+                        mode == 19 ? sm86_qd_tiles<3,4> : mode == 20 ? sm86_qd_tiles<3,5> :
+                        mode == 21 ? sm86_qd_tiles<5,4> : mode == 22 ? sm86_qd_tiles<5,5> :
+                        mode == 23 ? sm86_qd_tiles<7,4> : mode == 24 ? sm86_qd_tiles<7,5> :
+                        mode >= 13 ? sm86_qd_tiles<0,5> : sm86_qd_tiles<0>;
+            const int nw = mode > 16 ? (mode % 2 ? 4 : 5) : (mode >= 13 ? 5 : 4);
+            tile<<<dim3(NKV,4,8),nw*32,0,stream>>>(q,k,v,ks,vs,pos+i,stage,xq,mask,nsel+i,nullptr,nullptr);
+            if (check) sm86_qd_end<2,false><<<dim3(NQ,4),256,0,stream>>>(stage,d,nullptr,nullptr,xc);
+            if (mode > 16) {
+                sm86_qd_end<2,true,true><<<dim3(NQ,4),256,0,stream>>>(stage,AttnDst{},q,out,xc);
+                return;
+            }
+            if (mode >= 13) mode -= 4;
             auto end = mode == 9 ? sm86_qd_end<1,true> : mode == 10 ? sm86_qd_end<2,true> :
                        mode == 11 ? sm86_qd_end<4,true> : sm86_qd_end<8,true>;
             end<<<dim3(NQ,8>>(mode-9)),256,0,stream>>>(stage,AttnDst{},q,out,xc);
