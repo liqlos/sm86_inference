@@ -244,7 +244,16 @@ static __global__ void __launch_bounds__(1024) sm86_sample_idx(const float* __re
 #pragma unroll
     for (int j = 0; j < 4; ++j) {
         int dst = base + rank[j];
-        for (unsigned s = v[j]; s; s &= s-1)
-            ids[size_t(row)*stride + dst++] = (vector ? tid*4+j : (warp*4+j)*32+lane)*32 + (__ffs(s) - 1);
+        for (unsigned s = v[j]; s; s &= s-1) {
+            const int id = (vector ? tid*4+j : (warp*4+j)*32+lane)*32 + (__ffs(s) - 1);
+            // All reads, including the full pass on ties, precede the mask barrier.
+            if constexpr (Prefill && Map == 27) {
+                if (!ids) {
+                    const_cast<float*>(src)[dst++] = __int_as_float(id);
+                    continue;
+                }
+            }
+            ids[size_t(row)*stride + dst++] = id;
+        }
     }
 }

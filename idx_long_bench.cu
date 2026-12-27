@@ -59,6 +59,22 @@ static bool check_case(int mode, bool prefill, int stride, int kind, int start,
             if (actual[r] != ref[r]) std::printf("LONG,COUNT,row=%d,got=%d,expected=%d\n", r, actual[r], ref[r]);
         return false;
     }
+    if (mode == 16 && prefill) {
+        CUDA_CHECK(cudaMemset(counts, 0x80, Batch * sizeof(int)));
+        CUDA_CHECK(cudaMemset(seq, 0, sizeof(unsigned)));
+        flash::sm86_long_select(mode, true, Batch, score, stride, pos, nullptr, counts, seq, nullptr);
+        CUDA_CHECK(cudaGetLastError());
+        CUDA_CHECK(cudaMemcpy(got.data(), score, bytes, cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy(actual, counts, sizeof(actual), cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy(&s, seq, sizeof(s), cudaMemcpyDeviceToHost));
+        if (s != 1 || !std::equal(ref, ref + Batch, actual)) return false;
+        for (int r = 0; r < Batch; ++r)
+            for (int j = 0; j < stride; ++j) {
+                const size_t k = size_t(r)*stride+j;
+                const unsigned goal = j < ref[r] ? unsigned(expected[k]) : words[k];
+                if (unsigned(got[k]) != goal) return false;
+            }
+    }
     return true;
 }
 

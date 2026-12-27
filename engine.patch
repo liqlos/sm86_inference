@@ -144,13 +144,16 @@
 +    xirecv_ = local_recv ? xrecv_ : (float*)palloc((size_t)XSLOT * p_.ngpu * XROWS * IDX_TOPB * 4);
      xiflags_ = (unsigned*)palloc(4 * 4);
      if (comm_.p2p && comm_.dhost && p_.ngpu > 1) {  // decode exchanges through host memory (QE_DECODE_COMM / calibration)
-@@ -3968,6 +4040,21 @@
+@@ -3968,6 +4040,24 @@
      // block selection of a whole prefill chunk at once (XROWS rows: one indexer exchange per chunk, not per 32 rows)
      if (kvs_) psel_ = (int*)dalloc((size_t)MAXM * (srows_ / IDX_R) * 4);
 -    iscore_ = (float*)dalloc((size_t)kIdxRows * lbc_ * 4);  // ([q4pf-pfm-lend] qsa sub-chunks of kIdxRows rows; [q35-rev-m1] context blocks)
 -    isel_ = (int*)dalloc((size_t)kIdxRows * lbc_ * 4);
 +    iscore_ = share_head ? logits_ : (float*)dalloc(score_bytes);  // ([q4pf-pfm-lend] qsa sub-chunks of kIdxRows rows; [q35-rev-m1] context blocks)
-+    isel_ = (int*)dalloc((size_t)idx_rows * lbc_ * 4);
++    // A large TP1 prefill reads a row of scores before writing the selected
++    // positions back to it. Keep separate storage for decode and Q fragments.
++    sm86_inline_sel_ = (reuse & 4) && !lend_index && lbc_ > 32768 && lbc_ <= 131072;
++    isel_ = (int*)dalloc((size_t)(sm86_inline_sel_ ? MAXM : idx_rows) * lbc_ * 4);
 +    if (p_.ngpu == 1 && lend_rows_ && lend_index) {
 +        const int keep = std::max(MAXM, DECM);
 +        for (char* p : {(char*)iscore_, (char*)isel_}) {
@@ -168,7 +171,7 @@
 +    }
      insel_ = (int*)dalloc(XROWS * 4);
      {  // block unions of the prefill attention's row groups (k_qpf_union)
-@@ -7148,4 +7235,10 @@
+@@ -7148,4 +7238,10 @@
  }
  
 +#include "hcd.cuh"
@@ -179,7 +182,7 @@
 +#include "route_sm.cuh"
  void Worker::hc_read(const HcW& w, int m, bool inject) {
      static const bool fuse = env_int("FLASH_HCW", 0);  // measured slower (extra y loads in k_hcd)
-@@ -7235,4 +7328,36 @@
+@@ -7235,4 +7331,36 @@
                  return;
              }
 +            const bool overlap = measuring && arm.hd >= 11 && (arm.hd <= 20 || arm.hd >= 25);
@@ -216,7 +219,7 @@
 +            else
              if (hcx > 0 && m >= hcx)
                  NT_LAUNCH(m, k_hcd_x, dim3(HC * HCD_GPS / HCD_GPW, (HCD_ROWS / 16 + HCDX_TW - 1) / HCDX_TW), 32 * HCDX_TW, w.fd.q, w.fd.s, R_, hcp_, m, yp, inj_);
-@@ -7242,5 +7367,10 @@
+@@ -7242,5 +7370,10 @@
              } else
              NT_LAUNCH(m, k_hcd_s, dim3(HCD_ROWS / 16, HC * HCD_GPS / HCD_GPW / 4), 128, w.fd.q, w.fd.s, R_, hcp_, m, yp, inj_);
 -            const bool l2u = (hcl2_ & 2) && !pf_ && m <= 8;  // measured at m = 4 (MTP k = 3) only
@@ -228,7 +231,7 @@
 +            const bool l2u = (hcl2_ & 2) && !pf_ && m <= 8 && !(measuring && ((arm.pf & 4) || arm.mid >= 3));  // measured at m = 4 (MTP k = 3) only
              if (l2u) {  // HC up weights into L2 while the (latency-bound) mid kernel runs
                  CUDA_CHECK(cudaEventRecord(pfe0_, st_));
-@@ -7249,4 +7379,14 @@
+@@ -7249,4 +7382,14 @@
                  CUDA_CHECK(cudaEventRecord(pfe1_, pfs_));
              }
 +            if (joined)
@@ -243,7 +246,7 @@
 +            else if (!last)
              k_hc_mid_dec<<<m, 512, 0, st_>>>(hcp_, R_, hh_pf_, rinv_pf_, inject ? inj_ : nullptr, yp, inj_, sfa);
              if (fz_pend_) k_fz_clear<<<m, 128, 0, st_>>>(fz_);  // [q35-fzar]
-@@ -7255,6 +7395,28 @@
+@@ -7255,6 +7398,28 @@
              ypend_ = false;
              KCHK("k_hcd_s");
 +            observe("R", R_, m * RW, st_);
@@ -272,7 +275,7 @@
 +            observe("y", yp, m * H, st_);
              tpf_p_ = nullptr; tpf_b_ = 0;
              KCHK("k_hcu");
-@@ -7745,6 +7907,14 @@
+@@ -7745,6 +7910,16 @@
      static const bool selsub = env_int("FLASH_SEL_SUB", 0);  // old: selection per 32 rows
      const int sub = sel_on_ && selsub ? DECM : kIdxRows;  // ([q4pf-pfm-lend] Qwen4: 512-row indexer / attention sub-chunks)
 -    for (int t0 = 0; t0 < m; t0 += sub) {
@@ -287,16 +290,18 @@
 +        const int left = continuous && t0 < prefix ? prefix - t0 : std::min(sub - t0 % sub, m - t0);
 +        mr = std::min(capacity, left);
 +        if (left > mr && left - mr <= DECM) mr -= DECM;
++        const bool inline_sel = sm86_inline_sel_ && sel_on_ && mr > MAXM;
++        int* const isel_ = inline_sel ? reinterpret_cast<int*>(iscore_) : this->isel_;
          const int* pp = t0 > 0 ? possub_ + t0 / DECM : curpos_;
          float* qb = qbuf_ + (size_t)t0 * (NQ + 4) * HD;
-@@ -7842,4 +8012,6 @@
+@@ -7842,4 +8017,6 @@
                  xi.done = xidone_;
                  const float* iq = gates_ + (size_t)t0 * IDX_NH * IDX_HD;
 +                lend_use(iscore_, (size_t)mr * lbmax * 4, "QSA scores");
 +                lend_use(isel_, (size_t)mr * lbmax * 4, "QSA selection");
                  static const bool ist = env_int("FLASH_IDX_TILE", 1);
                  // [fp-idxtc] tensor-core scores (bf16 MMA, q hi + lo) for every prefill row, whatever its chunk size, so
-@@ -7849,5 +8021,19 @@
+@@ -7849,5 +8026,19 @@
                  // fp32 path; FLASH_IDX_TILE=0 turns off both the tile and the tensor-core kernel (FLASH_IDX_TC then no-op)
                  static const bool itc = env_int("FLASH_IDX_TC", 1);
 -                if (itc && pf_ && ist)
@@ -306,8 +311,8 @@
 +                    // The preceding attention is finished on this stream. No selection is live until scores are complete.
 +                    const size_t bytes = (size_t)mr * lbmax * 4;
 +                    if (arm.ptest) CUDA_CHECK(cudaMemsetAsync(iscore_, 0, bytes, st_));
-+                    if (arm.pidx >= 13) sm86_score_stream(39, L.ikb, iq, pp, lbmax, mr, iscore_, rbcur_, (uint4*)isel_, st_);
-+                    else sm86_score_frag(arm.pidx == 11 ? 5 : 3, L.ikb, iq, pp, lbmax, mr, iscore_, rbcur_, (uint4*)isel_, st_);
++                    if (arm.pidx >= 13) sm86_score_stream(39, L.ikb, iq, pp, lbmax, mr, iscore_, rbcur_, (uint4*)this->isel_, st_);
++                    else sm86_score_frag(arm.pidx == 11 ? 5 : 3, L.ikb, iq, pp, lbmax, mr, iscore_, rbcur_, (uint4*)this->isel_, st_);
 +                    if (arm.ptest) {
 +                        float* ref = sm86_buffer<float>((size_t)mr * lbmax, st_);
 +                        CUDA_CHECK(cudaMemsetAsync(ref, 0, bytes, st_));
@@ -317,36 +322,49 @@
 +                } else if (itc && pf_ && ist)
                      k_idx_score_mma<<<dim3((lbmax + IT_BLK - 1) / IT_BLK, (mr + IT_ROWS - 1) / IT_ROWS), 256, IT_SMEM, st_>>>(L.ikb, iq, pp, p_, lbmax, mr, iscore_, rbcur_);
                  else if (ist && mr > 8)  // rows x blocks tiles: keys read once per 16 rows
-@@ -7889,5 +8075,20 @@
+@@ -7866,4 +8057,5 @@
+ #endif
+                 const bool sel1 = sel1_on && pf_ && p_.ngpu == 1 && !kvs_ && !xstage_ && mr > DECM;
++                CHECK(!inline_sel || (sel1 && (arm.pidx == 0 || arm.pidx == 14)), "sm86 in-place selection requires single-block TP1 prefill");
+                 if (sel1) {
+                     // [pfs-sel1s] one pass over the scores (top 16 key bits in shared memory, rows of <= 49,152
+@@ -7888,6 +8080,27 @@
+                         use = (s1s_ok.load() & bit) != 0;
                      }
++                    CHECK(!inline_sel || use, "sm86 in-place selection requires sel1s");
                      if (use) {
 -                        k_idx_sel1s<<<mr, 1024, kCap * 2, st_>>>(iscore_, pp, p_, lbmax, xi, isel_, insel_, kCap);
 +                        const int cap = arm.pidx ? std::min(lbmax, kCap) : kCap;
-+                        if (arm.pidx >= 3 && lbmax <= (arm.pidx >= 6 ? 131072 : 32768))
-+                            sm86_choose(arm.pidx >= 14 ? 47 : arm.pidx >= 12 ? 42 : arm.pidx >= 10 ? 34 : arm.pidx >= 6 ? arm.pidx + 26 : arm.pidx + 3, mr, iscore_, lbmax, pp, isel_, insel_, xi.seq, st_);
-+                        else if (arm.pidx != 2 || !sm86_pp_idx_launch(iscore_, pp, p_, lbmax, xi, isel_, insel_, cap, mr, st_))
-+                            k_idx_sel1s<<<mr, 1024, cap * 2, st_>>>(iscore_, pp, p_, lbmax, xi, isel_, insel_, cap);
++                        int* ref = nullptr;
++                        int* counts = nullptr;
 +                        if (arm.pidx && arm.ptest) {
-+                            int* ref = sm86_buffer<int>(mr * lbmax + mr + 2, st_);
-+                            int* counts = ref + mr * lbmax;
++                            ref = sm86_buffer<int>(mr * lbmax + mr + 2, st_);
++                            counts = ref + mr * lbmax;
 +                            Xchg qc = xi;
 +                            qc.seq = reinterpret_cast<unsigned*>(counts + mr);
 +                            qc.done = qc.seq + 1;
 +                            CUDA_CHECK(cudaMemsetAsync(qc.seq, 0, 8, st_));
 +                            k_idx_sel1s<<<mr, 1024, kCap * 2, st_>>>(iscore_, pp, p_, lbmax, qc, ref, counts, kCap);
++                        }
++                        int* write_ids = inline_sel ? nullptr : isel_;
++                        if (arm.pidx >= 3 && lbmax <= (arm.pidx >= 6 ? 131072 : 32768))
++                            sm86_choose(arm.pidx >= 14 ? 47 : arm.pidx >= 12 ? 42 : arm.pidx >= 10 ? 34 : arm.pidx >= 6 ? arm.pidx + 26 : arm.pidx + 3, mr, iscore_, lbmax, pp, write_ids, insel_, xi.seq, st_);
++                        else if (arm.pidx != 2 || !sm86_pp_idx_launch(iscore_, pp, p_, lbmax, xi, write_ids, insel_, cap, mr, st_))
++                            k_idx_sel1s<<<mr, 1024, cap * 2, st_>>>(iscore_, pp, p_, lbmax, xi, write_ids, insel_, cap);
++                        if (ref) {
 +                            sm86_equal_idx<<<mr, 256, 0, st_>>>(isel_, insel_, ref, counts, lbmax);
 +                            CUDA_CHECK(cudaFreeAsync(ref, st_));
 +                        }
                          KCHK("k_idx_sel1s");
                      } else {
-@@ -8006,5 +8207,5 @@
+@@ -8006,5 +8219,5 @@
                  if (pfsel && !pfdec_ && pf_ && sel_on_ && mr > DECM && std::min(pfs, attn_split_) >= 1 && (!ce_x || qpf_ce_on)) {
                      const int S = std::min(pfs, attn_split_);
 -                    for (int z = 1; z < S; z++) d.o[z] = attn_spl_ + (size_t)(z - 1) * XROWS * NQ * (HD + 2);
 +                    for (int z = 1; z < S; z++) d.o[z] = attn_spl_ + (size_t)(z - 1) * kIdxRows * NQ * (HD + 2);
                      const size_t smem = qpf_smem(lbmax);
                      static const int hv0 = env_int("FLASH_QPF_H", 3);  // bit 0: fp16 P.V, bit 1: fp16 Q.K
-@@ -8063,5 +8264,6 @@
+@@ -8063,5 +8276,6 @@
                  } else {
                  const int S = mr > DECM ? spf : dec_split_;
 -                for (int z = 1; z < S; z++) d.o[z] = attn_spl_ + (size_t)(z - 1) * XROWS * NQ * (HD + 2);
@@ -354,7 +372,7 @@
 +                for (int z = 1; z < S; z++) d.o[z] = attn_spl_ + (size_t)(z - 1) * split_pitch * NQ * (HD + 2);
                  // prefill rows (mr > DECM): one K / V buffer per warp, 2 blocks per SM (FLASH_QD_KV1=0: the decode layout).
                  // Off when another rank of this TP group shares the card (TP4 on 3 cards): KV1 blocks spin on the peers'
-@@ -8090,4 +8292,21 @@
+@@ -8090,4 +8304,21 @@
                              rowp_attr_ = true;
                          }
 +                        if (arm.patt && p_.ngpu == 1 && p_.own0 == 0 && p_.own == p_.period && !kvmap(L).pt && lbmax > 0 && lbmax <= 131072) {
@@ -376,14 +394,14 @@
 +                        } else
                          k_qsa_rowp<<<dim3(NKV, (mr + 1) / 2), 128, QD_SMEM1, st_>>>(qb, L.kc, L.vc, L.ks, L.vs, pp, d, p_, xq, sel_on_ ? isel_ : nullptr,
                                                                                     insel_, lbmax, mr, rbcur_, kvmap(L), q16);
-@@ -8154,5 +8373,5 @@
+@@ -8154,5 +8385,5 @@
                  AttnDst d{};
                  d.o[0] = attn_x_;
 -                for (int z = 1; z < attn_split_; z++) d.o[z] = attn_spl_ + (size_t)(z - 1) * XROWS * NQ * (HD + 2);
 +                for (int z = 1; z < attn_split_; z++) d.o[z] = attn_spl_ + (size_t)(z - 1) * MAXM * NQ * (HD + 2);
                  (kv4_ ? k_qsa_attn_tc2<2, false, true> : k_qsa_attn_tc2<2>)<<<dim3(NQ / 2, (mr + 31) / 32, attn_split_), 128, TB_SMEM, st_>>>(
                      qb, L.kc, L.vc, L.ks, L.vs, pp, d, p_, xq, mr, rbcur_, KvMap());
-@@ -8278,5 +8497,6 @@
+@@ -8278,5 +8509,6 @@
      static const bool selsub = env_int("FLASH_SEL_SUB", 0);
      const bool p2p = true;  // [xp2p-ignore] FLASH_XP2P is ignored (see qsa)
 -    const int sub = sel && selsub ? DECM : XROWS;  // qsa() runs the chunk in sub-chunks of this many rows
@@ -391,7 +409,7 @@
 +    const int sub = sel && selsub ? DECM : sel && cap < kIdxRows ? cap : XROWS;  // qsa() runs the chunk in sub-chunks of this many rows
      const bool cstg = xstage_ && xout_ && m > 8;
      return p2p && x16_on && !qsa_a_ && m > 8 && m <= sub && (!cstg || xcs_);
-@@ -8679,4 +8899,11 @@
+@@ -8679,4 +8911,11 @@
              if (msync & 4) CUDA_CHECK(cudaStreamSynchronize(cst_));
          }
 +        const int jobs_mode = arm.pjobs && slot && p_.ngpu == 1 && L.wf == 5 && L.shr &&
@@ -403,14 +421,14 @@
 +        else
          k_jobs_pf<<<1, NE, 0, st_>>>(m, L.gmap, L.groups, pf_ && pfs_use_ && &L != &mtp_ ? stab(L) : ctab(L), L.ndev, gsel_, gw_, gsh_,
                                       pfjobs_, pftl_, pfwl_, njobs_, slot || win ? pfinv_ : nullptr);
-@@ -8690,4 +8917,6 @@
+@@ -8690,4 +8929,6 @@
          if (jobchk) { if (!jobchk_) { CUDA_CHECK(cudaHostAlloc((void**)&jobchk_, 32, cudaHostAllocMapped)); memset(jobchk_, 0, 32); }
                        k_jobchk<<<1, 1, 0, st_>>>(njobs_, mj, maxjob_pf_, 1, m, jobchk_); }
 +        bool fused = false;
 +        __half* ref_gu = nullptr;
          // W4A8 gate_up (prefill-r3): the part's XH rows are quantized in place (each row's XQ bytes + scales fit its
          // 2H bytes; the rows are dead after this MoE, the next layer's input is gathered into them later)
-@@ -8718,6 +8947,13 @@
+@@ -8718,6 +8959,13 @@
              lend_use(pfact_, (size_t)m * (TOPK + 1) * NGRP * GRP * 2, "MoE activations (pfact_)");
  #ifdef QE_Q35
 +            fused = arm.pgu && L.wf == 5 && L.shr && p_.ngpu == 1 && (slot || win) && !g128 && gu_wt2;
@@ -424,7 +442,7 @@
 +                else if (fused) sm86_prefill_gate(arm.pgu, mj, pfjobs_, njobs_, pftl_, pfwl_, xq, xqs, pfact_, st_);
                  else if (gu_wt2) k_moe_gu_q<64, 2, false, kGuL128, WF><<<mj, 256, 0, st_>>>(pfjobs_, njobs_, pftl_, pfwl_, xq, xqs, pfact_);
                  else k_moe_gu_q<64, 1, false, kGuL128, WF><<<2 * mj, 256, 0, st_>>>(pfjobs_, njobs_, pftl_, pfwl_, xq, xqs, pfact_);
-@@ -8774,4 +9010,10 @@
+@@ -8774,4 +9022,10 @@
                  }
                  const int nact = m * (TOPK + 1) * maxloc_;  // bound of the act rows of this part
 +                if (ref_gu) {
@@ -435,7 +453,7 @@
 +                if (!fused || (arm.pgu == 3 && !ref_gu))
                  k_act_to_q<<<(nact * 8 + 255) / 256, 256, 0, st_>>>(pfact_, nact);
              }
-@@ -8795,4 +9037,14 @@
+@@ -8795,4 +9049,14 @@
                  }
                  if (L.wf == 4) k_moe_dn_q2<2, 4><<<mj, 256, 0, st_>>>(pfjobs_, njobs_, pfact_, sb);
 +                else if (L.wf == 5 && arm.pdn && p_.ngpu == 1) {
@@ -450,7 +468,7 @@
 +                }
                  else if (L.wf == 5) k_moe_dn_q2<2, 5><<<mj, 256, 0, st_>>>(pfjobs_, njobs_, pfact_, sb);  // [q35-kf]
                  else k_moe_dn_q2<2, 1><<<mj, 256, 0, st_>>>(pfjobs_, njobs_, pfact_, sb);
-@@ -8804,6 +9056,27 @@
+@@ -8804,6 +9068,27 @@
              else if (dpk) k_moe_dn_q<2, true, 3><<<dim3(H / 16 / 8, mj), 128, 0, st_>>>(pfjobs_, njobs_, pfact_, sb);
              else k_moe_dn_q<2, false><<<dim3(H / 16 / 8, mj), 128, 0, st_>>>(pfjobs_, njobs_, pfact_, sb);
 +            if (jobs_mode >= 2) {
@@ -478,7 +496,7 @@
 +            }
              }
          } else {
-@@ -8841,8 +9114,40 @@
+@@ -8841,8 +9126,40 @@
      if (L.router8.q && m <= 8 && (rv == 0 || rv == 5)) {  // router v5: GEMV + top-10 + jobs in one kernel
          sel_ok = true;
 +        if (measuring && arm.gu) {
@@ -519,7 +537,7 @@
 +        observe_jobs(jobs_, njobs_, jw_, nullptr, m, st_);
      } else {
      int RS = 4;  // router K split (33 row tiles alone would leave most SMs idle)
-@@ -8910,9 +9215,14 @@
+@@ -8910,9 +9227,14 @@
          // would silently leave the rows above the 32nd at the previous layer, so refuse it instead
          CHECK(nt <= 4, "FLASH_MOE_G=0 / FLASH_ROUTE=2 MoE paths handle at most 32 rows (m = %d); keep grouped routing", m);
 -        if (nt == 1) k_moe_gu<1, WF><<<dim3(2 * GRP / 16, maxj), 128, 0, st_>>>(jobs_, njobs_, jw_, xh_, acth_, m);
@@ -535,7 +553,7 @@
 +        observe_jobs(jobs_, njobs_, jw_, acth_, m, st_);
          if (dn_fx_) {
              if (nt == 1) k_moe_dn<1, true, false, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);
-@@ -8923,5 +9233,26 @@
+@@ -8923,5 +9245,26 @@
              k_moe_dn<1, false, true, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m, fz_);
          } else {
 -            if (nt == 1) k_moe_dn<1, false, false, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);
@@ -563,7 +581,7 @@
 +            }
              else if (nt == 2) k_moe_dn<2, false, false, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);
              else if (nt == 3) k_moe_dn<3, false, false, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);
-@@ -9591,5 +9922,8 @@
+@@ -9591,5 +9934,8 @@
          mask_rows_apply(m, nv, map);
          ban_apply(m, nv, ban_rows_);
 -        h4_select(logits_, nv, m, R, h4ws_, st_);
@@ -573,7 +591,7 @@
 +            h4_select(logits_, nv, m, R, h4ws_, st_);
          h4_rescore_bf16(h4host_, x_, H, m, R, h4ws_, st_);
          // (review L1) the reported values of the rescored candidates: their exact values (the emitted greedy token's)
-@@ -9743,4 +10077,10 @@
+@@ -9743,4 +10089,10 @@
  void Worker::run_cached(std::map<long long, cudaGraphExec_t>& cache, long long key, F fn) {
      static const bool graphs = env_int("FLASH_GRAPH", 1);
 +    if ((arm.rows || arm.pgu || arm.pdn || arm.patt || arm.phd || arm.pjobs || arm.pidx || arm.phu) &&
@@ -584,7 +602,7 @@
 +    }
      auto it = cache.find(key);
      // FLASH_XBYTES: the bytes of this key's work, counted when it is enqueued (eager / capture), added per replay
-@@ -11233,4 +11573,25 @@
+@@ -11233,4 +11585,25 @@
  
  void Worker::hc_read_pf1(const HcW& w, int m, bool upd) {
 +    if (upd && arm.phd == 2) {
@@ -610,7 +628,7 @@
 +    else
      if (upd) k_hcd_pf1<true><<<dim3(HC * 2, (m + 31) / 32), 32 * (HCD_ROWS / 16), 0, st_>>>(w.fd.q, w.fd.s, R_, part_, inj_, hu_, m, hss_);
      else k_hcd_pf1<false><<<dim3(HC * 2, (m + 31) / 32), 32 * (HCD_ROWS / 16), 0, st_>>>(w.fd.q, w.fd.s, R_, part_, inj_, hu_, m, hss_);
-@@ -11247,6 +11608,14 @@
+@@ -11247,6 +11620,14 @@
          static_assert(sm3 <= 48 * 1024, "k_hcu_pf3: static launch without the dynamic shared-memory opt-in");
  #ifdef QE_Q35
 -        k_hcu_pf3<2, 2, 2, true><<<dim3(HCU_TILES / 8, std::max(1, std::min(2, (m + 15) / 16))), 256, sm3, st_>>>(
@@ -1000,7 +1018,18 @@
      }
 --- src/flash/flash_kernels.cuh
 +++ src/flash/flash_kernels.cuh
-@@ -7768,5 +7768,7 @@
+@@ -3460,5 +3460,9 @@
+             if (f) {
+                 const int j = base + __popc(bal & ((1u << lane) - 1u));
+-                if (j < lbmax) sel[(size_t)t * lbmax + j] = i;
++                // The ballot barrier covers every input through i. Sorted emission gives j <= i.
++                if (j < lbmax) {
++                    if (sel) sel[(size_t)t * lbmax + j] = i;
++                    else const_cast<float*>(sr)[j] = __int_as_float(i);
++                }
+             }
+             __syncthreads();
+@@ -7768,5 +7772,7 @@
                  *reinterpret_cast<__half2*>(&act[r][c4 * 4]) = __floats2half2_rn(v.x, v.y);
                  *reinterpret_cast<__half2*>(&act[r][c4 * 4 + 2]) = __floats2half2_rn(v.z, v.w);
 -                a += v.x * v.x + v.y * v.y + v.z * v.z + v.w * v.w;
@@ -1009,3 +1038,11 @@
 +                a = __fadd_rn(a, __fmaf_rn(v.w, v.w, __fmaf_rn(v.z, v.z, xy)));
              }
  #pragma unroll
+--- src/flash/flash.h
++++ src/flash/flash.h
+@@ -2563,4 +2563,5 @@
+     bool idx_gk_ = false;     // block-selection keys in global memory (k_idx_local<true>): a card's blocks exceed smem
+     int *isel_ = nullptr, *insel_ = nullptr;
++    bool sm86_inline_sel_ = false;
+     unsigned long long* selst_ = nullptr;  // FLASH_SELSTAT counters
+     unsigned *sw_stamp_ = nullptr, *sw_cid_ = nullptr;  // FLASH_SELWIN (KV streaming gate)

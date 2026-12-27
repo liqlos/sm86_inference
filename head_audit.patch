@@ -1,6 +1,6 @@
 --- src/flash/flash_capi.cpp
 +++ src/flash/flash_capi.cpp
-@@ -6399,4 +6399,20 @@
+@@ -6399,4 +6399,36 @@
  int qe_vocab(void*) { return VOCAB; }
 -
 +
@@ -18,6 +18,22 @@
 +    FE* e = (FE*)p;
 +    if (e->ng != 1 || e->W[0]->vslice() != VOCAB) return -1;
 +    return e->W[0]->copy_h4_screen(ids, values);
++}
++
++int sm86_kv_rows(void* p, int li, int start, int n, uint8_t* k, uint8_t* v, float* ks, float* vs) {
++    FE* e = (FE*)p;
++    if (li < 0 || li >= LAYERS || li % 4 != 3 || start < 0 || n <= 0 || n > e->ctx - start) return 0;
++    Worker* w = e->W[0];
++    const auto& pl = w->plan();
++    if (e->ng != 1 || w->kv_stream() || kv4_mode() || pl.own0 || pl.own != pl.period) return 0;
++    w->sync();
++    const size_t i = ((size_t)w->cur_base() * pl.own + start) * NKV;
++    const auto a = w->kv_arrays(li);
++    CUDA_CHECK(cudaMemcpy(k, a.kc + i * HD, (size_t)n * NKV * HD, cudaMemcpyDeviceToHost));
++    CUDA_CHECK(cudaMemcpy(v, a.vc + i * HD, (size_t)n * NKV * HD, cudaMemcpyDeviceToHost));
++    CUDA_CHECK(cudaMemcpy(ks, a.ks + i, (size_t)n * NKV * sizeof(float), cudaMemcpyDeviceToHost));
++    CUDA_CHECK(cudaMemcpy(vs, a.vs + i, (size_t)n * NKV * sizeof(float), cudaMemcpyDeviceToHost));
++    return NKV * HD;
 +}
 +
  // activation steering of the next start (QE_STEER / QE_STEER_DIR): vector, scale, mode and layers. Sticky until the
