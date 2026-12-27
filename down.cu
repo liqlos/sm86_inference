@@ -122,9 +122,15 @@ extern "C" int sm86_stats(Stats* dst) {
 #include "down_shuffle.cuh"
 #include "down_tail.cuh"
 #include "down_one.cuh"
+#ifdef SM86_PARALLEL_TEST
+#include "down_parallel.cuh"
+#endif
 
 void sm86_down(int mode, const MoeJob* jobs, const int* count, const __half* act, float* out,
                int m, cudaStream_t stream) {
+#ifdef SM86_PARALLEL_TEST
+    if (mode >= 33 && m == 1) return sm86_down_parallel(mode, jobs, act, out, stream);
+#endif
     if (mode >= 25 && mode <= 32) {
         if (m == 1) return sm86_down_single(mode, jobs, act, out, stream);
         mode = 17;
