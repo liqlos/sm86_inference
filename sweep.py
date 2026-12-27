@@ -13,7 +13,7 @@ from tokenizers import Tokenizer
 
 from decode import Engine, PROMPTS, decode, require
 
-MODES = dict(inp=8, out=28, hd=129, hu=24, mid=14, rt=30, rec=23, gu=24, dn=32, pf=4095, side=255, att=4, sh=9, layout=5, idx=29, scr=6, rows=6, pgu=34, ptest=1, patt=59, phd=2, pdn=2, pjobs=6, pidx=14, ix=17, ab=8, phu=10, ce=6)
+MODES = dict(inp=8, out=28, hd=129, hu=24, mid=14, rt=30, rec=23, gu=24, dn=32, pf=4095, side=255, att=5, sh=9, layout=5, idx=29, scr=6, rows=6, pgu=34, ptest=1, patt=59, phd=2, pdn=2, pjobs=6, pidx=14, ix=17, ab=8, phu=10, ce=6)
 
 
 def config(label, index, audit):

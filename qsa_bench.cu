@@ -21,7 +21,7 @@ __global__ void fill_attention(unsigned seed, float* q, uint8_t* k, uint8_t* v,
         pos[i] = size - 1;
         base[i] = i * capacity;
     }
-    if (i < m * NQ * HD) q[i] = float(int(a & 16383u) - 8192) * 0.000244140625f;
+    if (i < m * (NQ + 4) * HD) q[i] = float(int(a & 16383u) - 8192) * 0.000244140625f;
     if (i < m * capacity * NKV) {
         ks[i] = float((a & 255u) + 1) * 0.000071f;
         vs[i] = float(((a >> 8) & 255u) + 1) * 0.000066f;
@@ -38,7 +38,7 @@ template<class T> static T* alloc(size_t n) {
 }
 
 int main() {
-    float* q = alloc<float>(m * NQ * HD);
+    float* q = alloc<float>(m * (NQ + 4) * HD);
     auto* k = alloc<uint8_t>(kv_words);
     auto* v = alloc<uint8_t>(kv_words);
     float* ks = alloc<float>(kv_words / HD);

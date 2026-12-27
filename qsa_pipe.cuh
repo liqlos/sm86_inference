@@ -45,6 +45,7 @@ __device__ __forceinline__ void sm86_pipe_tile(RpRow& R, float sc[4], float kg, 
     asm("movmatrix.sync.aligned.m8n8.trans.b16 %0, %1;" : "=r"(result[1]) : "r"(*reinterpret_cast<const uint32_t*>(&v)));
 }
 
+template<int Tweak = 0>
 __global__ void __launch_bounds__(128) sm86_k_qsa_pipe(const float* __restrict__ qb, const uint8_t* __restrict__ kc,
                                                   const uint8_t* __restrict__ vc, const float* __restrict__ ks,
                                                   const float* __restrict__ vs, const int* __restrict__ pos0, const __grid_constant__ AttnDst dst,
@@ -84,7 +85,7 @@ __global__ void __launch_bounds__(128) sm86_k_qsa_pipe(const float* __restrict__
         }
         return;
     }
-    constexpr int Pitch = HD + 16;
+    constexpr int Pitch = Tweak ? HD : HD + 16;
     unsigned char* kbuf = qd_sm + (size_t)warp * 2 * QD_KEYS * Pitch;
     unsigned char* vbuf = kbuf + QD_KEYS * Pitch;
     if (threadIdx.x == 0) {
@@ -113,7 +114,7 @@ __global__ void __launch_bounds__(128) sm86_k_qsa_pipe(const float* __restrict__
 #pragma unroll
             for (int h = 0; h < 2; ++h) {
                 const int c = (lane & 7) * 16 + h * 128;
-                const unsigned addr = (unsigned)__cvta_generic_to_shared(dstbuf + key * Pitch + c);
+                const unsigned addr = (unsigned)__cvta_generic_to_shared(dstbuf + key * Pitch + (Tweak ? c ^ ((key & 7) * 16) : c));
                 asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;" :: "r"(addr), "l"(src + c), "r"(ok ? 16 : 0) : "memory");
             }
         }
@@ -127,8 +128,10 @@ __global__ void __launch_bounds__(128) sm86_k_qsa_pipe(const float* __restrict__
         stage(true, tile0 + warp);
     }
     for (int tile = tile0 + warp; tile < tile1; tile += 4) {
-        asm volatile("cp.async.wait_group 1;" ::: "memory");
-        __syncwarp();
+        if constexpr (!Tweak) {
+            asm volatile("cp.async.wait_group 1;" ::: "memory");
+            __syncwarp();
+        }
         const int k0 = tile * QD_KEYS;
         const int i0 = k0 + g, i8 = k0 + g + 8;
         const size_t p0 = i0 < nit ? (size_t)key_row(i0) * NKV + kvh : 0;
@@ -137,28 +140,71 @@ __global__ void __launch_bounds__(128) sm86_k_qsa_pipe(const float* __restrict__
         const float kg8 = i8 < nit ? ks[p8] * 256.f : 0.f;
         const float vg = i0 < nit ? vs[p0] * 256.f : 0.f;
         const float vg8 = i8 < nit ? vs[p8] * 256.f : 0.f;
+        if constexpr (Tweak) {
+            asm volatile("cp.async.wait_group 1;" ::: "memory");
+            __syncwarp();
+        }
         float sc[4] = {0.f, 0.f, 0.f, 0.f};
 #pragma unroll
         for (int kk = 0; kk < HD / 16; kk++) {
             uint32_t a[4];
 #pragma unroll
             for (int h = 0; h < 2; ++h) {
-                const auto* q = reinterpret_cast<const unsigned short*>(kbuf + (g + h * 8) * Pitch + kk * 16 + t4 * 2);
-                f8x4_h(unsigned(q[0]) | (unsigned(q[4]) << 16), a[h], a[h + 2]);
+                const int col = (kk * 16 + t4 * 2) ^ (Tweak ? g * 16 : 0);
+                const auto* q = reinterpret_cast<const unsigned short*>(kbuf + (g + h * 8) * Pitch + col);
+                if constexpr (Tweak) {
+                    auto expand = [](unsigned word) {
+                        const unsigned x = __byte_perm(word, 0, 0x1100);
+                        return ((x >> 1) & 0x3f803f80u) | (x & 0x80008000u);
+                    };
+                    a[h] = expand(q[0]);
+                    a[h + 2] = expand(q[4]);
+                } else f8x4_h(unsigned(q[0]) | (unsigned(q[4]) << 16), a[h], a[h + 2]);
             }
             mma16(sc, a, qf[kk][0], qf[kk][1]);
         }
         __syncwarp();
         const bool next = tile + 4 < tile1;
+        if (next) stage(false, tile + 4);
+        uint32_t pb[2];
+        if constexpr (Tweak & 2) sm86_pipe_tile(R, sc, kg, kg8, vg, vg8, k0, nit, g, t4, pb);
         if (next) {
-            stage(false, tile + 4);
             asm volatile("cp.async.wait_group 1;" ::: "memory");
         } else {
             asm volatile("cp.async.wait_group 0;" ::: "memory");
         }
         __syncwarp();
-        uint32_t pb[2];
-        sm86_pipe_tile(R, sc, kg, kg8, vg, vg8, k0, nit, g, t4, pb);
+        if constexpr (!(Tweak & 2)) sm86_pipe_tile(R, sc, kg, kg8, vg, vg8, k0, nit, g, t4, pb);
+        if constexpr (Tweak) {
+            auto read_v = [&](int dp, unsigned* val) {
+                const int key = lane & 15, col = (dp * 16 + (lane >> 4) * 16) ^ ((key & 7) * 16);
+                const unsigned addr = __cvta_generic_to_shared(vbuf + key * Pitch + col);
+                asm volatile("ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {%0,%1,%2,%3}, [%4];"
+                             : "=r"(val[0]), "=r"(val[1]), "=r"(val[2]), "=r"(val[3]) : "r"(addr));
+            };
+            unsigned val[HD / 32][4];
+            if constexpr (Tweak & 4) {
+#pragma unroll
+                for (int dp = 0; dp < HD / 16; dp += 2) read_v(dp, val[dp / 2]);
+                __syncwarp();
+                if (next) stage(true, tile + 4);
+            }
+#pragma unroll
+            for (int dp = 0; dp < HD / 16; dp += 2) {
+                if constexpr (!(Tweak & 4)) read_v(dp, val[dp / 2]);
+#pragma unroll
+                for (int pair = 0; pair < 2; ++pair) {
+                    uint32_t a[4];
+#pragma unroll
+                    for (int h = 0; h < 2; ++h) {
+                        const unsigned x = val[dp / 2][pair * 2 + h];
+                        a[2 * h] = ((x << 7) & 0x3f803f80u) | ((x << 8) & 0x80008000u);
+                        a[2 * h + 1] = ((x >> 1) & 0x3f803f80u) | (x & 0x80008000u);
+                    }
+                    mma16(R.o[dp + pair], a, pb[0], pb[1]);
+                }
+            }
+        } else {
 #pragma unroll
         for (int dp = 0; dp < HD / 16; dp++) {
             const unsigned addr = (unsigned)__cvta_generic_to_shared(vbuf + (lane & 15) * Pitch + dp * 16);
@@ -173,8 +219,11 @@ __global__ void __launch_bounds__(128) sm86_k_qsa_pipe(const float* __restrict__
             }
             mma16(R.o[dp], a, pb[0], pb[1]);
         }
-        __syncwarp();
-        if (next) stage(true, tile + 4);
+        }
+        if constexpr (!(Tweak & 4)) {
+            __syncwarp();
+            if (next) stage(true, tile + 4);
+        }
     }
     R.la += __shfl_xor_sync(0xffffffffu, R.la, 8);
     R.lb += __shfl_xor_sync(0xffffffffu, R.lb, 8);
