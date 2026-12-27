@@ -1,0 +1,12 @@
+{"target": 146633, "pool": 221184, "opening": 144999, "source_number": 17, "thread": 17, "segment": 2, "begin": 677, "end": 708, "turns": 32}
+{"target": 251567, "pool": 327680, "opening": 259021, "source_number": 17, "thread": 17, "segment": 13, "begin": 3222, "end": 3253, "turns": 32}
+{"target": 406122, "pool": 475136, "opening": 410477, "source_number": 17, "thread": 17, "segment": 9, "begin": 2250, "end": 2281, "turns": 32}
+{"target": 405000, "pool": 475136, "opening": 426049, "source_number": 17, "thread": 17, "segment": 0, "begin": 307, "end": 322, "turns": 16}
+{"target": 250000, "pool": 327680, "opening": 270162, "source_number": 24, "thread": 24, "segment": 0, "begin": 145, "end": 160, "turns": 16}
+{"target": 146000, "pool": 194560, "opening": 139059, "source_number": 4, "thread": 4, "segment": 0, "begin": 150, "end": 165, "turns": 16}
+{"target": 81200, "pool": 122880, "opening": 80754, "source_number": 8, "thread": 8, "segment": 0, "begin": 12, "end": 27, "turns": 16}
+{"target": 65536, "pool": 81920, "opening": 64378, "source_number": 17, "thread": 17, "segment": 13, "begin": 3114, "end": 3123, "turns": 10}
+{"target": 118784, "pool": 139264, "opening": 115863, "source_number": 5, "thread": 5, "segment": 0, "begin": 102, "end": 111, "turns": 10}
+{"target": 178176, "pool": 196608, "opening": 171742, "source_number": 29, "thread": 29, "segment": 0, "begin": 187, "end": 196, "turns": 10}
+{"target": 245760, "pool": 262144, "opening": 224585, "source_number": 32, "thread": 32, "segment": 0, "begin": 261, "end": 270, "turns": 10}
+{"target": 393216, "pool": 425984, "opening": 413717, "source_number": 17, "thread": 17, "segment": 9, "begin": 2254, "end": 2263, "turns": 10}

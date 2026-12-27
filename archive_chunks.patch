@@ -1,0 +1,104 @@
+--- src/flash/flash_capi.cpp
++++ src/flash/flash_capi.cpp
+@@ -369,6 +369,13 @@
+     size_t used() const { std::lock_guard<std::mutex> l(mu_); return used_; }
+     size_t pinned() const { std::lock_guard<std::mutex> l(mu_); return pinned_; }
+     size_t pinned_free() const { std::lock_guard<std::mutex> l(mu_); return pinned_ - pused_; }
++    std::vector<size_t> free_ranges() const {
++        std::lock_guard<std::mutex> l(mu_);
++        std::vector<size_t> out;
++        for (const auto& sl : slabs_.slabs)
++            for (const auto& range : sl.free) out.push_back(range.second);
++        return out;
++    }
+ private:
+     kve::SlabSet slabs_;
+     mutable std::mutex mu_;
+@@ -2435,18 +2442,76 @@
+             if (need && !make_room(need, c, mode)) return false;
+         }
+         if (t1 > t0p) {
+-            auto sg = new_blob<Seg>(sizes_of(pc), c, mode);
+-            if (!sg) return false;
+-            xfer(*sg, pc, true);
+-            if (arch_check_on())
+-                if (const size_t nf = seg_nf(*sg, t0p, t1)) {
+-                    char w[96];
+-                    snprintf(w, sizeof w, "segment save (slot %d, conversation %d, [%d, %d))", s, c->id, t0p, t1);
+-                    arch_report(w, *sg, "", nf);
++            static const bool chunks = env_int("FLASH_SM86_ARCHIVE_CHUNKS", 0) != 0;
++            std::vector<int> ends;
++            if (chunks && ng == 1 && !W[0]->kv_stream() && mode == ROOM_REQUIRED && period > 0) {
++                // Whole periods preserve the pooled indexer rows at every boundary.
++                std::vector<Worker::Piece> per_pieces;
++                W[0]->kv_pieces_at(b, 0, period, per_pieces);
++                const size_t per_bytes = bytes_of(per_pieces);
++                std::vector<size_t> ranges = hpool.free_ranges();
++                int from = t0p;
++                while (per_bytes && ends.size() < 32) {
++                    size_t max_range = 0;
++                    for (size_t n : ranges) max_range = std::max(max_range, n);
++                    max_range = std::min(max_range, size_t(64) << 20);
++                    if (max_range < (size_t(16) << 20)) break;
++                    const size_t nper = max_range / per_bytes;
++                    if (!nper) break;
++                    const long long next = ((long long)from / period + (long long)nper) * period;
++                    if (next >= t1 || next <= from) break;
++                    std::vector<Worker::Piece> part;
++                    W[0]->kv_pieces_at(b, from, (int)next, part);
++                    const size_t bytes = kve::SlabSet::round(bytes_of(part));
++                    if (bytes > max_range) break;
++                    bool fits = false;
++                    for (size_t& n : ranges)
++                        if (n >= bytes) { n -= bytes; fits = true; break; }
++                    if (!fits) break;
++                    ends.push_back((int)next);
++                    from = (int)next;
+                 }
+-            sg->t0 = t0p;
+-            sg->t1 = t1;
+-            c->segs.push_back(sg);
++            }
++            ends.push_back(t1);
++            if (ends.size() > 1) {
++                // Match the original allocation's rounded budget before moving any bytes.
++                size_t split_bytes = 0;
++                int from = t0p;
++                for (int to : ends) {
++                    for (size_t n : sizes_of([&](int r, std::vector<Worker::Piece>& ps) { W[r]->kv_pieces_at(b, from, to, ps); }))
++                        split_bytes += kve::SlabSet::round(n);
++                    from = to;
++                }
++                size_t original_bytes = 0;
++                for (size_t n : sizes_of(pc)) original_bytes += kve::SlabSet::round(n);
++                if (split_bytes != original_bytes) ends = {t1};
++                else {
++                    mem_guard(c);
++                    if (!make_room(original_bytes, c, mode)) return false;
++                }
++            }
++            // Publish only after every copy succeeds. An allocation failure leaves the old
++            // conversation's segment list and kv_n unchanged.
++            std::vector<std::shared_ptr<Seg>> saved;
++            int from = t0p;
++            for (int to : ends) {
++                auto part = [&](int r, std::vector<Worker::Piece>& ps) { W[r]->kv_pieces_at(b, from, to, ps); };
++                auto sg = new_blob<Seg>(sizes_of(part), c, mode);
++                if (!sg) return false;
++                xfer(*sg, part, true);
++                if (arch_check_on())
++                    if (const size_t nf = seg_nf(*sg, from, to)) {
++                        char w[96];
++                        snprintf(w, sizeof w, "segment save (slot %d, conversation %d, [%d, %d))", s, c->id, from, to);
++                        arch_report(w, *sg, "", nf);
++                    }
++                sg->t0 = from;
++                sg->t1 = to;
++                saved.push_back(sg);
++                from = to;
++            }
++            if (log && ends.size() > 1) fprintf(stderr, "[sm86] archive chunks %zu from %d to %d\n", ends.size(), t0p, t1);
++            c->segs.insert(c->segs.end(), saved.begin(), saved.end());
+             c->kv_n = t1;
+         }
+         if (t1 < hn || !end) return true;

@@ -1,3 +1,4 @@
+template<int Rescale = 0>
 __device__ __forceinline__ void sm86_tile_values(RpRow& R, float sc[4], float kg, float kg8, float vg, float vg8,
         int k0, int nk, int g, uint32_t* result) {
     // sc: S^T of 16 keys (rows g / g + 8) x heads 2 t4 (+1); keys k0 + key valid while < nk
@@ -32,8 +33,19 @@ __device__ __forceinline__ void sm86_tile_values(RpRow& R, float sc[4], float kg
     }
     R.ma = nma;
     R.mb = nmb;
+    if constexpr (Rescale >= 3) {
+        if (Rescale == 3 ? __any_sync(0xffffffffu,ca != 1.f) : ca != 1.f) {
 #pragma unroll
-    for (int j = 0; j < HD / 16; j++) { R.o[j][0] *= ca; R.o[j][1] *= cb; R.o[j][2] *= ca; R.o[j][3] *= cb; }
+            for (int j = 0; j < HD / 16; j++) { R.o[j][0] *= ca; R.o[j][2] *= ca; }
+        }
+        if (Rescale == 3 ? __any_sync(0xffffffffu,cb != 1.f) : cb != 1.f) {
+#pragma unroll
+            for (int j = 0; j < HD / 16; j++) { R.o[j][1] *= cb; R.o[j][3] *= cb; }
+        }
+    } else if (Rescale == 0 || (Rescale == 1 ? ca != 1.f || cb != 1.f : __any_sync(0xffffffffu,ca != 1.f || cb != 1.f))) {
+#pragma unroll
+        for (int j = 0; j < HD / 16; j++) { R.o[j][0] *= ca; R.o[j][1] *= cb; R.o[j][2] *= ca; R.o[j][3] *= cb; }
+    }
     const __half2 u = __floats2half2_rn(sc[0] * vg, sc[1] * vg);
     const __half2 v = __floats2half2_rn(sc[2] * vg8, sc[3] * vg8);
     asm("movmatrix.sync.aligned.m8n8.trans.b16 %0, %1;" : "=r"(result[0]) : "r"(*reinterpret_cast<const uint32_t*>(&u)));

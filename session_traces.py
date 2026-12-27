@@ -125,14 +125,18 @@ def collect(db, cutoff, source, model, turns, targets, medians, history=False):
     intro_ids = encode(intro)
     candidates = defaultdict(list)
     sids = db.execute("""
-        SELECT s.id FROM session_v2 s JOIN session_message m ON m.session_id=s.id
+        SELECT s.id,count(*) FROM session_v2 s JOIN session_message m ON m.session_id=s.id
         WHERE s.parent_id IS NULL AND s.directory IN (SELECT value FROM json_each(?)) AND m.type='assistant' AND m.time_created<=?
-        GROUP BY s.id HAVING count(*)>=? ORDER BY MIN(m.time_created),s.id""",
-                      (json.dumps([str(path.resolve()) for path in source]), cutoff, turns + 1)).fetchall()
-    for number, (sid,) in enumerate(sids):
+        GROUP BY s.id ORDER BY MIN(m.time_created),s.id""",
+                      (json.dumps([str(path.resolve()) for path in source]), cutoff)).fetchall()
+    # The historical ordinal excludes short sessions and depends on --turns.
+    eligible = [(i, sid) for i, (sid, n) in enumerate(sids) if n >= turns + 1]
+    for number, (thread, sid) in enumerate(eligible):
         prefix, rows = list(intro_ids), []
-        for item in messages(db, sid, cutoff):
+        segment = 0
+        for step, item in enumerate(messages(db, sid, cutoff)):
             if item is None:
+                segment += 1
                 prefix, rows = list(intro_ids), []
                 continue
             inc, assistant, t = item
@@ -162,20 +166,21 @@ def collect(db, cutoff, source, model, turns, targets, medians, history=False):
                         + abs(math.log(stats.median(extras) / medians[0]))
                         + abs(math.log(stats.median(caps) / medians[1]))
                         + .5 * abs(math.log(stats.median(r["visible"] for r in window) / medians[2])))
-                candidates[target].append((dist, number, prefix, window))
+                candidates[target].append((dist, number, prefix, window, thread, segment, step))
     used = set()
     for target, pool in targets.items():
         options = sorted(candidates[target], key=lambda row: row[0])
         if not options:
             print(json.dumps(dict(target=target, missing=True)))
             continue
-        dist, num, prefix, window = next((c for c in options if c[1] not in used), options[0])
+        dist, num, prefix, window, thread, segment, step = next((c for c in options if c[1] not in used), options[0])
         used.add(num)
         initial = prefix[:window[0]["pos"]] + window[0]["new"]
         caps = [r["cap"] for r in window]
         inc = [r["new"] for r in window[1:]]
         visible = [r["visible"] for r in window]
         print(json.dumps(dict(target=target, pool=pool, eligible=len(options), source_number=num, opening=len(initial),
+                              thread=thread, segment=segment, begin=step-turns+1, end=step,
                               extras=list(map(len, inc)), caps=caps, visible=visible,
                               bound=len(initial)+sum(caps)+sum(map(len, inc))+3*turns)))
         data = dict(pool=pool, initial=initial, inc=inc, caps=caps, visible=visible, separator=encode("<|im_end|>\n"))

@@ -21,6 +21,9 @@ mkdir -p "$build/engine"
 git -C "$repo" archive "$rev" CMakeLists.txt LICENSE VERSION src server | tar -x -C "$build/engine"
 if [[ ${1:-} != reference ]]; then
     patch -p0 -d "$build/engine" --batch --fuzz=0 < engine.patch
+    if [[ ${ARCHIVE_CHUNKS:-0} == 1 ]]; then
+        patch -p0 -d "$build/engine" --batch --fuzz=0 < archive_chunks.patch
+    fi
     if [[ ${1:-} == kf ]]; then
         patch -p0 -d "$build/engine" --batch --fuzz=0 < kf_layout.patch
     fi

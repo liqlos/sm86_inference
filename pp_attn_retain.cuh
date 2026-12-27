@@ -239,6 +239,17 @@ __global__ void __launch_bounds__(128, Mode == 1 ? 3 : 2) sm86_rowp_retain(const
                         a[h+2] = ((x >> 1) & 0x3f803f80u) | (x & 0x80008000u);
                     }
                 }
+            } else if constexpr (Tweak & 524288) {
+#pragma unroll
+                for (int h = 0; h < 2; ++h) {
+                    const int key = g + h * 8;
+                    const int col = (kk * 16 + (t4 & 1) * 8 + (t4 >> 1) * 4) ^ ((key & 7) * 16);
+                    const unsigned w = *reinterpret_cast<const unsigned*>(buf + key * Pitch + col);
+                    const unsigned peer = __shfl_xor_sync(0xffffffffu,w,1);
+                    const unsigned x = __byte_perm(w,peer,(t4&1) ? 0x3726 : 0x5140);
+                    a[h] = ((x << 7) & 0x3f803f80u) | ((x << 8) & 0x80008000u);
+                    a[h+2] = ((x >> 1) & 0x3f803f80u) | (x & 0x80008000u);
+                }
             } else {
 #pragma unroll
                 for (int h = 0; h < 2; ++h) {
@@ -284,8 +295,8 @@ __global__ void __launch_bounds__(128, Mode == 1 ? 3 : 2) sm86_rowp_retain(const
         if constexpr (reg_scale) {
             const float ka = __shfl_sync(0xffffffffu,kg,g), kb = __shfl_sync(0xffffffffu,kg,g+8);
             const float va = __shfl_sync(0xffffffffu,vg,g), vb = __shfl_sync(0xffffffffu,vg,g+8);
-            if (r0) sm86_tile_values(R[0],sc0,ka,kb,va,vb,k0,key_count(s),g,pb[0]);
-            if (r1) sm86_tile_values(R[1],sc1,ka,kb,va,vb,k0,key_count(s),g,pb[1]);
+            if (r0) sm86_tile_values<((Tweak >> 16) & 7)>(R[0],sc0,ka,kb,va,vb,k0,key_count(s),g,pb[0]);
+            if (r1) sm86_tile_values<((Tweak >> 16) & 7)>(R[1],sc1,ka,kb,va,vb,k0,key_count(s),g,pb[1]);
         } else {
             if (r0) sm86_tile_reg(R[0], sc0, kss[(t >> 2) & 1][warp], vss[(t >> 2) & 1][warp], k0, key_count(s), g, t4, pb[0]);
             if (r1) sm86_tile_reg(R[1], sc1, kss[(t >> 2) & 1][warp], vss[(t >> 2) & 1][warp], k0, key_count(s), g, t4, pb[1]);
