@@ -30,17 +30,19 @@ __global__ void __launch_bounds__(128, 2) sm86_rowp_next(const float* __restrict
     }
     if (!two) { nb[1] = 0; tl[1] = 0; }
     auto blk = [&](int r, int i) { return ns[r] < 0 ? i : sel[(size_t)(t0 + r) * lbmax + i]; };
-    const bool fit = nb[0] <= RP_CAP && nb[1] <= RP_CAP;
+    constexpr int MaxBitmapBlocks = 131072;
+    static_assert(2 * (MaxBitmapBlocks / 32) * sizeof(unsigned) <=
+                  4 * QD_KEYS * 2 * (HD + 16) + 4 * 2 * QD_KEYS * 4);
+    const int Pitch = (lbmax + 31) / 32;
+    const bool fit = lbmax <= MaxBitmapBlocks && nb[0] <= RP_CAP && nb[1] <= RP_CAP;
     if (threadIdx.x == 0) {
         s_s = *xq.seq + 1;
         s_n[0] = s_n[1] = s_n[2] = 0;
     }
     if (fit) {
         constexpr int Items = RP_CAP / 128;
-        constexpr int Pitch = 32768 / 32;
         unsigned* bits = reinterpret_cast<unsigned*>(qd_sm);
-        const int words = (lbmax + 31) / 32;
-        for (int id = threadIdx.x; id < words; id += 128) {
+        for (int id = threadIdx.x; id < Pitch; id += 128) {
             bits[id] = 0;
             bits[Pitch + id] = 0;
         }

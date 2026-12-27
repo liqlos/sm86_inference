@@ -5,12 +5,33 @@
 #include <random>
 
 namespace flash {
+#ifndef SM86_PP_TIMING
 #define SM86_PP_BENCH
+#endif
 #include "pp_attn.cuh"
 }
 using namespace flash;
 
-constexpr int Capacity = 65536, Rows = 512, Width = Capacity / 4;
+#ifdef SM86_PP_TIMING
+#include <cuda.h>
+#include <fstream>
+#include <string>
+static void loaded(CUresult rc) {
+    if (rc == CUDA_SUCCESS) return;
+    const char* msg;
+    cuGetErrorString(rc, &msg);
+    fprintf(stderr, "SASS module error %s\n", msg);
+    exit(3);
+}
+#ifdef SM86_PP_LONG
+constexpr int Capacity = 524288;
+#else
+constexpr int Capacity = 262144;
+#endif
+#else
+constexpr int Capacity = 65536;
+#endif
+constexpr int Rows = 512, Width = Capacity / 4;
 constexpr int Bytes = (Capacity + 1024) * NKV * HD;
 constexpr int Cols = NQ * (HD + 2);
 
@@ -71,16 +92,35 @@ int main(int argc, char** argv) {
     CUDA_CHECK(cudaEventCreate(&a));
     CUDA_CHECK(cudaEventCreate(&b));
     std::vector<int> modes{0};
+#ifdef SM86_PP_TIMING
+    std::vector<CUfunction> functions(argc);
+    std::string name;
+    if (!(std::ifstream("build/row.symbol") >> name)) return 2;
+    for (int i = 1; i < argc; ++i) {
+        CUmodule module;
+        loaded(cuModuleLoad(&module, argv[i]));
+        loaded(cuModuleGetFunction(&functions[i], module, name.c_str()));
+        modes.push_back(i);
+    }
+#ifdef SM86_PP_LONG
+    const std::vector<int> positions{262143,393215,413696,523776};
+#else
+    const std::vector<int> positions{4097,65024,132097,224512,261632};
+#endif
+#else
+    const std::vector<int> positions{0,1517,2037,4097,8192,15360,32768,65024};
     for (int i = 1; i < argc; ++i) modes.push_back(atoi(argv[i]));
     if (argc == 1) for (int i = 1; i <= 5; ++i) modes.push_back(i);
+#endif
     int times = getenv("REPS") ? atoi(getenv("REPS")) : 9;
-    for (int s : {0, 1517, 2037, 4097, 8192, 15360, 32768, 65024}) {
-        const int m = (s == 4097 || s == 1517) ? 511 : Rows;
+    for (int s : positions) {
+        int m = (s == 4097 || s == 1517 || s == 132097) ? 511 : Rows;
         std::vector<int> rb(m, 512), ids(Width * m), n(m), order;
         std::vector<unsigned> got(Cols * m), ref(Cols * m);
         for (int r = 0; r < m; ++r) {
             const int visible = (s + r + 1) / 4;
             n[r] = visible > 512 ? (s == 4097 ? 641 : 512 + (r % 19 == 0)) : -1;
+            if (s == 393215) n[r] = 641;
             if (n[r] < 0) continue;
             if (!(r & 1) || order.empty()) {
                 order.resize(visible);
@@ -99,7 +139,18 @@ int main(int argc, char** argv) {
         CUDA_CHECK(cudaMemcpy(count, n.data(), 4 * m, cudaMemcpyHostToDevice));
         for (int mode : modes) {
             auto launch = [&] {
+#ifdef SM86_PP_TIMING
+                if (mode) {
+                    KvMap map{};
+                    bool q16 = false;
+                    int stride = Width;
+                    void* args[] = {&q,&k,&v,&ks,&vs,&pos,&d,&plan,&xq,&sel,&count,&stride,&m,&base,&map,&q16};
+                    constexpr int smem = 4 * QD_KEYS * 2 * (HD + 16) + 4 * 2 * QD_KEYS * 4;
+                    loaded(cuLaunchKernel(functions[mode],(m+1)/2,NKV,1,128,1,1,smem,0,args,nullptr));
+                }
+#else
                 if (mode) sm86_pp_attention(mode, q, mode == 9 || mode == 10 || mode == 21 || mode == 22 ? pk : k, v, ks, vs, pos, d, plan, xq, sel, count, Width, m, base, nullptr);
+#endif
                 else k_qsa_rowp<<<dim3(NKV, (m + 1) / 2), 128, QD_SMEM1>>>(q, k, v, ks, vs, pos, d, plan, xq, sel, count, Width, m, base, KvMap{}, false);
             };
             CUDA_CHECK(cudaMemset(d.o[0], mode ? 0xdd : 0x77, 4 * m * Cols));

@@ -1,0 +1,7 @@
+{"index": 0, "name": "native", "switch": false, "marks": {}, "changed_bits": 0}
+{"index": 1, "name": "yield", "switch": true, "marks": {}, "changed_bits": 58}
+{"index": 2, "name": "warp0_high", "switch": true, "marks": {"0x1e0": "start"}, "changed_bits": 59}
+{"index": 3, "name": "warp0_low", "switch": true, "marks": {"0x1e0": "tile", "0x1f0": "end"}, "changed_bits": 60}
+{"index": 4, "name": "others_high", "switch": true, "marks": {"0x150": "start"}, "changed_bits": 59}
+{"index": 5, "name": "warp0_reset", "switch": true, "marks": {"0x1e0": "start", "0x1f0": "end"}, "changed_bits": 60}
+{"index": 6, "name": "loop_align", "switch": true, "marks": {"0x2c0": "tile", "0x2d0": "end"}, "changed_bits": 60}

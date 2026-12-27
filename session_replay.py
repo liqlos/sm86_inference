@@ -1,0 +1,146 @@
+"""Replay local token windows on one GPU. Never execute sampled calls or print conversation tokens."""
+import argparse
+import ctypes as C
+import hashlib
+import json
+import os
+from pathlib import Path
+import struct
+from time import perf_counter_ns
+
+import numpy as np
+
+from decode import Engine, require
+from sweep import config
+
+
+def measure(engine, prompt, cap, stops, fixed, scores, profile):
+    engine.set_sampling(0.0, seed=13)
+    driver = C.CDLL("libcuda.so.1")
+    delays, output = [], []
+    score_bytes = bytearray()
+    if profile == "prefill":
+        require(driver.cuProfilerStart() == 0, "prefill profile")
+    start = perf_counter_ns()
+    first, cached, slot = engine.start(prompt, k=0, affinity=1001)
+    tt = perf_counter_ns()
+    try:
+        if profile == "prefill":
+            require(driver.cuProfilerStop() == 0, "prefill stop")
+        engine.set_no_lookup(slot)
+        if fixed:
+            engine.set_ignore_eos(slot, True)
+        if scores:
+            engine.mask_buffer(slot).fill(0xFFFFFFFF)
+            engine.constrain(slot)
+            engine.capture_logits(slot)
+            require(engine.logits_batched(slot), "need batched logits")
+        require(first >= 0 and slot >= 0, "initial token")
+        output.append(first)
+        while len(output) < cap and (fixed or output[-1] not in stops):
+            if profile == "decode" and len(output) == 17:
+                require(driver.cuProfilerStart() == 0, "decode start")
+            before = perf_counter_ns()
+            rows = engine.step_batch([slot])
+            delays.append((perf_counter_ns() - before) / 1e6)
+            require(len(rows) == 1 and len(rows[0]) == 1, "expected one greedy token")
+            output.append(rows[0][0])
+            if scores:
+                top, val, lse = engine.logits_top(slot, 0)
+                require(len(top) == len(val) == 64, "missing candidates")
+                score_bytes.extend(top.tobytes() + val.tobytes() + struct.pack("<d", lse))
+            if profile == "decode" and (len(output) == 113 or
+                    (17 < len(output) < 113 and (len(output) == cap or not fixed and output[-1] in stops))):
+                require(driver.cuProfilerStop() == 0, "decode stop")
+        end = perf_counter_ns()
+    finally:
+        engine.release(slot)
+    done = perf_counter_ns()
+    timing = dict(ttft_ms=(tt - start) / 1e6, decode_ms=(end - tt) / 1e6, total_ms=(done - start) / 1e6,
+                  step_ms=np.percentile(delays, [50, 95, 99]).tolist() if delays else [])
+    return output, cached, score_bytes, timing
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("trace", type=Path)
+    p.add_argument("--arm", default="native")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--record", type=Path)
+    g.add_argument("--check", type=Path)
+    p.add_argument("--turns", type=int)
+    p.add_argument("--blocks", type=int, default=1)
+    p.add_argument("--fixed", action="store_true")
+    p.add_argument("--scores", action="store_true")
+    p.add_argument("--profile", choices=("decode", "prefill"))
+    p.add_argument("--profile-turn", type=int, default=0)
+    args = p.parse_args()
+    os.umask(0o077)
+    data = json.loads(args.trace.read_bytes())
+    pool = data["pool"]
+    turns = args.turns or len(data["caps"])
+    require(0 < turns <= len(data["caps"]) and args.blocks > 0, "invalid request")
+    require(not args.record or args.arm == "native", "record with native engine")
+    require(len(data["initial"]) + sum(map(len, data["inc"])) + sum(data["caps"]) +
+            len(data["separator"]) * turns < pool, "trace exceeds KV pool")
+    require(int(os.environ["FLASH_KV_POOL_TOKENS"]) >= pool, "KV pool too small")
+    model = os.environ["MODEL"]
+    eos = json.loads((Path(model) / "generation_config.json").read_bytes())["eos_token_id"]
+    stops = set(eos if isinstance(eos, list) else [eos])
+    gold = json.loads(args.check.read_bytes()) if args.check else None
+    if gold:
+        require(len(gold) >= turns, "incomplete reference")
+    engine = Engine(model, devices="0", max_t=pool)
+    try:
+        require(engine.max_t >= pool, "shorter actual max context")
+        for block in range(args.blocks):
+            engine.reset()
+            if args.arm != "native":
+                require(engine.lib.sm86_arm(config(args.arm, 1, 0)) == 0, "selector")
+            ids = list(data["initial"])
+            recorded, previous = [], 0
+            for turn, cap in enumerate(data["caps"][:turns]):
+                key = hashlib.sha256(np.asarray(ids, dtype="<u4").tobytes()).hexdigest()
+                if gold:
+                    require(gold[turn]["key"] == key and gold[turn]["fixed"] == args.fixed, f"turn {turn} different input")
+                output, cached, raw, timing = measure(engine, ids, cap, stops, args.fixed, args.scores,
+                                                      args.profile if turn == args.profile_turn else None)
+                require(0 <= cached <= len(ids) and (cached == 0 if not turn else cached >= previous * .9),
+                        f"cache turn {turn} previous={previous} hit={cached}")
+                row = dict(key=key, cached=cached, fixed=args.fixed, output=output)
+                if gold:
+                    ref = gold[turn]
+                    require(ref["cached"] == cached, f"turn {turn} different cache hit")
+                    if output != ref["output"]:
+                        n = min(len(output), len(ref["output"]))
+                        at = next((i for i in range(n) if output[i] != ref["output"][i]), n)
+                        raise ValueError(f"greedy mismatch turn={turn} at={at}")
+                if raw:
+                    refpath = args.check or args.record
+                    if refpath:
+                        f = Path(str(refpath) + f".{turn}.logits")
+                        if args.record and not block:
+                            with f.open("xb") as out:
+                                out.write(raw)
+                        else:
+                            require(f.read_bytes() == raw, f"logits mismatch turn={turn}")
+                recorded.append(row)
+                summary = dict(case=args.trace.stem, block=block, turn=turn, pool=pool, arm=args.arm,
+                               fixed=args.fixed, scores=len(raw) // 520, checked=bool(gold), prompt=len(ids), cached=cached,
+                               new=len(ids)-cached, cap=cap, output=len(output), stop=output[-1] in stops, **timing)
+                print("SESSION", json.dumps(summary), flush=True)
+                previous = len(ids) + len(output) - 1
+                if turn + 1 < turns:
+                    ids.extend(output[:-1] if output[-1] in stops else output)
+                    ids.extend(data["separator"])
+                    ids.extend(data["inc"][turn])
+            if args.record and not block:
+                with args.record.open("x") as f:
+                    json.dump(recorded, f)
+                gold = recorded
+    finally:
+        engine.close()
+
+
+if __name__ == "__main__":
+    main()
