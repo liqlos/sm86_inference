@@ -70,21 +70,28 @@ static __global__ void __launch_bounds__(512) sm86_norm(float* __restrict__ R, c
     }
 }
 
-template<int Sel>
+template<int Sel, int Layout = 0>
 static __device__ __forceinline__ unsigned hc_pair(unsigned w) {
-    unsigned v = __byte_perm(w, 0x64646464u, Sel);
+    unsigned v;
+    if constexpr (Layout < 2) v = __byte_perm(w, 0x64646464u, Sel);
+    else if constexpr (Sel == 0x4140) v = (w & 0x00ff00ffu) | 0x64006400u;
+    else if constexpr (Layout == 2) v = __byte_perm(w, 0x64646464u, 0x4341);
+    else v = ((w >> 8) & 0x00ff00ffu) | 0x64006400u;
     __half2 h = __hsub2(*reinterpret_cast<__half2*>(&v), __float2half2_rn(1152.f));
     return *reinterpret_cast<unsigned*>(&h);
 }
 
+template<int Layout = 0>
 static __device__ __forceinline__ void hc_mma(float c[4], unsigned lo, unsigned hi, unsigned b0, unsigned b1) {
-    lo ^= 0x80808080u;
-    hi ^= 0x80808080u;
+    if constexpr (Layout == 0) {
+        lo ^= 0x80808080u;
+        hi ^= 0x80808080u;
+    }
     asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 "
         "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
         : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
-        : "r"(hc_pair<0x4140>(lo)), "r"(hc_pair<0x4342>(lo)),
-          "r"(hc_pair<0x4140>(hi)), "r"(hc_pair<0x4342>(hi)), "r"(b0), "r"(b1));
+        : "r"(hc_pair<0x4140, Layout>(lo)), "r"(hc_pair<0x4342, Layout>(lo)),
+          "r"(hc_pair<0x4140, Layout>(hi)), "r"(hc_pair<0x4342, Layout>(hi)), "r"(b0), "r"(b1));
 }
 
 #include "hcd_staged.cuh"

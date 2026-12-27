@@ -89,11 +89,11 @@ static __device__ __forceinline__ void hc_lane_body(const uint4* __restrict__ q,
             const uint32_t* src = reinterpret_cast<const uint32_t*>(values + k*32) + t;
             if constexpr (Mode & 4) {
                 uint4 h = hc_ldmatrix(values + k*32 + (lane >> 3)*8);
-                hc_mma(c,w[k].x,w[k].y,h.x,h.y);
-                hc_mma(c,w[k].z,w[k].w,h.z,h.w);
+                hc_mma<(Mode >> 7)>(c,w[k].x,w[k].y,h.x,h.y);
+                hc_mma<(Mode >> 7)>(c,w[k].z,w[k].w,h.z,h.w);
             } else {
-                hc_mma(c,w[k].x,w[k].y,src[0],src[4]);
-                hc_mma(c,w[k].z,w[k].w,src[8],src[12]);
+                hc_mma<(Mode >> 7)>(c,w[k].x,w[k].y,src[0],src[4]);
+                hc_mma<(Mode >> 7)>(c,w[k].z,w[k].w,src[8],src[12]);
             }
         }
         acc[0] = __fmaf_rn(c[0],scale[j][0],acc[0]);

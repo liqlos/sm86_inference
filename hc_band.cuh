@@ -76,11 +76,11 @@ static __device__ __forceinline__ void hc_band_body(const uint4* __restrict__ q,
             const uint4 z = weight[i];
             if constexpr (Aligned) {
                 uint4 v = hc_ldmatrix(&x[warp][i * 16 + lane / 8 * 4]);
-                hc_mma(c, z.x, z.y, v.x, v.y);
-                hc_mma(c, z.z, z.w, v.z, v.w);
+                hc_mma<(Hint >> 7)>(c, z.x, z.y, v.x, v.y);
+                hc_mma<(Hint >> 7)>(c, z.z, z.w, v.z, v.w);
             } else {
-                hc_mma(c, z.x, z.y, b[i * 16], b[i * 16 + 4]);
-                hc_mma(c, z.z, z.w, b[i * 16 + 8], b[i * 16 + 12]);
+                hc_mma<(Hint >> 7)>(c, z.x, z.y, b[i * 16], b[i * 16 + 4]);
+                hc_mma<(Hint >> 7)>(c, z.z, z.w, b[i * 16 + 8], b[i * 16 + 12]);
             }
         }
         a0 = __fmaf_rn(c[0], s0[j], a0);

@@ -45,6 +45,13 @@ __global__ void init_hc(HcW w, int l, float* R, HcCapture* cap) {
     if (l == 0 && t < m*4) cap->inj[t] = (1+t%4) * .17f;
 }
 
+__global__ void hc_relayout(unsigned *out, const unsigned* in, int size, bool swap) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= size) return;
+    unsigned w = in[i] ^ 0x80808080u;
+    out[i] = swap ? __byte_perm(w,0,0x3120) : w;
+}
+
 template<class T> static T* hc_alloc(size_t n) {
     T* p = nullptr; CUDA_CHECK(cudaMalloc(&p,sizeof(T)*n)); return p;
 }
@@ -75,11 +82,27 @@ int hc_experiment(int argc, char** argv) {
     std::vector<int> modes{46};
     for (int i = 1; i < argc; ++i) modes.push_back(atoi(argv[i]));
     if (argc == 1) for (int i = m == 1 ? 47 : 55; i <= (m == 1 ? 54 : 70); ++i) modes.push_back(i);
+    auto encoded = layers;
+    auto swapped = layers;
+    if (*std::max_element(modes.begin(), modes.end()) >= 130) {
+        for (auto* v : {&encoded, &swapped}) {
+            auto pack = [&](const uint4* p, int n) {
+                auto* data = hc_alloc<uint4>(n / 16);
+                hc_relayout<<<n / 1024, 256>>>((unsigned*)data,(const unsigned*)p,n/4,v == &swapped);
+                return data;
+            };
+            for (auto& w : *v) {
+                w.fd.q = pack(w.fd.q, HCD_ROWS * RW);
+                w.uq = pack(w.uq, 8192 * 256);
+            }
+        }
+        CUDA_CHECK(cudaDeviceSynchronize());
+    }
     std::vector<cudaGraphExec_t> graphs;
     std::vector<unsigned> gold(sizeof(*init)/4), got(gold.size());
     for (int mode : modes) {
         auto run = [&](int i, bool trace) {
-            const auto& w = layers[i];
+            const auto& w = (mode < 130 ? layers : mode == 130 ? encoded : swapped)[i];
             float* pp = trace ? cap->p : nullptr;
             __half* hh = trace ? cap->hh : nullptr;
             if ((mode >= 55 && mode <= 70) || (m > 1 && mode == 46)) {
@@ -102,6 +125,15 @@ int hc_experiment(int argc, char** argv) {
                     sm86_multi_up(mode,w,cap->dst,cap->x,cap->xh,cap->y,cap->rinv,a,cap->packed,nullptr,0,cap->inj,hh,m);
             } else if (mode >= 101 && mode <= 108) {
                 sm86_hc_relay(mode,w,R,cap->dst,cap->y,cap->inj,cap->rinv,pp,hh,cap->x,cap->xh,cap->packed,true,a);
+            } else if (mode >= 130) {
+                auto launch = [&]<int L>() {
+                    sm86_joined_hcd<true,104+128*L><<<72,256,0,a>>>(w.fd.q,w.fd.s,R,cap->dst,cap->y,cap->inj,cap->rinv,pp,w.uq);
+                    sm86_lane_up<8,13+128*L><<<64,256,0,a>>>(w.uq,w.us,w.norm,cap->dst,cap->x,cap->xh,
+                                                            cap->y,cap->rinv,cap->packed,cap->inj,hh);
+                };
+                if (mode == 130) launch.template operator()<1>();
+                else if (mode == 131) launch.template operator()<2>();
+                else launch.template operator()<3>();
             } else if (mode >= 81) {
                 sm86_lane_down(mode,w,R,cap->dst,cap->y,cap->inj,cap->rinv,pp,a);
                 sm86_lane_mix(mode,w,cap->dst,cap->x,cap->xh,cap->y,cap->rinv,a,cap->packed,cap->inj,hh);
