@@ -112,17 +112,28 @@ static void bench(int m,int n,const std::vector<int>& modes) {
             case 58: return sm86_rows_tile<K,2,8,false,0,0,0,2>;
             case 59: return sm86_rows_tile<K,2,8,false,0,0,0,3>;
             case 60: return sm86_rows_tile<K,2,8,false,0,0,0,4>;
+            case 61: return sm86_rows_tile<K,4,0,false,0,0,0,0,1>;
+            case 62: return sm86_rows_tile<K,4,0,false,0,0,0,0,2>;
+            case 63: return sm86_rows_tile<K,4,0,false,0,0,0,0,3>;
+            case 64: return sm86_rows_tile<K,4,0,false,0,0,0,0,4>;
+            case 65: return sm86_rows_tile<K,4,0,false,0,0,0,0,5>;
+            case 66: return sm86_rows_tile<K,4,8,false,0,0,0,0,1>;
+            case 67: return sm86_rows_tile<K,4,8,false,0,0,0,0,2>;
+            case 68: return sm86_rows_tile<K,4,8,false,0,0,0,0,3>;
+            case 69: return sm86_rows_tile<K,4,8,false,0,0,0,1,1>;
+            case 70: return sm86_rows_tile<K,4,8,false,0,0,0,1,2>;
+            case 71: return sm86_rows_tile<K,4,8,false,0,0,0,1,3>;
             default: std::abort();
         }
     };
     auto bytes=[](int mode) {
-        if (mode >= 45) return size_t(2*(192*128 + (mode & 1 ? 512 : 640)));
+        if ((mode >= 45 && mode <= 60) || mode >= 69) return size_t(2*(192*128 + (mode >= 69 || mode & 1 ? 512 : 640)));
         return mode==23 ? sm86_rows_v2_smem<4> :
             mode==22 || mode==24 ? sm86_rows_v2_smem<5> : RM_SMEM; };
     auto run=[&](int mode,float* y) {
         auto f=func(mode);
         const int loaders = mode < 36 || mode >= 45 ? 0 : mode == 36 ? 1 : mode % 2 ? 2 : 4;
-        const dim3 tiles = mode < 45 ? grid : (mode & 1 ? dim3((m+63)/64,n/128) : dim3((m+127)/128,n/64));
+        const dim3 tiles = mode < 45 || (mode >= 61 && mode < 69) ? grid : (mode >= 69 || mode & 1 ? dim3((m+63)/64,n/128) : dim3((m+127)/128,n/64));
         f<<<tiles,mode>=9 && mode<=11 ? 512 : 256 + loaders*32,bytes(mode)>>>((mode==2 || mode==7 || mode==8 || mode==10 || mode==19 || (mode>=30 && mode<=33)) ? tile:w,s,K,n,x,xs,y,n,m);
     };
     CUDA_CHECK(cudaFuncSetAttribute(func(0),cudaFuncAttributeMaxDynamicSharedMemorySize,RM_SMEM));
@@ -142,7 +153,7 @@ static void bench(int m,int n,const std::vector<int>& modes) {
     CUDA_CHECK(cudaEventCreate(&b));
     std::mt19937 gen(3090);
     auto order=modes;
-    std::vector<float> times[61];
+    std::vector<float> times[72];
     if (getenv("PROFILE")) {
         CUDA_CHECK(cudaProfilerStart());
         for (int mode:modes) run(mode,out);

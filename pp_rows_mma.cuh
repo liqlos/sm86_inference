@@ -1,6 +1,6 @@
 #include "pp_rows_producer.cuh"
 
-template <int KFixed, int WN = 4, int Stripe = 0, bool Packed = false, int Skew = 0, int Loaders = 0, int Backoff = 0, int Shape = 0>
+template <int KFixed, int WN = 4, int Stripe = 0, bool Packed = false, int Skew = 0, int Loaders = 0, int Backoff = 0, int Shape = 0, int Pad = 0>
 __global__ void __launch_bounds__(256 + Loaders*32, Shape && Shape <= 2 ? 2 : 1) sm86_rows_tile(const uint4* __restrict__ wq, const bf16* __restrict__ ws, int K, int N,
                                                        const int8_t* __restrict__ xq, const float2* __restrict__ xsc,
                                                        float* __restrict__ y, int ldy, int m) {
@@ -25,7 +25,12 @@ __global__ void __launch_bounds__(256 + Loaders*32, Shape && Shape <= 2 ? 2 : 1)
         ny = inside / width;
     }
     if constexpr (Skew) tx = (tx + Skew * ny) % gridDim.x;
-    const int t0 = tx * TB, nb0 = ny * (NB / 16);
+    const int offset = tx * TB;
+    const int t0 = Pad == 3 ? min(offset, max(0,m-TB)) : offset, nb0 = ny * (NB / 16);
+    auto src = [&](int row) {
+        if constexpr (Pad == 1 || Pad == 3) return row < m ? row : (m >= TB ? row - TB : row % m);
+        return min(row,m-1);
+    };
     const unsigned sm0 = (unsigned)__cvta_generic_to_shared(rq_smem);
     const unsigned wss0 = sm0 + NST * Stage;
     const unsigned bar0 = wss0 + NST * Scale;
@@ -54,11 +59,12 @@ __global__ void __launch_bounds__(256 + Loaders*32, Shape && Shape <= 2 ? 2 : 1)
     unsigned xdst[TB/32];
 #pragma unroll
     for (int i = 0; i < TB/32; i++) {
-        const int pc = threadIdx.x + 256 * i, r = pc >> 3, p = pc & 7, t = min(t0 + r, m - 1);
+        const int pc = threadIdx.x + 256 * i, r = pc >> 3, p = pc & 7, t = Pad == 4 ? min(t0+r,m-1) : src(t0+r);
         xsrc[i] = xq + (size_t)t * K + p * 16;
         xdst[i] = sm0 + NB * 128 + r * 128 + ((p ^ ((r & 1) << 2)) * 16);
     }
-    const float* ssrc = reinterpret_cast<const float*>(xsc + (size_t)min(t0 + (int)(threadIdx.x & (TB-1)), m - 1) * nks);
+    const int sr = t0 + (threadIdx.x & (TB-1));
+    const float* ssrc = reinterpret_cast<const float*>(xsc + (size_t)src(sr) * nks);
     const unsigned sdst = sm0 + NB * 128 + TB * 128 + (threadIdx.x & (TB-1)) * 4;
     const bf16* wssrc = ws + (size_t)(nb0 + ((threadIdx.x - (256 - NB/8)) >> 1)) * nks * 16 + 8 * (threadIdx.x & 1);
     if constexpr (!Loaders && !Shape) __syncthreads();
@@ -68,9 +74,18 @@ __global__ void __launch_bounds__(256 + Loaders*32, Shape && Shape <= 2 ? 2 : 1)
         for (int i = 0; i < NB/32; i++)
             asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"(wdst[i] + bo), "l"(wsrc[i] + ks * 128));
 #pragma unroll
-        for (int i = 0; i < TB/32; i++)
-            asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"(xdst[i] + bo), "l"(xsrc[i] + ks * 128));
-        if (threadIdx.x < TB) asm volatile("cp.async.ca.shared.global [%0], [%1], 4;" ::"r"(sdst + bo), "l"(ssrc + 2 * ks));
+        for (int i = 0; i < TB/32; i++) {
+            if constexpr (Pad == 2 || Pad == 5)
+                asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;" ::
+                    "r"(xdst[i] + bo), "l"(xsrc[i] + ks * 128), "r"(t0 + int(threadIdx.x/8) + i*32 < m ? 16 : 0));
+            else asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"(xdst[i] + bo), "l"(xsrc[i] + ks * 128));
+        }
+        if (threadIdx.x < TB) {
+            if constexpr (Pad == 2 || Pad == 4)
+                asm volatile("cp.async.ca.shared.global [%0], [%1], 4, %2;" ::
+                    "r"(sdst + bo), "l"(ssrc + 2 * ks), "r"(sr < m ? 4 : 0));
+            else asm volatile("cp.async.ca.shared.global [%0], [%1], 4;" ::"r"(sdst + bo), "l"(ssrc + 2 * ks));
+        }
         if (threadIdx.x >= 256 - NB/8)
             asm volatile("cp.async.ca.shared.global [%0], [%1], 16;" ::"r"(wss0 + (unsigned)(slot * Scale) + (threadIdx.x - (256 - NB/8)) * 16),
                          "l"(wssrc + ks * 16));
@@ -167,15 +182,38 @@ __global__ void __launch_bounds__(256 + Loaders*32, Shape && Shape <= 2 ? 2 : 1)
 #pragma unroll
         for (int j = 0; j < J; j++) {
             const int n0 = t0 + (8 * J) * wt + 8 * j + 2 * t4, n1 = n0 + 1;
-            if (n0 < m) { y[(size_t)n0 * ldy + row0 + g] = acc[a][j][0]; y[(size_t)n0 * ldy + row0 + g + 8] = acc[a][j][2]; }
-            if (n1 < m) { y[(size_t)n1 * ldy + row0 + g] = acc[a][j][1]; y[(size_t)n1 * ldy + row0 + g + 8] = acc[a][j][3]; }
+            if (n0 < m && (Pad != 3 || n0 >= offset)) { y[(size_t)n0 * ldy + row0 + g] = acc[a][j][0]; y[(size_t)n0 * ldy + row0 + g + 8] = acc[a][j][2]; }
+            if (n1 < m && (Pad != 3 || n1 >= offset)) { y[(size_t)n1 * ldy + row0 + g] = acc[a][j][1]; y[(size_t)n1 * ldy + row0 + g + 8] = acc[a][j][3]; }
         }
     }
 }
 
 inline bool sm86_rows_tile_launch(int mode, const uint4* wq, const bf16* ws, int k, int n,
                                   const int8_t* xq, const float2* xsc, float* y, int ldy, int m, cudaStream_t st) {
-    if ((mode != 1 && mode != 2) || (k != 2048 && k != 4096) || n % 128 || m <= 0) return false;
+    if ((mode < 1 || mode > 3) || (k != 2048 && k != 4096) || n % 128 || m <= 0) return false;
+    if (mode == 3) {
+        const bool compact = m <= (k == 4096 ? 320 : 192);
+        if (compact || (m < 2048 && m % 128)) {
+            auto run = [&]<int K, bool Small>() {
+                constexpr int tb = Small ? 64 : 128;
+                constexpr int bytes = Small ? 2*(192*128 + 512) : RM_SMEM;
+                static const bool ready = [] {
+                    CUDA_CHECK(cudaFuncSetAttribute((sm86_rows_tile<K,4,Small?8:0,false,0,0,0,Small?1:0,Small?2:5>),
+                        cudaFuncAttributeMaxDynamicSharedMemorySize, bytes));
+                    return true;
+                }();
+                (void)ready;
+                sm86_rows_tile<K,4,Small?8:0,false,0,0,0,Small?1:0,Small?2:5>
+                    <<<dim3((m+tb-1)/tb,n/128),256,bytes,st>>>(wq,ws,k,n,xq,xsc,y,ldy,m);
+            };
+            if (k == 2048 && compact) run.template operator()<2048,true>();
+            else if (k == 4096 && compact) run.template operator()<4096,true>();
+            else if (k == 2048) run.template operator()<2048,false>();
+            else run.template operator()<4096,false>();
+            return true;
+        }
+        mode = 1;
+    }
     const dim3 grid((m + 127) / 128, n / 128);
     if (k == 2048) {
         if (mode == 1) sm86_rows_tile<2048, 4><<<grid, 256, RM_SMEM, st>>>(wq, ws, k, n, xq, xsc, y, ldy, m);

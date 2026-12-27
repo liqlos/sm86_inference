@@ -1,0 +1,16 @@
+ROWS=4096
+CHECK m=4096 nch=64 scr_bytes=150994944 gcs_bytes=8192 equal
+BENCH arm=0 n=41 us_q1=535.552 us_median=560.128 us_q3=565.248
+BENCH arm=1 n=41 us_q1=676.864 us_median=710.656 us_q3=715.776
+ROWS=2048
+CHECK m=2048 nch=32 scr_bytes=75497472 gcs_bytes=4096 equal
+BENCH arm=0 n=41 us_q1=296.960 us_median=319.488 us_q3=322.560
+BENCH arm=1 n=41 us_q1=347.136 us_median=381.952 us_q3=385.024
+ROWS=519
+CHECK m=519 nch=9 scr_bytes=21233664 gcs_bytes=1152 equal
+BENCH arm=0 n=41 us_q1=98.304 us_median=113.664 us_q3=114.688
+BENCH arm=1 n=41 us_q1=111.616 us_median=134.144 us_q3=135.168
+ROWS=115
+CHECK m=115 nch=2 scr_bytes=4718592 gcs_bytes=256 equal
+BENCH arm=0 n=41 us_q1=34.816 us_median=35.840 us_q3=35.840
+BENCH arm=1 n=41 us_q1=32.768 us_median=40.960 us_q3=41.984

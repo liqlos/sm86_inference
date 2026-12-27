@@ -191,7 +191,7 @@ def main():
                     require(not any(words[8:]), f"prefill mismatch at turn {turn} {words[8:]}")
                     if not turn:
                         require(all(words[:7]), "prefill checks incomplete")
-                        if "pidx10" in arm or "pidx11" in arm:
+                        if any(t.startswith("pidx") and int(t[4:]) >= 10 for t in arm.split("+")):
                             require(words[7] > 0, "no score comparisons")
                     timing["compared_u32_cumulative"] = words[:8]
                 recorded.append(row)

@@ -1,0 +1,5 @@
+{"arm":"stock","batch":1,"block":0,"steps":4,"warm":4,"context":8192,"audit":2,"nbytes":177631840,"tensors":5176,"tokens":"reference"}
+{"arm":"inp8+hu7+rt30+dn31+side143+att4+rec8+hd118+gu20+out22+mid13+sh6+idx21+ix3+ab1+patt39+rows4+pgu27+pdn2+pjobs5+pidx10+phu5","batch":1,"block":0,"steps":4,"warm":4,"context":8192,"audit":2,"nbytes":177631840,"tensors":5176,"tokens":"equal"}
+{"arm":"inp8+hu7+rt30+dn31+side143+att4+rec8+hd128+gu20+out22+mid13+sh6+idx21+ix3+ab1+patt39+rows4+pgu27+pdn2+pjobs5+pidx10+phu5","batch":1,"block":0,"steps":4,"warm":4,"context":8192,"audit":2,"nbytes":177631840,"tensors":5176,"tokens":"equal"}
+{"arm":"inp8+hu7+rt28+dn31+side143+att4+rec8+hd90+gu20+out22+mid13+sh6+idx21+ix3+ab1+patt39+rows4+pgu27+pdn2+pjobs5+pidx10+phu5","batch":1,"block":0,"steps":4,"warm":4,"context":8192,"audit":2,"nbytes":177631840,"tensors":5176,"tokens":"equal"}
+{"arm":"inp8+hu7+rt30+dn31+side143+att4+rec8+hd119+gu20+out22+mid13+sh6+idx21+ix3+ab1+patt39+rows4+pgu27+pdn2+pjobs5+pidx10+phu5","batch":1,"block":0,"steps":4,"warm":4,"context":8192,"audit":2,"nbytes":177631840,"tensors":5176,"tokens":"equal"}

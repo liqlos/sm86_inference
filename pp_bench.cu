@@ -142,12 +142,37 @@ int main(int argc, char** argv) {
     const int common = getenv("PP_SHARED") ? atoi(getenv("PP_SHARED")) : 0;
     if (common < 0 || common > 512) return 2;
     int times = getenv("REPS") ? atoi(getenv("REPS")) : 9;
-    for (int s : positions) {
+    const char* path = getenv("FLASH_SM86_INDEX_FILE");
+    FILE* trace = path ? fopen(path, "rb") : nullptr;
+    if (path && !trace) return 2;
+    for (size_t it = 0; trace || it < positions.size(); ++it) {
+        int s = trace ? 0 : positions[it];
         int m = (s == 4097 || s == 1517 || s == 132097) ? 511 : Rows;
+        if (trace) {
+            if (!fread(&s, sizeof(int), 1, trace)) {
+                if (!it || !feof(trace)) return 2;
+                break;
+            }
+            if (!fread(&m, sizeof(int), 1, trace) || m < 2 || m > Rows || s < 0 || s > Capacity - m) return 2;
+        }
         std::vector<int> rb(m, 512), ids(Width * m), n(m), order;
         std::vector<unsigned> got(Cols * m), ref(Cols * m);
+        int overlap = 0;
+        std::vector<unsigned char> seen(Width);
+        int unique = 0;
         for (int r = 0; r < m; ++r) {
             const int visible = (s + r + 1) / 4;
+            if (trace) {
+                int* row = ids.data() + r * Width;
+                n[r] = IDX_TOPB;
+                if (fread(row,sizeof(int),IDX_TOPB,trace) != IDX_TOPB) return 2;
+                for (int i = 0; i < IDX_TOPB; ++i) {
+                    if (row[i] < 0 || row[i] >= visible || (i && row[i] <= row[i-1])) return 2;
+                    if (!seen[row[i]]) { ++unique; seen[row[i]] = 1; }
+                    if ((r & 1) && std::binary_search(row-Width,row-Width+IDX_TOPB,row[i])) ++overlap;
+                }
+                continue;
+            }
             n[r] = visible > 512 ? (s == 4097 ? 641 : 512 + (r % 19 == 0)) : -1;
             if (s == 393215) n[r] = 641;
             if (n[r] < 0) continue;
@@ -162,6 +187,7 @@ int main(int argc, char** argv) {
             std::copy_n(order.begin(), n[r], ids.begin() + r * Width);
             std::sort(ids.begin() + r * Width, ids.begin() + r * Width + n[r]);
         }
+        if (trace) printf("ACCESS,%zu,%d,%d,%d,%d\n",it,s,m,overlap,unique);
         CUDA_CHECK(cudaMemcpy(pos, &s, 4, cudaMemcpyHostToDevice));
         CUDA_CHECK(cudaMemcpy(base, rb.data(), 4 * m, cudaMemcpyHostToDevice));
         CUDA_CHECK(cudaMemcpy(sel, ids.data(), 4 * m * Width, cudaMemcpyHostToDevice));
@@ -245,6 +271,7 @@ int main(int argc, char** argv) {
             printf("PAIR,%d,%d,%d,%d,%.3f\n", s, m, mode, Cols * m, us[times / 2]);
         }
     }
+    if (trace) fclose(trace);
     CUDA_CHECK(cudaDeviceReset());
     return failures != 0;
 }

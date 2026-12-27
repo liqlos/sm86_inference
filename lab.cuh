@@ -28,6 +28,23 @@ void sm86_lane_mix(int, const HcW&, const float*, bf16*, __half*, float*, const 
 static std::map<std::pair<int, long long>, long long> pp_keys;
 static __device__ unsigned long long pp_words[16];
 
+static void sm86_sample_lists(const int* sel, const int* counts, const int* pos, int stride, int m, cudaStream_t st) {
+    static const char* path = std::getenv("FLASH_SM86_INDEX_FILE");
+    static int calls = 0;
+    if (!path || !sel || m < 2 || stride < IDX_TOPB || ++calls % 127) return;
+    std::vector<int> n(m), data(2 + m * IDX_TOPB);
+    CUDA_CHECK(cudaMemcpyAsync(data.data(), pos, sizeof(int), cudaMemcpyDeviceToHost, st));
+    CUDA_CHECK(cudaMemcpyAsync(n.data(), counts, m * sizeof(int), cudaMemcpyDeviceToHost, st));
+    CUDA_CHECK(cudaStreamSynchronize(st));
+    for (int size : n) if (size != IDX_TOPB) return;
+    data[1] = m;
+    CUDA_CHECK(cudaMemcpy2DAsync(data.data()+2, IDX_TOPB * sizeof(int), sel, stride * sizeof(int),
+                                 IDX_TOPB * sizeof(int), m, cudaMemcpyDeviceToHost, st));
+    CUDA_CHECK(cudaStreamSynchronize(st));
+    static FILE* f = fopen(path,"wbx");
+    CHECK(f && fwrite(data.data(), sizeof(int), data.size(), f) == data.size() && !fflush(f), "cannot save sampled attention indices");
+}
+
 extern "C" int sm86_pp_counts(unsigned long long* dst) {
     return cudaMemcpyFromSymbol(dst, pp_words, sizeof(pp_words));
 }
