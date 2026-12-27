@@ -145,6 +145,29 @@ int hc_experiment(int argc, char** argv) {
                     sm86_multi_up(mode,w,cap->dst,cap->x,cap->xh,cap->y,cap->rinv,a,cap->packed,nullptr,0,cap->inj,hh,m);
             } else if (mode >= 101 && mode <= 108) {
                 sm86_hc_relay(mode,w,R,cap->dst,cap->y,cap->inj,cap->rinv,pp,hh,cap->x,cap->xh,cap->packed,true,a);
+            } else if (mode >= 164 && mode < 180) {
+                auto launch = [&]<int D>() {
+                    sm86_hcd_groups<D><<<72,512,0,a>>>(w.fd.q,w.fd.s,R,cap->dst,cap->y,cap->inj,cap->rinv,pp);
+                };
+                switch (mode) {
+                    case 164: launch.template operator()<0>(); break;
+                    case 165: launch.template operator()<1>(); break;
+                    case 166: launch.template operator()<2>(); break;
+                    case 167: launch.template operator()<3>(); break;
+                    case 168: launch.template operator()<4>(); break;
+                    case 169: launch.template operator()<5>(); break;
+                    case 170: launch.template operator()<6>(); break;
+                    case 171: launch.template operator()<7>(); break;
+                    case 172: launch.template operator()<8>(); break;
+                    case 173: launch.template operator()<9>(); break;
+                    case 174: launch.template operator()<10>(); break;
+                    case 175: launch.template operator()<11>(); break;
+                    case 176: launch.template operator()<12>(); break;
+                    case 177: launch.template operator()<13>(); break;
+                    case 178: launch.template operator()<14>(); break;
+                    case 179: launch.template operator()<15>(); break;
+                }
+                sm86_lane_mix(119,w,cap->dst,cap->x,cap->xh,cap->y,cap->rinv,a,cap->packed,cap->inj,hh);
             } else if (mode >= 154) {
                 hc_partition_run(mode,w,R,cap->dst,cap->y,cap->inj,cap->rinv,pp,hh,cap->x,cap->xh,cap->packed,a);
             } else if (mode >= 133) {

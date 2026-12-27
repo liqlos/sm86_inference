@@ -98,6 +98,7 @@ static __device__ __forceinline__ void hc_mma(float c[4], unsigned lo, unsigned 
 #include "hc_band.cuh"
 #include "hcu_packed.cuh"
 #include "hc_grid.cuh"
+#include "hc_groups.cuh"
 #include "hc_lane.cuh"
 #include "hc_multi.cuh"
 

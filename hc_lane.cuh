@@ -151,7 +151,9 @@ void sm86_lane_down(int mode, const HcW& w, const float* R, float* dst, const fl
     auto run = [&]<bool Aligned,int Hint>() {
         sm86_joined_hcd<Aligned,Hint><<<72,256,0,st>>>(w.fd.q,w.fd.s,R,dst,y,inj,rinv,p,w.uq);
     };
-    if (mode == 110) run.template operator()<true,8>();
+    if (mode == 165)
+        sm86_hcd_groups<1><<<72,512,0,st>>>(w.fd.q,w.fd.s,R,dst,y,inj,rinv,p);
+    else if (mode == 110) run.template operator()<true,8>();
     else if (mode == 111) run.template operator()<true,16>();
     else if (mode == 112) run.template operator()<true,24>();
     else if (mode == 113) run.template operator()<true,32>();
@@ -177,7 +179,7 @@ void sm86_lane_mix(int mode, const HcW& w, const float* R, bf16* x, __half* xh,
     else if (mode == 87) launch.template operator()<8,2>();
     else if (mode == 88) launch.template operator()<8,3>();
     else if (mode == 89) launch.template operator()<8,4>();
-    else if (mode == 119) launch.template operator()<8,13>();
+    else if (mode == 119 || mode == 165) launch.template operator()<8,13>();
     else if (mode == 120) launch.template operator()<8,21>();
     else if (mode == 121) launch.template operator()<8,29>();
     else if (mode == 122) launch.template operator()<8,37>();
