@@ -180,21 +180,46 @@ __global__ void __launch_bounds__(128, Mode == 1 ? 3 : 2) sm86_rowp_retain(const
         else asm volatile("cp.async.wait_group 1;" ::: "memory");
         __syncwarp();
         float sc0[4] = {0.f, 0.f, 0.f, 0.f}, sc1[4] = {0.f, 0.f, 0.f, 0.f};
+        unsigned tile[4];
 #pragma unroll
         for (int kk = 0; kk < HD / 16; ++kk) {
             uint32_t a[4], b0[2], b1[2];
+            if constexpr (Tweak & 16) {
+                constexpr bool twice = Tweak & 64;
+                if (!twice || !(kk & 1)) {
+                    const int key = lane & 15;
+                    const int col = (kk + (twice ? lane >> 4 : 0)) ^ (key & 7);
+                    const unsigned addr = (unsigned)__cvta_generic_to_shared(buf + key * Pitch + 16 * col);
+                    if constexpr (twice)
+                        asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
+                                     : "=r"(tile[0]), "=r"(tile[1]), "=r"(tile[2]), "=r"(tile[3]) : "r"(addr) : "memory");
+                    else
+                        asm volatile("ldmatrix.sync.aligned.m8n8.x2.shared.b16 {%0,%1}, [%2];"
+                                     : "=r"(tile[0]), "=r"(tile[1]) : "r"(addr) : "memory");
+                }
 #pragma unroll
-            for (int h = 0; h < 2; ++h) {
-                const int key = g + h * 8, col = (kk * 16 + t4 * 2) ^ ((key & 7) * 16);
-                const auto* q = reinterpret_cast<const unsigned short*>(buf + key * Pitch + col);
-                if constexpr (Tweak & 4) {
-                    auto unpack = [](unsigned word) {
-                        const unsigned x = __byte_perm(word, 0, 0x1100);
-                        return ((x >> 1) & 0x3f803f80u) | (x & 0x80008000u);
-                    };
-                    a[h] = unpack(q[0]);
-                    a[h + 2] = unpack(q[4]);
-                } else f8x4_h(unsigned(q[0]) | (unsigned(q[4]) << 16), a[h], a[h + 2]);
+                for (int h = 0; h < 2; ++h) {
+                    const unsigned x = tile[h + (twice ? (kk & 1) * 2 : 0)];
+                    if constexpr (Tweak & 32) sm86_pair_bits(x, a[h], a[h+2]);
+                    else {
+                        a[h] = ((x << 7) & 0x3f803f80u) | ((x << 8) & 0x80008000u);
+                        a[h+2] = ((x >> 1) & 0x3f803f80u) | (x & 0x80008000u);
+                    }
+                }
+            } else {
+#pragma unroll
+                for (int h = 0; h < 2; ++h) {
+                    const int key = g + h * 8, col = (kk * 16 + t4 * 2) ^ ((key & 7) * 16);
+                    const auto* q = reinterpret_cast<const unsigned short*>(buf + key * Pitch + col);
+                    if constexpr (Tweak & 4) {
+                        auto unpack = [](unsigned word) {
+                            const unsigned x = __byte_perm(word, 0, 0x1100);
+                            return ((x >> 1) & 0x3f803f80u) | (x & 0x80008000u);
+                        };
+                        a[h] = unpack(q[0]);
+                        a[h + 2] = unpack(q[4]);
+                    } else f8x4_h(unsigned(q[0]) | (unsigned(q[4]) << 16), a[h], a[h + 2]);
+                }
             }
             if constexpr (Tweak & 2) {
                 uint4 q = reinterpret_cast<const uint4*>(qsm)[kk * 32 + lane];
@@ -232,8 +257,11 @@ __global__ void __launch_bounds__(128, Mode == 1 ? 3 : 2) sm86_rowp_retain(const
 #pragma unroll
                 for (int h = 0; h < 2; ++h) {
                     const unsigned x = val[pair * 2 + h];
-                    a[2 * h] = ((x << 7) & 0x3f803f80u) | ((x << 8) & 0x80008000u);
-                    a[2 * h + 1] = ((x >> 1) & 0x3f803f80u) | (x & 0x80008000u);
+                    if constexpr (Tweak & 32) sm86_pair_bits(x, a[2*h], a[2*h+1]);
+                    else {
+                        a[2 * h] = ((x << 7) & 0x3f803f80u) | ((x << 8) & 0x80008000u);
+                        a[2 * h + 1] = ((x >> 1) & 0x3f803f80u) | (x & 0x80008000u);
+                    }
                 }
                 if (r0) mma16(R[0].o[dp + pair], a, pb[0][0], pb[0][1]);
                 if (r1) mma16(R[1].o[dp + pair], a, pb[1][0], pb[1][1]);

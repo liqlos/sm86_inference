@@ -193,6 +193,12 @@ int main(int argc, char** argv) {
                 else if (mode == 37) sm86_rowp_retain<2,7><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
                 else if (mode == 38) sm86_rowp_retain<2,11><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
                 else if (mode == 39) sm86_rowp_retain<2,15><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 40) sm86_rowp_retain<2,31><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,pk,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 41) sm86_rowp_retain<2,95><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,pk,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+#ifdef SM86_PAIR_TEST
+                else if (mode == 42) sm86_rowp_retain<2,63><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,sk,sv,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 43) sm86_rowp_retain<2,127><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,sk,sv,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+#endif
                 else if (mode == 23) sm86_pp_attention_tile(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base,nullptr);
                 else if (mode) sm86_pp_attention(mode, q, mode == 9 || mode == 10 || mode == 21 || mode == 22 ? pk : k, v, ks, vs, pos, d, plan, xq, sel, count, Width, m, base, nullptr);
 #endif
