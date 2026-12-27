@@ -1,6 +1,7 @@
 #include <cuda_runtime.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -32,8 +33,9 @@ int main() {
     using Clock = std::chrono::steady_clock;
     using Ms = std::chrono::duration<double, std::milli>;
     for (int round = 0; round < 3; ++round) {
-        for (int step = 0; step < 6; ++step) {
-            const int mode = (step + 2 * round) % 6;
+        const int modes = std::getenv("WITH_POPULATE") ? 14 : 6;
+        for (int step = 0; step < modes; ++step) {
+            const int mode = (step + (modes == 6 ? 2 : 5) * round) % modes;
             if ((mode == 1 || mode == 4) && !std::getenv("WITH_THP")) continue;
             auto* x = static_cast<unsigned char*>(mmap(nullptr, length, PROT_READ | PROT_WRITE,
                                                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
@@ -58,8 +60,37 @@ int main() {
                 for (auto& w : workers) w.join();
             }
             if (mode == 5) check(cudaHostRegister(x, length, cudaHostRegisterPortable));
+            std::vector<std::thread> workers;
+            std::atomic<bool> prepared[length / unit]{};
+            const bool overlap = mode >= 10;
+            if (mode >= 6) {
+                const int n = mode == 6 ? 1 : mode == 7 || mode == 10 || mode == 12 ? 4 : mode == 9 ? 8 : 6;
+                for (int k = 0; k < n; ++k) workers.emplace_back([&,k,n] {
+                    for (size_t b = k; b < length / unit; b += n) {
+                        unsigned char* p = x + b * unit;
+                        if (mode < 12) {
+                            if (madvise(p, unit, MADV_POPULATE_WRITE)) {
+                                perror("MADV_POPULATE_WRITE");
+                                std::exit(6);
+                            }
+                        } else {
+                            for (size_t j = 0; j < unit; j += 4096) p[j] = 0;
+                        }
+                        prepared[b].store(true, std::memory_order_release);
+                        prepared[b].notify_one();
+                    }
+                });
+                if (!overlap) for (auto& w : workers) w.join();
+            }
             const auto ready = Clock::now();
-            transfer();
+            if (overlap) {
+                for (size_t b = 0; b < length / unit; ++b) {
+                    prepared[b].wait(false, std::memory_order_acquire);
+                    check(cudaMemcpyAsync(x + b * unit, device, unit, cudaMemcpyDefault));
+                }
+                check(cudaDeviceSynchronize());
+                for (auto& w : workers) w.join();
+            } else transfer();
             const auto first = Clock::now();
             const long nf = faults() - f;
             transfer();

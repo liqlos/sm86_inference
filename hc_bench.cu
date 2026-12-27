@@ -1,12 +1,21 @@
 #include "hc.cu"
+#include <cuda_profiler_api.h>
 namespace flash {
 #include "hc_split.cuh"
+#include "hc_relay.cuh"
 }
 #include <algorithm>
 #include <cstdio>
 #include <numeric>
 #include <random>
 #include <vector>
+
+#ifdef SM86_HC_STANDALONE
+[[noreturn]] void qe_fatal_cuda(int error, const char* file, int line) {
+    fprintf(stderr,"%s:%d CUDA %s\n",file,line,cudaGetErrorString(cudaError_t(error)));
+    exit(1);
+}
+#endif
 
 namespace flash {
 #ifndef HC_M
@@ -91,6 +100,8 @@ int hc_experiment(int argc, char** argv) {
                     sm86_hcu_v2(7,w,cap->dst,cap->x,cap->xh,m,cap->y,cap->rinv,a,cap->packed,nullptr,0,cap->hh);
                 } else
                     sm86_multi_up(mode,w,cap->dst,cap->x,cap->xh,cap->y,cap->rinv,a,cap->packed,nullptr,0,cap->inj,hh,m);
+            } else if (mode >= 101 && mode <= 108) {
+                sm86_hc_relay(mode,w,R,cap->dst,cap->y,cap->inj,cap->rinv,pp,hh,cap->x,cap->xh,cap->packed,true,a);
             } else if (mode >= 81) {
                 sm86_lane_down(mode,w,R,cap->dst,cap->y,cap->inj,cap->rinv,pp,a);
                 sm86_lane_mix(mode,w,cap->dst,cap->x,cap->xh,cap->y,cap->rinv,a,cap->packed,cap->inj,hh);
@@ -130,6 +141,12 @@ int hc_experiment(int argc, char** argv) {
                 printf("BAD %d set %d word %zu ref %08x got %08x\n",mode,j,size_t(k),got[k],gold[k]);
                 return 1;
             }
+        }
+        if (getenv("PROFILE")) {
+            CUDA_CHECK(cudaProfilerStart());
+            for (int i = 0; i < 3; ++i) run(i,false);
+            CUDA_CHECK(cudaStreamSynchronize(a));
+            CUDA_CHECK(cudaProfilerStop());
         }
         cudaGraph_t g;
         cudaGraphExec_t ex;

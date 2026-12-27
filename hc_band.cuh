@@ -1,6 +1,6 @@
 static __device__ float hc_part[8 * HC][HCD_ROWS];
 
-template<bool Aligned, int Hint = 0>
+template<bool Aligned, int Hint = 0, bool Joint = false>
 static __device__ __forceinline__ void hc_band_body(const uint4* __restrict__ q,
         const bf16* __restrict__ sc, const float* __restrict__ R, float* __restrict__ p,
         const float* __restrict__ y, const float* __restrict__ inj, const uint4* up = nullptr) {
@@ -28,14 +28,17 @@ static __device__ __forceinline__ void hc_band_body(const uint4* __restrict__ q,
         s8[j] = __bfloat162float(s[j * 16 + 8]);
     }
     if constexpr (Hint > 0 && !(Hint & 1)) fetch();
-    const float f = y ? inj[branch] : 0.f;
+    const float f = y ? (Joint ? __ldcg(inj + branch) : inj[branch]) : 0.f;
     __shared__ __align__(16) unsigned x[8][128];
     __shared__ float h[8][16];
     float4 xv[2], yv[2];
 #pragma unroll
     for (int k = 0; k < 2; ++k) {
         xv[k] = __ldg(reinterpret_cast<const float4*>(R + wi * 256) + k * 32 + lane);
-        if (y) yv[k] = __ldg(reinterpret_cast<const float4*>(y + warp * 256) + k * 32 + lane);
+        if (y) {
+            const float4* v = reinterpret_cast<const float4*>(y + warp * 256) + k * 32 + lane;
+            yv[k] = Joint ? __ldcg(v) : __ldg(v);
+        }
     }
 #pragma unroll
     for (int k = 0; k < 2; ++k) {

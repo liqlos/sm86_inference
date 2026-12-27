@@ -5,13 +5,13 @@ static __global__ void __launch_bounds__(256,2) sm86_joined_hcd(const uint4* w, 
     else hc_grid_norm(blockIdx.x - 68,R,y,inj,rinv,dst);
 }
 
-template<int Warps, int Mode>
-static __global__ void __launch_bounds__(Warps*32) sm86_lane_up(const uint4* __restrict__ q,
+template<int Warps, int Mode, bool Joint, class Prepare>
+static __device__ __forceinline__ void hc_lane_body(const uint4* __restrict__ q,
         const __half* __restrict__ sc, const bf16* __restrict__ norm, const float* __restrict__ R,
         bf16* __restrict__ x, __half* __restrict__ xh, float* __restrict__ y,
-        const float* __restrict__ rinv, __half* __restrict__ packed, float* inj, __half* saved) { QE_IDLE_PROBE_SITE;
+        const float* __restrict__ rinv, __half* __restrict__ packed, float* inj, __half* saved, int block, Prepare prepare) {
     constexpr int Count = H / 4;
-    const int tid = blockIdx.x * blockDim.x + threadIdx.x, tn = tid >> 5;
+    const int tid = block * blockDim.x + threadIdx.x, tn = tid >> 5;
     const int lane = tid & 31, g = lane / 4, t = lane & 3, br = g & 3;
     const int T = Warps == 8 || Warps == 4 ? tn : min(tn, Count-1);
     const int d0 = T*4 + g/4;
@@ -29,18 +29,21 @@ static __global__ void __launch_bounds__(Warps*32) sm86_lane_up(const uint4* __r
         }
     };
     float rv[2], nv[2];
-    const float inv = rinv[br];
-    if constexpr (!(Mode & 2)) weights();
+    if constexpr (Joint) {
+        prepare(weights);
+        if (block >= 64) return;
+    } else if constexpr (!(Mode & 2)) weights();
+    const float inv = Joint ? __ldcg(rinv + br) : rinv[br];
 #pragma unroll
     for (int k = threadIdx.x; k < 256; k += 32 * Warps) {
-        const float z = hc_z(rinv,k);
+        const float z = hc_z<Joint>(rinv,k);
         const __half v = __float2half_rn(z / (1.f + __expf(-z)));
         values[k] = v;
-        if (!blockIdx.x && saved) saved[k] = v;
+        if (!block && saved) saved[k] = v;
     }
     if constexpr (Mode & 2) weights();
     if (tid < HC && inj) {
-        const float z = hc_z(rinv, LOWRANK + tid);
+        const float z = hc_z<Joint>(rinv, LOWRANK + tid);
         inj[tid] = 2.f * (1.f / (1.f + __expf(-z)));
     }
     if (y && tid < H / 4) reinterpret_cast<float4*>(y)[tid] = make_float4(0,0,0,0);
@@ -52,7 +55,7 @@ static __global__ void __launch_bounds__(Warps*32) sm86_lane_up(const uint4* __r
 #pragma unroll
     for (int i = 0; i < 2; ++i) {
         const int d = br * H + d0 + 2*i;
-        rv[i] = R[d];
+        rv[i] = Joint ? __ldcg(R + d) : R[d];
         nv[i] = 1.f + __bfloat162float(norm[d]);
     }
     __syncthreads();
@@ -92,6 +95,14 @@ static __global__ void __launch_bounds__(Warps*32) sm86_lane_up(const uint4* __r
             if (packed) packed[d/32*256 + (d/2%4)*8 + (d/8%4)*2 + d%2] = __float2half_rn(__bfloat162float(b));
         }
     }
+}
+
+template<int Warps, int Mode>
+static __global__ void __launch_bounds__(Warps*32) sm86_lane_up(const uint4* __restrict__ q,
+        const __half* __restrict__ sc, const bf16* __restrict__ norm, const float* __restrict__ R,
+        bf16* __restrict__ x, __half* __restrict__ xh, float* __restrict__ y,
+        const float* __restrict__ rinv, __half* __restrict__ packed, float* inj, __half* saved) { QE_IDLE_PROBE_SITE;
+    hc_lane_body<Warps,Mode,false>(q,sc,norm,R,x,xh,y,rinv,packed,inj,saved,blockIdx.x,nullptr);
 }
 
 void sm86_lane_down(int mode, const HcW& w, const float* R, float* dst, const float* y,

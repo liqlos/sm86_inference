@@ -13,7 +13,7 @@ from tokenizers import Tokenizer
 
 from decode import Engine, PROMPTS, decode, require
 
-MODES = dict(inp=8, out=28, hd=98, hu=24, mid=14, rt=30, rec=23, gu=24, dn=32, pf=4095, side=255, att=4, sh=9, layout=5, idx=23, scr=6, rows=5, pgu=27, ptest=1, patt=35, phd=2, pdn=2, pjobs=5, pidx=11, ix=11, ab=5, phu=10, ce=6)
+MODES = dict(inp=8, out=28, hd=98, hu=24, mid=14, rt=30, rec=23, gu=24, dn=32, pf=4095, side=255, att=4, sh=9, layout=5, idx=23, scr=6, rows=5, pgu=27, ptest=1, patt=39, phd=2, pdn=2, pjobs=5, pidx=11, ix=17, ab=8, phu=10, ce=6)
 
 
 def config(label, index, audit):
@@ -28,7 +28,7 @@ def config(label, index, audit):
             require(not (key == "rt" and value == 3), term)
             require(key != "hd" or value <= 46 or value >= 81, term)
             require(key != "pgu" or value <= 9 or value == 27, term)
-            require(key != "patt" or value <= 8 or value in (34, 35), term)
+            require(key != "patt" or value <= 8 or value in (34, 35, 39), term)
             values[key] = value
     require(values["inp"] != 8 or values["hu"], "inp8 requires hu1 or hu2")
     require(values["rec"] != 11 or (values["out"] >= 18 and values["side"] < 8), "rec11 needs Z ready")

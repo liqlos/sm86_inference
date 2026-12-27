@@ -83,3 +83,5 @@ build/warp_timing 31 build/warp-?.cubin
 | moe_bench, KF4 LUT | 556 | 612 | 70db6f4ecd3f |
 | moe_bench, KF4 LUT с NCU | 624 | 687 | dde192c3d925 |
 | archive_bench, 1 ГиБ в RAM | 320 | 352 | ecfae9755399 |
+| hc_bench, 24 слоя | 410 | 451 | 40c6fe9f9f87 |
+| hc_bench с NCU, -DSM86_HC_STANDALONE --cudart shared | 598 | 658 | 7a062f003345 |

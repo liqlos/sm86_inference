@@ -4,10 +4,16 @@
 
 namespace flash {
 
-template<int D, bool Ca>
+static __device__ float sm86_bf_parts[8 * 8 * (640 + 64)];
+
+static __device__ float* bf_parts(int n) {
+    return sm86_bf_parts + (n == 64 ? 0 : 8 * 8 * 64);
+}
+
+template<int D, bool Ca, bool Split=false>
 static __global__ void __launch_bounds__(256) sm86_bf_project(const uint4* __restrict__ w, const bf16* __restrict__ x,
                                                        float* __restrict__ out, int n, int m) { QE_IDLE_PROBE_SITE;
-    const int tile = blockIdx.x, warp = threadIdx.x / 32, lane = threadIdx.x & 31;
+    const int tile = blockIdx.x, warp = Split ? blockIdx.y : threadIdx.x / 32, lane = threadIdx.x & 31;
     const int g = lane >> 2, t = lane & 3;
     const uint4* p = w + (tile * 128 + warp * 16) * 32 + lane;
     const unsigned* b = reinterpret_cast<const unsigned*>(x + (g < m ? g : 0) * H + warp * 256 + 2 * t);
@@ -30,6 +36,14 @@ static __global__ void __launch_bounds__(256) sm86_bf_project(const uint4* __res
                     : "+f"(c[0]),"+f"(c[1]),"+f"(c[2]),"+f"(c[3])
                     : "r"(a[i].x),"r"(a[i].y),"r"(a[i].z),"r"(a[i].w),"r"(u[i]),"r"(v[i]));
     }
+    if constexpr (Split) {
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            const int r = 2*t + (i&1);
+            if (r < m) bf_parts(n)[(warp*m+r)*n + tile*16 + g + i/2*8] = c[i];
+        }
+        return;
+    }
     __shared__ float4 partial[8][32];
     partial[warp][lane] = make_float4(c[0],c[1],c[2],c[3]);
     __syncthreads();
@@ -46,8 +60,27 @@ static __global__ void __launch_bounds__(256) sm86_bf_project(const uint4* __res
     }
 }
 
+static __global__ void sm86_bf_split_finish(float* __restrict__ out, int n, int m) {
+    const float* tmp = bf_parts(n);
+    const int tile = blockIdx.x;
+    for (int i = threadIdx.x; i < m * 16; i += blockDim.x) {
+        const int row = i / 16, col = tile * 16 + i % 16;
+        float c = tmp[row * n + col];
+#pragma unroll
+        for (int part = 1; part < 8; ++part) c += tmp[(part * m + row) * n + col];
+        out[row * n + col] = c;
+    }
+}
+
 void sm86_bf(int mode,const W16& w,const bf16* x,float* y,int m,cudaStream_t st) {
     CHECK(w.k==H && (w.n==64 || w.n==640) && m<=8 && pick_warps(w.n/16,H/16)==8,"sm86 BF16 dimensions");
+    if (mode >= 6) {
+        auto split = mode == 6 ? sm86_bf_project<4,false,true> :
+                     mode == 7 ? sm86_bf_project<8,false,true> : sm86_bf_project<16,false,true>;
+        split<<<dim3(w.n / 16,8),32,0,st>>>(w.w,x,nullptr,w.n,m);
+        sm86_bf_split_finish<<<w.n / 16,32,0,st>>>(y,w.n,m);
+        return;
+    }
     auto k = mode==1 ? sm86_bf_project<4,false> : mode==2 ? sm86_bf_project<8,false> :
              mode==3 ? sm86_bf_project<16,false> : mode==4 ? sm86_bf_project<8,true> : sm86_bf_project<16,true>;
     k<<<w.n/16,256,0,st>>>(w.w,x,y,w.n,m);
