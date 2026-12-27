@@ -63,6 +63,7 @@ static void init(void* p, size_t bytes, unsigned seed, int kind) {
 }
 
 #include "pp_hcd_warp.cuh"
+#include "pp_hcd_v2.cuh"
 
 template<bool UPD>
 static void launch(int mode, const uint4* q, const bf16* s, float* r, const float* y,
@@ -93,6 +94,8 @@ static void launch(int mode, const uint4* q, const bf16* s, float* r, const floa
     else if (mode == 21) sm86_hcd_warp<UPD, 2, 96><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
     else if (mode == 22) sm86_hcd_warp<UPD, 2, 104><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
     else if (mode == 23) sm86_hcd_warp<UPD, 2, 112><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 26) sm86_hcd_v2<UPD,1><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
+    else if (mode == 25) sm86_hcd_v2<UPD><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
     else if (mode == 24) sm86_hcd_warp<UPD, 2, 120><<<grid, threads>>>(q, s, r, y, inj, u, m, ss);
     check(cudaGetLastError());
 }
@@ -102,7 +105,7 @@ int main(int argc, char** argv) {
     int selected = argc > 2 ? atoi(argv[2]) : -1;
     int upd = argc > 3 ? atoi(argv[3]) : 1;
     bool profile = getenv("PROFILE") && atoi(getenv("PROFILE"));
-    if (m < 1 || m > 65536 || selected < -1 || selected > 24 || upd < 0 || upd > 1 || (profile && selected < 0)) return 2;
+    if (m < 1 || m > 65536 || selected < -1 || selected > 26 || upd < 0 || upd > 1 || (profile && selected < 0)) return 2;
     size_t nr = (size_t)m * RW, ny = (size_t)m * H, ni = (size_t)m * HC;
     size_t nu = (size_t)m * HC * HCD_ROWS;
     auto q = alloc<uint4>((size_t)(HCD_ROWS / 16) * (RW / 32) * 32);
@@ -136,7 +139,7 @@ int main(int argc, char** argv) {
     check(cudaDeviceSynchronize());
     std::vector<int> modes;
     if (selected < 0) {
-        for (int i = 0; i <= 24; ++i) modes.push_back(i);
+        for (int i = 0; i <= 26; ++i) modes.push_back(i);
     }
     else modes = {selected};
     for (int mode : modes) {

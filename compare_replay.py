@@ -31,8 +31,16 @@ def measure(rows):
 
 def compare(native, run):
     fields = ("case", "pool", "turn", "prompt", "cached", "new", "cap", "output", "stop")
-    if native[0]["arm"] != "native" or not all(r["checked"] for r in run):
-        raise ValueError("expected native baseline and candidate verified against its token file")
+    if native[0]["arm"] == "stock":
+        if not all(r["checked"] for r in native):
+            raise ValueError("stock kernels have no token reference")
+        for key in ("library", "idx_rows", "graph_mb", "plain"):
+            if native[0].get(key) != run[0].get(key):
+                raise ValueError(f"stock comparison changed {key}")
+    elif native[0]["arm"] != "native":
+        raise ValueError("expected native or stock as baseline")
+    if not all(r["checked"] for r in run):
+        raise ValueError("expected candidate verified against a token file")
     for a, b in zip(native, run, strict=True):
         if any(a[f] != b[f] for f in fields) or ("gpu" in a and "gpu" in b and a["gpu"] != b["gpu"]):
             raise ValueError(f"different workload or GPU at turn {a['turn']}")

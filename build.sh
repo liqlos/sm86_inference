@@ -9,10 +9,16 @@ flags=()
 if [[ ${1:-} == idle ]]; then
     build=build/idle
     flags+=(-DCMAKE_CUDA_FLAGS=-DQE_IDLE_PROBE)
+elif [[ ${1:-} == kf ]]; then
+    build=build/kf
+    flags+=(-DCMAKE_CUDA_FLAGS=-DSM86_KF_DIRECT)
 fi
 mkdir -p "$build/engine"
 git -C "$repo" archive "$rev" CMakeLists.txt LICENSE VERSION src server | tar -x -C "$build/engine"
 patch -p0 -d "$build/engine" --batch --fuzz=0 < engine.patch
+if [[ ${1:-} == kf ]]; then
+    patch -p0 -d "$build/engine" --batch --fuzz=0 < kf_layout.patch
+fi
 cat >>"$build/engine/CMakeLists.txt" <<EOF
 
 target_sources(qflash_q35 PRIVATE "$PWD/down.cu" "$PWD/w8.cu" "$PWD/gu.cu" "$PWD/hc.cu" "$PWD/idx.cu" "$PWD/gdn.cu")

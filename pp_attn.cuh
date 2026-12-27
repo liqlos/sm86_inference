@@ -495,9 +495,21 @@ __global__ void __launch_bounds__(128, 2) sm86_rowp(const float* __restrict__ qb
 
 }
 
+#include "pp_attn_retain.cuh"
+
 static void sm86_pp_attention(int mode, const float* qb, const uint8_t* kc, const uint8_t* vc, const float* ks,
         const float* vs, const int* pos, AttnDst dst, Plan p, Xchg xq, const int* sel, const int* nsel,
         int lbmax, int m, const int* rbase, cudaStream_t st) {
+    if (mode == 34 || mode == 35) {
+        const dim3 grid((m + 1) / 2, NKV);
+        auto run = [&]<int Stages>() {
+            sm86_rowp_retain<Stages,3><<<grid, 128, int(SM86_PP_RETAIN_SMEM<Stages>), st>>>(
+                qb, kc, vc, ks, vs, pos, dst, p, xq, sel, nsel, lbmax, m, rbase);
+        };
+        if (mode == 34) run.template operator()<1>();
+        else run.template operator()<2>();
+        return;
+    }
     const bool group = mode == 8 || mode == 10 || mode == 12 || mode >= 13;
     const dim3 grid = group ? dim3(mode == 13 ? m : (m + 1) / 2, NKV) : dim3(NKV, mode == 3 ? m : (m + 1) / 2);
     const size_t bytes = 4 * QD_KEYS * 2 * (HD + 16) + 4 * (mode >= 19 ? 4 : 2) * QD_KEYS * 4;

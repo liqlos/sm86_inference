@@ -1,0 +1,4 @@
+kernel,blocks,threads,regs,n,us,read_MB,write_MB,dram_pct,warps_pct,tensor_pct,issue_pct,waves,L2_hit_pct,cycles_s,warps_eligible,bank_conflicts,local_ld_sectors,warp_instructions,barrier_pct,imc_miss_pct,lg_throttle_pct,long_scoreboard_pct,math_pipe_throttle_pct,mio_throttle_pct,no_instruction_pct,not_selected_pct,short_scoreboard_pct,wait_pct
+"sm86_frag_mma<8, 128, 1, 1, 1>",7168,256,107,1,599.68,14.40768,113.62368,23.43,31.37,77.86,25.11,43.71,98.21,1501772693.4,0.43,358225.0,0.0,73466512.0,3.19,0.09,1.71,11.75,41.19,5.11,0.28,4.85,4.15,18.22
+"sm86_frag_mma<8, 128, 0, 0, 0>",7168,256,95,1,579.808,230.78131,114.90138,65.43,30.43,76.22,25.7,43.71,75.07,1586637090.29,0.39,494691.0,0.0,76612784.0,4.85,0.1,1.81,17.03,28.15,7.23,0.29,3.75,7.09,19.89
+"sm86_frag_mma<8, 128, 0, 1, 1>",7168,256,107,1,571.52,230.7159,113.28333,66.06,31.06,77.49,25.02,43.71,71.21,1583238962.25,0.42,357034.0,0.0,73466512.0,3.08,0.09,1.65,14.26,39.03,5.18,0.29,4.68,4.08,18.35

@@ -58,6 +58,8 @@ def measure(engine, prompt, cap, stops, fixed, scores, profile):
     done = perf_counter_ns()
     timing = dict(ttft_ms=(tt - start) / 1e6, decode_ms=(end - tt) / 1e6, total_ms=(done - start) / 1e6,
                   step_ms=np.percentile(delays, [50, 95, 99]).tolist() if delays else [])
+    if os.getenv("SM86_SAMPLE"):
+        timing["start_ns"] = start
     return output, cached, score_bytes, timing
 
 
@@ -70,6 +72,7 @@ def main():
     g.add_argument("--check", type=Path)
     p.add_argument("--turns", type=int)
     p.add_argument("--blocks", type=int, default=1)
+    p.add_argument("--pair", action="store_true", help="stock, candidate, candidate, stock within the same load")
     p.add_argument("--fixed", action="store_true")
     p.add_argument("--scores", action="store_true")
     p.add_argument("--profile", choices=("decode", "prefill", "both"))
@@ -81,6 +84,8 @@ def main():
     turns = args.turns or len(data["caps"])
     require(0 < turns <= len(data["caps"]) and args.blocks > 0, "invalid request")
     require(not args.record or args.arm == "native", "record with native engine")
+    if args.pair:
+        require(args.arm not in ("native", "stock") and args.check and args.blocks == 1, "pair needs a candidate and reference")
     history = data.get("history")
     if history is None:
         require(len(data["initial"]) + sum(map(len, data["inc"])) + sum(data["caps"]) +
@@ -97,10 +102,11 @@ def main():
     engine = Engine(model, devices="0", max_t=pool)
     try:
         require(engine.max_t >= pool, "shorter actual max context")
-        for block in range(args.blocks):
+        arms = ("stock", args.arm, args.arm, "stock") if args.pair else [args.arm] * args.blocks
+        for block, arm in enumerate(arms):
             engine.reset()
-            if args.arm != "native":
-                require(engine.lib.sm86_arm(config(args.arm, 1, 0)) == 0, "selector")
+            if arm != "native":
+                require(engine.lib.sm86_arm(config(arm, 1, 0)) == 0, "selector")
             ids = list(data["initial"])
             recorded, previous = [], 0
             for turn, cap in enumerate(data["caps"][:turns]):
@@ -129,19 +135,20 @@ def main():
                                 out.write(raw)
                         else:
                             require(f.read_bytes() == raw, f"logits mismatch turn={turn}")
-                if "ptest1" in args.arm:
+                if "ptest1" in arm:
                     words = (C.c_ulonglong * 16)()
                     require(engine.lib.sm86_pp_counts(words) == 0, "prefill counters")
                     require(not any(words[8:]), f"prefill mismatch at turn {turn} {words[8:]}")
                     if not turn:
                         require(all(words[:7]), "prefill checks incomplete")
-                        if "pidx10" in args.arm or "pidx11" in args.arm:
+                        if "pidx10" in arm or "pidx11" in arm:
                             require(words[7] > 0, "no score comparisons")
                     timing["compared_u32_cumulative"] = words[:8]
                 recorded.append(row)
-                summary = dict(case=args.trace.stem, block=block, turn=turn, pool=pool, arm=args.arm,
+                summary = dict(case=args.trace.stem, block=block, turn=turn, pool=pool, arm=arm,
                                gpu=os.getenv("CUDA_VISIBLE_DEVICES"), library=Path(os.environ["QE_LIB"]).name,
                                profile=args.profile, graph_mb=os.getenv("FLASH_GRAPH_MB"),
+                               archive_gb=os.getenv("FLASH_KV_ARCHIVE_GB"), plain=os.getenv("FLASH_SM86_PLAIN"),
                                idx_rows=os.getenv("FLASH_SM86_IDX_ROWS"), lend=os.getenv("FLASH_SM86_LEND"),
                                fixed=args.fixed, scores=len(raw) // 520, checked=bool(gold), prompt=len(ids), cached=cached,
                                new=len(ids)-cached, cap=cap, output=len(output), stop=output[-1] in stops, **timing)

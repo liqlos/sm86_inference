@@ -11,6 +11,7 @@ namespace flash {
 #include "pp_attn.cuh"
 #ifndef SM86_PP_TIMING
 #include "pp_attn_tile.cuh"
+#include "pp_attn_retain.cuh"
 #endif
 }
 using namespace flash;
@@ -128,6 +129,8 @@ int main(int argc, char** argv) {
     const std::vector<int> positions{4097,65024,132097,224512,261632};
 #endif
 #else
+    CUDA_CHECK(cudaFuncSetAttribute(sm86_rowp_retain<1>, cudaFuncAttributeMaxDynamicSharedMemorySize, int(SM86_PP_RETAIN_SMEM<1>)));
+    CUDA_CHECK(cudaFuncSetAttribute(sm86_rowp_retain<2>, cudaFuncAttributeMaxDynamicSharedMemorySize, int(SM86_PP_RETAIN_SMEM<2>)));
     CUDA_CHECK(cudaFuncSetAttribute(sm86_rowp_tile,cudaFuncAttributeMaxDynamicSharedMemorySize,int(SM86_PP_TILE_SMEM)));
     std::vector<int> positions{0,1517,2037,4097,8192,15360,32768,65024};
 #ifdef SM86_PP_LONG
@@ -178,7 +181,15 @@ int main(int argc, char** argv) {
                     sm86_pp_attention(mode,q,mode == 25 ? k : sk,mode == 24 ? v : sv,ks,vs,pos,d,plan,xq,sel,count,Width,m,base,nullptr);
                 else
 #endif
-                if (mode == 23) sm86_pp_attention_tile(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base,nullptr);
+                if (mode == 28) sm86_rowp_retain<1><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<1>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 29) sm86_rowp_retain<2><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 30) sm86_rowp_retain<1,1><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<1>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 31) sm86_rowp_retain<2,1><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 32) sm86_rowp_retain<1,2><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<1>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 33) sm86_rowp_retain<2,2><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 34) sm86_rowp_retain<1,3><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<1>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 35) sm86_rowp_retain<2,3><<<dim3((m+1)/2, NKV),128,int(SM86_PP_RETAIN_SMEM<2>)>>>(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base);
+                else if (mode == 23) sm86_pp_attention_tile(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base,nullptr);
                 else if (mode) sm86_pp_attention(mode, q, mode == 9 || mode == 10 || mode == 21 || mode == 22 ? pk : k, v, ks, vs, pos, d, plan, xq, sel, count, Width, m, base, nullptr);
 #endif
                 else k_qsa_rowp<<<dim3(NKV, (m + 1) / 2), 128, QD_SMEM1>>>(q, k, v, ks, vs, pos, d, plan, xq, sel, count, Width, m, base, KvMap{}, false);

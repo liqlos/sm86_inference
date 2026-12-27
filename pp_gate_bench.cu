@@ -1,4 +1,5 @@
 #include "flash/flash_pfq.cuh"
+#define SM86_GATE_PROBE
 #include "pp_gu.cuh"
 #include "pp_gate_next.cuh"
 #include "pp_gate_deep.cuh"
@@ -36,6 +37,31 @@ __global__ void init_gate(char* records, int8_t* data) {
             float s = q_scale((t + r % 12 + 1) * .011f);
             reinterpret_cast<float2*>(row + H)[t] = make_float2(s, -s * kQMagic);
         }
+    }
+}
+
+__global__ void shuffle_kf(char* records, bool inverse, int* bad) {
+    const int idx = blockIdx.x, t = threadIdx.x;
+    auto* p = reinterpret_cast<uint32_t*>(records + idx * Rec);
+    for (int i = t; i < GG_Q / 4; i += blockDim.x) {
+        const uint32_t w = p[i];
+        uint32_t x = 0;
+#pragma unroll
+        for (int a = 0; a < 8; a++) {
+            const int b = (a & 3) * 2 + (a >> 2);
+            const int src = inverse ? b : a, dst = inverse ? a : b;
+            x |= ((w >> (src * 4)) & 7u) << (dst * 4);
+            x |= ((w >> ((src & 3) * 8 + (src < 4 ? 7 : 3))) & 1u) << ((dst & 3) * 8 + (dst < 4 ? 7 : 3));
+        }
+        p[i] = x;
+        const unsigned old = inverse ? x : w, next = inverse ? w : x;
+        unsigned ref[6], v[6];
+        xh_dequant_kf(old,ref);
+        sm86_kf_direct_half(next,v);
+        q_kf_word(old,ref[4],ref[5]);
+        sm86_kf_reg<29>(next,v[4],v[5]);
+#pragma unroll
+        for (int j = 0; j < 6; ++j) if (ref[j] != v[j]) atomicExch(bad,1);
     }
 }
 
@@ -118,8 +144,17 @@ int main(int argc, char** argv) {
     cudaEvent_t a,b;
     CUDA_CHECK(cudaEventCreate(&a)); CUDA_CHECK(cudaEventCreate(&b));
     int rc = 0;
+    bool packed = false;
     for (int i = 1; i < argc; ++i) {
         int mode = atoi(argv[i]);
+        if (packed != (mode >= 29)) {
+            CUDA_CHECK(cudaMemset(bad,0,sizeof(int)));
+            shuffle_kf<<<NE * NGRP,256>>>(weights, packed, bad);
+            int errors;
+            CUDA_CHECK(cudaMemcpy(&errors,bad,sizeof(int),cudaMemcpyDeviceToHost));
+            if (errors) { fprintf(stderr, "KF4 bit layout mismatch\n"); return 2; }
+            packed = !packed;
+        }
         CUDA_CHECK(cudaMemset(out,0x55,NA*GRP*2));
         run(mode,out);
         CUDA_CHECK(cudaMemset(bad,0,sizeof(int)));

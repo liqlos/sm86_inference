@@ -103,6 +103,19 @@ inline void sm86_prefill_gate(int mode, int blocks, const PfJob* jobs, const int
     else if (mode == 7) run.template operator()<7>();
     else if (mode == 8) run.template operator()<8>();
     else if (mode == 9) run.template operator()<9>();
+#ifdef SM86_KF_DIRECT
+    else if (mode == 27) run.template operator()<31>();
+#else
+    else if (mode == 27) run.template operator()<27>();
+#endif
+#ifdef SM86_GATE_PROBE
+    else if (mode == 26) run.template operator()<26>();
+    else if (mode == 28) run.template operator()<28>();
+    else if (mode == 29) run.template operator()<29>();
+    else if (mode == 30) run.template operator()<30>();
+    else if (mode == 31) run.template operator()<31>();
+    else if (mode == 32) run.template operator()<32>();
+#endif
     else if (mode == 1) {
         constexpr size_t bytes = stages + (size_t)GQ_TT * GRP * sizeof(__half);
         static const bool configured = [] {

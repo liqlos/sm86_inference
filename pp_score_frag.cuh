@@ -20,7 +20,7 @@ static __global__ void sm86_pp_qfrag(const float* __restrict__ iq, int m, uint4*
     frag[(u * 16 + 2 * kk + 1) * 32 + lane] = lq;
 }
 
-template<int Warps, int Columns, bool KeyFirst, bool Rotate>
+template<int Warps, int Columns, bool KeyFirst, bool Rotate, bool Flip = false>
 static __global__ void __launch_bounds__(Warps*32) sm86_frag_mma(const bf16* __restrict__ ikb,
         const uint4* __restrict__ frag, const int* __restrict__ pos0, int lbmax, int m,
         float* __restrict__ scores, const int* __restrict__ kvb0) {
@@ -46,7 +46,7 @@ static __global__ void __launch_bounds__(Warps*32) sm86_frag_mma(const bf16* __r
             "r"(sh), "l"(ikb + (size_t)b0*IDX_HD + i*8), "r"(bytes) : "memory");
     }
     asm volatile("cp.async.commit_group;" ::: "memory");
-    const int u = r0 / 4 + warp, ra = 4 * u + (g >> 2), rb = ra + 2;
+    const int u = r0 / 4 + warp, ra = 4 * u + (Flip ? ((lane >> 1) & 1) : (g >> 2)), rb = ra + 2;
     uint4 q[16];
 #pragma unroll
     for (int kk = 0; kk < 16; kk++)
@@ -61,34 +61,57 @@ static __global__ void __launch_bounds__(Warps*32) sm86_frag_mma(const bf16* __r
         float c[2][4] = {};
 #pragma unroll
         for (int kk = 0; kk < 8; ++kk) {
-            const int row = kg * 16 + (lane & 7) + ((lane >> 4) << 3);
-            const int col = 2 * kk + ((lane >> 3) & 1);
+            const int row = kg * 16 + (Flip ? (lane & 15) : (lane & 7) + ((lane >> 4) << 3));
+            const int col = 2 * kk + (Flip ? lane >> 4 : ((lane >> 3) & 1));
             uint32_t b[4];
             ta_ldsm4(b, sk + row * Pitch + (Rotate ? (col ^ (lane & 7)) : col));
             const uint32_t* h = reinterpret_cast<const uint32_t*>(&q[2 * kk]);
             const uint32_t* l = reinterpret_cast<const uint32_t*>(&q[2 * kk + 1]);
-            mma_bf(c[0], h, b[0], b[1]);
-            mma_bf(c[1], h, b[2], b[3]);
-            mma_bf(c[0], l, b[0], b[1]);
-            mma_bf(c[1], l, b[2], b[3]);
-        }
-#pragma unroll
-        for (int j = 0; j < 2; ++j)
-#pragma unroll
-            for (int e = 0; e < 4; ++e) {
-                float v = fmaxf(c[j][e],0.f);
-                v += __shfl_xor_sync(0xffffffffu,v,4);
-                v += __shfl_xor_sync(0xffffffffu,v,8);
-                c[j][e] = v * rs;
+            if constexpr (Flip) {
+                mma_bf(c[0], b, h[0], h[2]);
+                mma_bf(c[1], b, h[1], h[3]);
+                mma_bf(c[0], b, l[0], l[2]);
+                mma_bf(c[1], b, l[1], l[3]);
+            } else {
+                mma_bf(c[0], h, b[0], b[1]);
+                mma_bf(c[1], h, b[2], b[3]);
+                mma_bf(c[0], l, b[0], b[1]);
+                mma_bf(c[1], l, b[2], b[3]);
             }
-        if (!(g & 3)) {
+        }
+        if constexpr (Flip) {
+            // With K in fragment A, adjacent heads share a lane. Keep
+            // (h0+h1)+(h2+h3) but exchange just the second partial sum.
 #pragma unroll
             for (int j = 0; j < 2; ++j) {
-                const int i = b0 + 16 * kg + 8 * j + 2 * (lane & 3);
-                if (i < enda) scores[(size_t)ra*lbmax+i] = c[j][0];
-                if (i+1 < enda) scores[(size_t)ra*lbmax+i+1] = c[j][1];
-                if (i < endb) scores[(size_t)rb*lbmax+i] = c[j][2];
-                if (i+1 < endb) scores[(size_t)rb*lbmax+i+1] = c[j][3];
+#pragma unroll
+                for (int e = 0; e < 2; ++e) {
+                    float v = fmaxf(c[j][2 * e], 0.f) + fmaxf(c[j][2 * e + 1], 0.f);
+                    v += __shfl_xor_sync(0xffffffffu, v, 1);
+                    const int i = b0 + 16 * kg + 8 * e + g;
+                    if (!(lane & 1) && i < (j ? endb : enda))
+                        scores[(size_t)(j ? rb : ra) * lbmax + i] = v * rs;
+                }
+            }
+        } else {
+#pragma unroll
+            for (int j = 0; j < 2; ++j)
+#pragma unroll
+                for (int e = 0; e < 4; ++e) {
+                    float v = fmaxf(c[j][e],0.f);
+                    v += __shfl_xor_sync(0xffffffffu,v,4);
+                    v += __shfl_xor_sync(0xffffffffu,v,8);
+                    c[j][e] = v * rs;
+                }
+            if (!(g & 3)) {
+#pragma unroll
+                for (int j = 0; j < 2; ++j) {
+                    const int i = b0 + 16 * kg + 8 * j + 2 * (lane & 3);
+                    if (i < enda) scores[(size_t)ra*lbmax+i] = c[j][0];
+                    if (i+1 < enda) scores[(size_t)ra*lbmax+i+1] = c[j][1];
+                    if (i < endb) scores[(size_t)rb*lbmax+i] = c[j][2];
+                    if (i+1 < endb) scores[(size_t)rb*lbmax+i+1] = c[j][3];
+                }
             }
         }
     }
@@ -97,10 +120,10 @@ static __global__ void __launch_bounds__(Warps*32) sm86_frag_mma(const bf16* __r
 static void sm86_score_frag(int mode, const bf16* ikb, const float* iq, const int* pos,
         int lbmax, int m, float* scores, const int* base, uint4* frag, cudaStream_t st) {
     sm86_pp_qfrag<<<dim3((m+31)/32,8),256,0,st>>>(iq,m,frag);
-    auto run = [&]<int W,int C,bool KF,bool R>() {
+    auto run = [&]<int W,int C,bool KF,bool R,bool F=false>() {
         const int nx = (lbmax+C-1)/C, ny = (m+4*W-1)/(4*W);
         const dim3 grid = KF ? dim3(ny,nx) : dim3(nx,ny);
-        sm86_frag_mma<W,C,KF,R><<<grid,32*W,C*(R ? 16 : 17)*16,st>>>(ikb,frag,pos,lbmax,m,scores,base);
+        sm86_frag_mma<W,C,KF,R,F><<<grid,32*W,C*(R ? 16 : 17)*16,st>>>(ikb,frag,pos,lbmax,m,scores,base);
     };
     if (mode == 3) run.template operator()<8,128,false,false>();
     if (mode == 4) run.template operator()<8,128,true,false>();
@@ -108,4 +131,9 @@ static void sm86_score_frag(int mode, const bf16* ikb, const float* iq, const in
     if (mode == 6) run.template operator()<4,128,true,true>();
     if (mode == 7) run.template operator()<8,64,true,true>();
     if (mode == 8) run.template operator()<16,128,true,true>();
+    if (mode == 9) run.template operator()<8,128,false,false,true>();
+    if (mode == 10) run.template operator()<8,128,false,true,true>();
+    if (mode == 11) run.template operator()<8,128,true,true,true>();
+    if (mode == 12) run.template operator()<8,64,true,true,true>();
+    if (mode == 13) run.template operator()<16,128,true,true,true>();
 }

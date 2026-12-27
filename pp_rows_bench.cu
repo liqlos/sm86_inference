@@ -7,6 +7,7 @@
 namespace flash {
 #include "pp_rows.cuh"
 #include "pp_rows_mma.cuh"
+#include "pp_rows_v2.cuh"
 
 __global__ void seed_rows(uint4* w, uint4* tile, bf16* s, int8_t* a, float2* b, int n, int k, int m) {
     unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -71,17 +72,22 @@ static void bench(int m,int n,const std::vector<int>& modes) {
             case 19: return sm86_rows_qm<K,0,true,256,7>;
             case 20: return sm86_rows_tile<K,4>;
             case 21: return sm86_rows_tile<K,2>;
+            case 22: return sm86_rows_v2<K,5,true>;
+            case 23: return sm86_rows_v2<K,4,true>;
+            case 24: return sm86_rows_v2<K,5,false>;
             default: std::abort();
         }
     };
+    auto bytes=[](int mode) { return mode==23 ? sm86_rows_v2_smem<4> :
+            mode==22 || mode==24 ? sm86_rows_v2_smem<5> : RM_SMEM; };
     auto run=[&](int mode,float* y) {
         auto f=func(mode);
-        f<<<grid,mode>=9 && mode<=11 ? 512:256,RM_SMEM>>>((mode==2 || mode==7 || mode==8 || mode==10 || mode==19) ? tile:w,s,K,n,x,xs,y,n,m);
+        f<<<grid,mode>=9 && mode<=11 ? 512:256,bytes(mode)>>>((mode==2 || mode==7 || mode==8 || mode==10 || mode==19) ? tile:w,s,K,n,x,xs,y,n,m);
     };
     CUDA_CHECK(cudaFuncSetAttribute(func(0),cudaFuncAttributeMaxDynamicSharedMemorySize,RM_SMEM));
     run(0,ref);
     for (int mode:modes) {
-        CUDA_CHECK(cudaFuncSetAttribute(func(mode),cudaFuncAttributeMaxDynamicSharedMemorySize,RM_SMEM));
+        CUDA_CHECK(cudaFuncSetAttribute(func(mode),cudaFuncAttributeMaxDynamicSharedMemorySize,bytes(mode)));
         CUDA_CHECK(cudaMemset(out,0xff,m*n*4));
         run(mode,out);
         CUDA_CHECK(cudaMemset(err,0,sizeof(unsigned)));

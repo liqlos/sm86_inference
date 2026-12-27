@@ -1,3 +1,5 @@
+#include "pp_kf_register.cuh"
+
 template<int N, int Mode, bool S8 = false>
 static __device__ __forceinline__ void sm86_stream_job(const PfJob& pj, const int* tl, const float* wl,
         const int8_t* xq, const float2* xqs, __half* tmp, int8_t (*xs)[64][128],
@@ -39,7 +41,7 @@ static __device__ __forceinline__ void sm86_stream_job(const PfJob& pj, const in
 #pragma unroll
     for (int k = 0; k < stages - 1; ++k) stage(k);
     uint4 next[W][NW];
-    constexpr bool look = !S8 && (Mode == 4 || Mode == 8);
+    constexpr bool look = !S8 && (Mode == 4 || Mode == 8 || Mode >= 26);
     if constexpr (look) {
 #pragma unroll
         for (int a = 0; a < W; ++a)
@@ -83,8 +85,15 @@ static __device__ __forceinline__ void sm86_stream_job(const PfJob& pj, const in
                     q_dequant_w8(w[a][2 * j + 1], A[a][1]);
                 } else {
                     const uint4 z = async_w ? wg[b * 1024 + (2 * a + j) * (wide ? 512 : 256) + tid] : w[a][j];
-                    q_dequant_kf(z.x,z.y,A[a][0]);
-                    q_dequant_kf(z.z,z.w,A[a][1]);
+                    if constexpr (Mode >= 26) {
+                        sm86_kf_reg<Mode>(z.x, A[a][0][0], A[a][0][1]);
+                        sm86_kf_reg<Mode>(z.y, A[a][0][2], A[a][0][3]);
+                        sm86_kf_reg<Mode>(z.z, A[a][1][0], A[a][1][1]);
+                        sm86_kf_reg<Mode>(z.w, A[a][1][2], A[a][1][3]);
+                    } else {
+                        q_dequant_kf(z.x,z.y,A[a][0]);
+                        q_dequant_kf(z.z,z.w,A[a][1]);
+                    }
                 }
             }
 #pragma unroll

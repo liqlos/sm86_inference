@@ -1,0 +1,74 @@
+--- src/kernels/gemv_h16.cuh
++++ src/kernels/gemv_h16.cuh
+@@ -143,6 +143,6 @@
+ #endif  // QE_FMT4B_MB
+ // [q35-fmt4b / q35-kf] WF 5 (QE_Q35 checkpoint format "kf", tag mlp.experts.kf_levels): symmetric 16-level table "kf" (tools/q35_fmt4.py on master, kf grid: sign + 8 magnitudes, no 0; fp16(8 x level)). Word
+-// layout (offline repack): group 0 = the weights of a[0], a[1] (INT4 nibbles n0, n4, n1, n5 = k 0..3): magnitude index
+-// at bits 4k..4k+2, sign at bit 8k+7; group 1 = a[2], a[3] (n2, n6, n3, n7): index at bits 16+4k.., sign at bit 8k+3.
++// layout (load-time repack): group 0 = the weights of a[0], a[2] (INT4 nibbles n0, n2, n4, n6 = k 0..3): magnitude index
++// at bits 4k..4k+2, sign at bit 8k+7; group 1 = a[1], a[3] (n1, n3, n5, n7): index at bits 16+4k.., sign at bit 8k+3.
+ // Two byte-plane PRMTs per 4 weights (8 entries = one PRMT each), sign OR'd into the hi plane (one LOP3), two PRMTs
+ // interleave: ~14 instructions per word (INT4 ~12, NF4 PRMT ~21).
+@@ -152,16 +152,16 @@
+     const uint32_t lo0 = qe_prmt(kKfLo0, kKfLo1, s0), hi0 = qe_prmt(kKfHi0, kKfHi1, s0) | (q & 0x80808080u);
+     const uint32_t lo1 = qe_prmt(kKfLo0, kKfLo1, s1), hi1 = qe_prmt(kKfHi0, kKfHi1, s1) | ((q << 4) & 0x80808080u);
+-    a[0] = qe_prmt(lo0, hi0, 0x5140u);
+-    a[1] = qe_prmt(lo0, hi0, 0x7362u);
+-    a[2] = qe_prmt(lo1, hi1, 0x5140u);
+-    a[3] = qe_prmt(lo1, hi1, 0x7362u);
++    a[0] = qe_prmt(lo0, hi0, 0x6240u);
++    a[1] = qe_prmt(lo1, hi1, 0x6240u);
++    a[2] = qe_prmt(lo0, hi0, 0x7351u);
++    a[3] = qe_prmt(lo1, hi1, 0x7351u);
+ }
+ // [q35-kf] INT4-order expert words (codes c = index into the ascending kf levels: c < 8 = -magnitude 7 - c, c >= 8 =
+ // +magnitude c - 8) -> the kf word of the WF 5 kernels (gemv_h16.cuh xh_dequant_kf, flash_pfq.cuh q_dequant_kf): slots
+-// n0 n4 n1 n5 = group 0 k 0..3, n2 n6 n3 n7 = group 1 k 0..3; magnitude index at bits 16 g + 4 k .. + 2, sign at bit 8 k + 7
++// n0 n2 n4 n6 = group 0 k 0..3, n1 n3 n5 n7 = group 1 k 0..3; magnitude index at bits 16 g + 4 k .. + 2, sign at bit 8 k + 7
+ // (group 0) / 8 k + 3 (group 1). Qwen4 builds only (the loader in flash.cu, tools/mb/kf_check.cu; kf review nit)
+ #ifdef QE_Q35
+ static __global__ void k_kf_order(uint32_t* __restrict__ w, size_t n) {
+-    constexpr int kg[8] = {0, 0, 1, 1, 0, 0, 1, 1}, kk[8] = {0, 2, 0, 2, 1, 3, 1, 3};  // slot j -> (group, k)
++    constexpr int kg[8] = {0, 1, 0, 1, 0, 1, 0, 1}, kk[8] = {0, 0, 1, 1, 2, 2, 3, 3};  // slot j -> (group, k)
+     for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n; i += (size_t)gridDim.x * blockDim.x) {
+         const uint32_t v = w[i];
+--- src/flash/flash_pfq.cuh
++++ src/flash/flash_pfq.cuh
+@@ -71,14 +71,12 @@
+ }
+ // [q35-kf] kf expert words (gemv_h16.cuh xh_dequant_kf layout: nibble p = a 3-bit magnitude index + the sign bit of
+-// another weight; group 0 = n0 n4 n1 n5, group 1 = n2 n6 n3 n7) -> the s8 A fragment with the levels +-round(127 x kf)
++// another weight; group 0 = n0 n2 n4 n6, group 1 = n1 n3 n5 n7) -> the s8 A fragment with the levels +-round(127 x kf)
+ // (weight = level x scale x 8 / 127, kNf4Pf, as NF4): per group one PRMT on the 8 magnitudes, the signs negate exactly per
+-// byte ((m ^ 0xFF) + 1, m in 1..127: no carry across bytes), then rows g / g + 8 by two PRMTs (as q_nf4_word)
++// byte ((m ^ 0xFF) + 1, m in 1..127: no carry across bytes), already in row g / g + 8 order
+ constexpr uint32_t kKfS0 = 0x2b1e1206u, kKfS1 = 0x7f604b3au;  // 6 18 30 43 | 58 75 96 127
+ __device__ __forceinline__ void q_kf_word(uint32_t w, uint32_t& rg, uint32_t& rg8) {
+     const uint32_t s0 = (w >> 7) & 0x01010101u, s1 = (w >> 3) & 0x01010101u;  // 1 per negative byte (signs at 8k+7 / 8k+3)
+-    const uint32_t r0 = (qe_prmt(kKfS0, kKfS1, w & 0x7777u) ^ (s0 * 255u)) + s0;          // n0 n4 n1 n5
+-    const uint32_t r1 = (qe_prmt(kKfS0, kKfS1, (w >> 16) & 0x7777u) ^ (s1 * 255u)) + s1;  // n2 n6 n3 n7
+-    rg = qe_prmt(r0, r1, 0x5140u);   // row g: n0 n2 n4 n6
+-    rg8 = qe_prmt(r0, r1, 0x7362u);  // row g + 8: n1 n3 n5 n7
++    rg = (qe_prmt(kKfS0, kKfS1, w & 0x7777u) ^ (s0 * 255u)) + s0;  // n0 n2 n4 n6
++    rg8 = (qe_prmt(kKfS0, kKfS1, (w >> 16) & 0x7777u) ^ (s1 * 255u)) + s1;  // n1 n3 n5 n7
+ }
+ __device__ __forceinline__ void q_dequant_kf(uint32_t q0, uint32_t q1, uint32_t a[4]) {
+--- src/flash/flash_disk.cuh
++++ src/flash/flash_disk.cuh
+@@ -749,5 +749,6 @@
+     const DiskTierCfg& c = disk_tier_config();
+     const int mode = env_set("FLASH_DISK_TIER") ? env_int("FLASH_DISK_TIER", -1) : -1;
+-    if (mode == 0) return;
++    CHECK(mode != 1 && env_int("FLASH_DISK_VERIFY", 0) == 0, "sm86 direct KF4 uses an in-memory weight layout, disk tier disabled");
++    return;
+     // ([disk-tier-r5bfix] review L3: the layout rule shared with the one-pass candidate, disk_tier.h tier_shape)
+     const int shape = qe_disktier::tier_shape(p_.ngpu, p_.pp(), views(), card_workers_, cp_on(), arena_.empty());
+--- src/disk_tier_file.h
++++ src/disk_tier_file.h
+@@ -33,5 +33,5 @@
+ constexpr uint32_t kGrpMagic = 0x50524751u;  // 'QGRP'
+ constexpr uint32_t kGrpVersion = 2;  // ([disk-tier-r23fix] 2: sums_sum, content fingerprint)
+-constexpr uint32_t kGrpLayout = 1;           // the engine's group byte layout (repack_w4 / k_kf_order / k_nf4_order / INT6 planes)
++constexpr uint32_t kGrpLayout = 0x8631;           // the engine's group byte layout (repack_w4 / k_kf_order / k_nf4_order / INT6 planes)
+ constexpr uint64_t kGrpAlign = 4096;
+ constexpr int kGrpMaxLayers = 64;

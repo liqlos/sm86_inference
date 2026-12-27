@@ -1,0 +1,4 @@
+kernel,blocks,threads,regs,n,us,read_MB,write_MB,dram_pct,warps_pct,tensor_pct,issue_pct,waves,L2_hit_pct,cycles_s,warps_eligible,bank_conflicts,local_ld_sectors,warp_instructions,barrier_pct,imc_miss_pct,lg_throttle_pct,long_scoreboard_pct,math_pipe_throttle_pct,mio_throttle_pct,no_instruction_pct,not_selected_pct,short_scoreboard_pct,wait_pct
+sm86_rowp<8>,512,128,254,3,825.792,488.42799,10.81259,66.34667,16.27,22.46,36.26333,3.12,59.49667,1567641661.18333,0.44,211446.33333,0.0,129074949.0,3.13,0.23,1.54,31.34,5.72,1.05,0.75,4.0,7.1,23.26
+sm86_rowp_retain<1>,512,128,168,3,748.896,387.7929,14.54878,58.96,23.30667,24.24667,47.33333,2.08,52.68,1601144794.16333,0.67,230045.0,653032.0,150153509.0,2.81,0.26,0.0,19.67,6.85,0.22,0.88,6.96,18.92,23.67
+sm86_rowp_retain<2>,512,128,228,3,746.72,473.82383,11.58396,71.33667,16.04333,24.52333,45.13667,3.12,41.26333,1587541792.8,0.56333,209887.0,1264896.0,151058865.0,3.62,0.24,0.0,24.76,8.43,0.52,1.34,5.79,7.05,20.67
