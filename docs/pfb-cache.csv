@@ -1,0 +1,5 @@
+job,gpu,library,prompt,graph_MB,watts,free_MiB,link_GBs,ready_s,vram_groups,host_groups,logged_turns,steps,cold_reads,misses,misses_per_step,prefill_cache_reads,prefill_cache_misses
+affd1ccab0a3,0,installed.so,413717,96,300.00,24161,2.8,44,32944,8016,9,2026,346392,52318,25.823,36956,31611
+92f4c5695b23,0,v40.so,413717,96,300.00,24161,2.8,42,37740,3220,9,2026,145708,2099,1.036,13160,9752
+d55f8ceb54ff,0,installed.so,413717,96,300.00,24161,2.8,43,33742,7218,9,2026,316406,57734,28.497,32678,28514
+ac6fc073e53c,0,v40.so,413717,96,300.00,24161,2.8,40,38554,2406,9,2026,109924,1769,0.873,8984,6556

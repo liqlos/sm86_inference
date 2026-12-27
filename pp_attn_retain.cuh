@@ -187,7 +187,14 @@ __global__ void __launch_bounds__(128, Mode == 1 ? 3 : 2) sm86_rowp_retain(const
             for (int h = 0; h < 2; ++h) {
                 const int key = g + h * 8, col = (kk * 16 + t4 * 2) ^ ((key & 7) * 16);
                 const auto* q = reinterpret_cast<const unsigned short*>(buf + key * Pitch + col);
-                f8x4_h(unsigned(q[0]) | (unsigned(q[4]) << 16), a[h], a[h + 2]);
+                if constexpr (Tweak & 4) {
+                    auto unpack = [](unsigned word) {
+                        const unsigned x = __byte_perm(word, 0, 0x1100);
+                        return ((x >> 1) & 0x3f803f80u) | (x & 0x80008000u);
+                    };
+                    a[h] = unpack(q[0]);
+                    a[h + 2] = unpack(q[4]);
+                } else f8x4_h(unsigned(q[0]) | (unsigned(q[4]) << 16), a[h], a[h + 2]);
             }
             if constexpr (Tweak & 2) {
                 uint4 q = reinterpret_cast<const uint4*>(qsm)[kk * 32 + lane];
@@ -257,28 +264,61 @@ __global__ void __launch_bounds__(128, Mode == 1 ? 3 : 2) sm86_rowp_retain(const
         fb[r] = R[r].mb == -INFINITY ? 0.f : __expf(R[r].mb - mb);
     }
     __syncthreads();
-    float* acc = reinterpret_cast<float*>(qd_sm);
-    for (int w = 0; w < 4; ++w) {
-        if (warp == w) {
-#pragma unroll
-            for (int r = 0; r < 2; ++r)
-#pragma unroll
-                for (int dp = 0; dp < HD / 16; ++dp)
-#pragma unroll
-                    for (int e = 0; e < 4; ++e) {
-                        const int d = dp * 16 + 2 * g + (e >> 1), h = 8 * r + 2 * t4 + (e & 1);
-                        float* dstp = acc + (size_t)h * QD_MS + d;
-                        float a = __fmul_rn(R[r].o[dp][e], (e & 1) ? fb[r] : fa[r]);
-                        if (w != 0) a = __fadd_rn(*dstp, a);
-                        *dstp = a;
-                    }
-        }
-        __syncthreads();
-    }
     const int active = two ? 2 : 1;
-    for (int i = threadIdx.x; i < active * HPG * HD; i += 128) {
-        const int row = i / HD, d = i % HD, r = row / HPG;
-        dst.o[0][((size_t)(t0 + r) * NQ + kvh * HPG + row % HPG) * (HD + 2) + d] = acc[(size_t)row * QD_MS + d];
+    if constexpr (Tweak & 8) {
+        constexpr int Pitch2 = HD / 2 + 2;
+        constexpr int Stride = HPG * Pitch2;
+        static_assert(4 * Stride * sizeof(float2) <= SM86_PP_RETAIN_SMEM<Mode>);
+        float2* tmp = reinterpret_cast<float2*>(qd_sm);
+#pragma unroll
+        for (int r = 0; r < 2; ++r) {
+            if (r && !two) break;
+#pragma unroll
+            for (int dp = 0; dp < HD / 16; ++dp)
+#pragma unroll
+                for (int e = 0; e < 2; ++e) {
+                    const float f = e ? fb[r] : fa[r];
+                    tmp[warp * Stride + (2 * t4 + e) * Pitch2 + dp * 8 + g] =
+                        make_float2(__fmul_rn(R[r].o[dp][e], f), __fmul_rn(R[r].o[dp][2 + e], f));
+                }
+            __syncthreads();
+#pragma unroll
+            for (int h = 0; h < HPG; ++h) {
+                const int k = h * Pitch2 + threadIdx.x;
+                float2 z = tmp[k];
+#pragma unroll
+                for (int w = 1; w < 4; ++w) {
+                    const float2 t = tmp[k + w * Stride];
+                    z.x = __fadd_rn(z.x, t.x); z.y = __fadd_rn(z.y, t.y);
+                }
+                float* out = dst.o[0] + ((size_t)(t0 + r) * NQ + kvh * HPG + h) * (HD + 2);
+                reinterpret_cast<float2*>(out)[threadIdx.x] = z;
+            }
+            __syncthreads();
+        }
+    } else {
+        float* acc = reinterpret_cast<float*>(qd_sm);
+        for (int w = 0; w < 4; ++w) {
+            if (warp == w) {
+#pragma unroll
+                for (int r = 0; r < 2; ++r)
+#pragma unroll
+                    for (int dp = 0; dp < HD / 16; ++dp)
+#pragma unroll
+                        for (int e = 0; e < 4; ++e) {
+                            const int d = dp * 16 + 2 * g + (e >> 1), h = 8 * r + 2 * t4 + (e & 1);
+                            float* dstp = acc + (size_t)h * QD_MS + d;
+                            float a = __fmul_rn(R[r].o[dp][e], (e & 1) ? fb[r] : fa[r]);
+                            if (w != 0) a = __fadd_rn(*dstp, a);
+                            *dstp = a;
+                        }
+            }
+            __syncthreads();
+        }
+        for (int i = threadIdx.x; i < active * HPG * HD; i += 128) {
+            const int row = i / HD, d = i % HD, r = row / HPG;
+            dst.o[0][((size_t)(t0 + r) * NQ + kvh * HPG + row % HPG) * (HD + 2) + d] = acc[(size_t)row * QD_MS + d];
+        }
     }
     if (threadIdx.x < active * HPG) {
         const int row = threadIdx.x, r = row / HPG;
