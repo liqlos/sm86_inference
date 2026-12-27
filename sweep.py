@@ -13,7 +13,7 @@ from tokenizers import Tokenizer
 
 from decode import Engine, PROMPTS, decode, require
 
-MODES = dict(inp=8, out=28, hd=46, hu=24, mid=14, rt=27, rec=23, gu=24, dn=32, pf=4095, side=255, att=4, sh=9, layout=5, idx=19, scr=6, rows=3, pgu=9, ptest=1, patt=8, phd=1, pdn=2, pjobs=5, pidx=9, ix=11, ab=5, phu=10, ce=6)
+MODES = dict(inp=8, out=28, hd=46, hu=24, mid=14, rt=27, rec=23, gu=24, dn=32, pf=4095, side=255, att=4, sh=9, layout=5, idx=23, scr=6, rows=5, pgu=9, ptest=1, patt=8, phd=1, pdn=2, pjobs=5, pidx=11, ix=11, ab=5, phu=10, ce=6)
 
 
 def config(label, index, audit):
@@ -126,7 +126,14 @@ def main():
     model = os.environ["MODEL"]
     tokenizer = Tokenizer.from_file(model + "/tokenizer.json")
     context = int(os.environ.get("CONTEXT", 0))
-    ids = prompts(tokenizer, context)
+    session = os.environ.get("SESSION_TRACE")
+    if session:
+        prefix = json.loads(Path(session).read_bytes())["initial"]
+        context = context or len(prefix)
+        require(0 < context <= len(prefix) and batches == [1], "invalid session slice")
+        ids = [prefix[:context]]
+    else:
+        ids = prompts(tokenizer, context)
     limit = max(4096, ((max(map(len, ids)) + warm + steps + 512) // 512) * 512)
     require(limit * max(batches) <= int(os.environ["FLASH_KV_POOL_TOKENS"]), "insufficient KV pool")
     rng = random.Random(3090)

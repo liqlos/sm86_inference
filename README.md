@@ -45,3 +45,6 @@ build/warp_timing 31 build/warp-?.cubin
 | pp_score_bench | 850 | 935 | d7fd52a79213 |
 | pp_score_bench, NCU | 876 | 964 | a5a4dd11ef1c |
 | pp_bench, -DSM86_PP_LONG, 3 стадии | 1366 | 1503 | d6edfbb16e09 |
+| pp_hcd_bench | 760 | 836 | 9bcca4395be7 |
+| pp_bench, пары E4M3 | 1884 | 2073 | bb4b9d67cef1 |
+| pp_bench, пары E4M3 с NCU | 1910 | 2101 | 262599e87727 |

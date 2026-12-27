@@ -1,6 +1,6 @@
 // Sample ranks set an admission threshold only. Certify it over the entire
 // score row before using it. The final bitset keeps ties and original order.
-template<bool Prefill, int Unroll>
+template<bool Prefill, int Unroll, bool Grid = false>
 static __global__ void __launch_bounds__(1024) sm86_sample_idx(const float* __restrict__ scores, int stride,
         const int* __restrict__ pos, int* __restrict__ ids, int* __restrict__ counts, unsigned* seq) {
     constexpr int N = 1024, Cap = 3584, Words = 4096;
@@ -15,9 +15,9 @@ static __global__ void __launch_bounds__(1024) sm86_sample_idx(const float* __re
     __shared__ __align__(16) unsigned hist[256], bits[Words];
     __shared__ uint2 packed[Cap], digit;
     __shared__ unsigned admitted, totals[32];
+    unsigned prefix = 0, k = IDX_TOPB;
+    for (int j = tid; j < Words; j += N) bits[j] = 0;
     const int sample = ((tid >> 3) * (n / 8) / 128) * 8 + (tid & 7);
-    unsigned x = sm86_long_key(src[sample]);
-    unsigned prefix = 0, k = min(1000, 5 + (N * 1280 + n - 1) / n);
     auto start = [&] {
         if (tid < 256) hist[tid] = 0;
         __syncthreads();
@@ -29,32 +29,42 @@ static __global__ void __launch_bounds__(1024) sm86_sample_idx(const float* __re
         prefix |= digit.x << shift;
         k = digit.y;
     };
-    if (!tid) admitted = 0;
-    for (int j = tid; j < Words; j += N) bits[j] = 0;
+    if constexpr (Grid) {
+        static_assert(!Prefill && Cap == IdxPack);
+        auto& buf = idx_stripe[row];
+        if (!tid) { admitted = buf.size; buf.size = 0; }
+        __syncthreads();
+        if (admitted <= Cap)
+            for (int j = tid; j < admitted; j += N) packed[j] = buf.pair[j];
+    } else {
+        unsigned x = sm86_long_key(src[sample]);
+        k = min(1000, 5 + (N * 1280 + n - 1) / n);
+        if (!tid) admitted = 0;
 #pragma unroll
-    for (int shift = 24; shift >= 16; shift -= 8) {
-        start();
-        sm86_long_hist_add(hist, (x >> shift) & 255u, shift == 24 || (x & 0xff000000u) == prefix);
-        finish(shift);
-        if (!k) break;
-    }
-    for (int off = 0; off < n; off += Unroll * N) {
-        unsigned keys[Unroll];
-#pragma unroll
-        for (int j = 0; j < Unroll; ++j) {
-            const int i = off + j*N + tid;
-            keys[j] = i < n ? sm86_long_key(src[i]) : 0;
+        for (int shift = 24; shift >= 16; shift -= 8) {
+            start();
+            sm86_long_hist_add(hist, (x >> shift) & 255u, shift == 24 || (x & 0xff000000u) == prefix);
+            finish(shift);
+            if (!k) break;
         }
+        for (int off = 0; off < n; off += Unroll * N) {
+            unsigned keys[Unroll];
 #pragma unroll
-        for (int j = 0; j < Unroll; ++j) {
-            const int i = off + j*N + tid;
-            const bool accept = i < n && keys[j] >= prefix;
-            const unsigned mask = __ballot_sync(0xffffffffu, accept);
-            if (mask) {
-                unsigned base = !lane ? atomicAdd(&admitted, __popc(mask)) : 0;
-                base = __shfl_sync(0xffffffffu, base, 0);
-                const unsigned at = base + __popc(mask & ((1u << lane) - 1u));
-                if (accept && at < Cap) packed[at] = make_uint2(keys[j], i);
+            for (int j = 0; j < Unroll; ++j) {
+                const int i = off + j*N + tid;
+                keys[j] = i < n ? sm86_long_key(src[i]) : 0;
+            }
+#pragma unroll
+            for (int j = 0; j < Unroll; ++j) {
+                const int i = off + j*N + tid;
+                const bool accept = i < n && keys[j] >= prefix;
+                const unsigned mask = __ballot_sync(0xffffffffu, accept);
+                if (mask) {
+                    unsigned base = !lane ? atomicAdd(&admitted, __popc(mask)) : 0;
+                    base = __shfl_sync(0xffffffffu, base, 0);
+                    const unsigned at = base + __popc(mask & ((1u << lane) - 1u));
+                    if (accept && at < Cap) packed[at] = make_uint2(keys[j], i);
+                }
             }
         }
     }

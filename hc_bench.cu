@@ -91,6 +91,9 @@ int hc_experiment(int argc, char** argv) {
                     sm86_hcu_v2(7,w,cap->dst,cap->x,cap->xh,m,cap->y,cap->rinv,a,cap->packed,nullptr,0,cap->hh);
                 } else
                     sm86_multi_up(mode,w,cap->dst,cap->x,cap->xh,cap->y,cap->rinv,a,cap->packed,nullptr,0,cap->inj,hh,m);
+            } else if (mode >= 81) {
+                sm86_lane_down(mode,w,R,cap->dst,cap->y,cap->inj,cap->rinv,pp,a);
+                sm86_lane_mix(mode,w,cap->dst,cap->x,cap->xh,cap->y,cap->rinv,a,cap->packed,cap->inj,hh);
             } else if (mode >= 51 && mode <= 54)
                 sm86_hc_joint(mode,w,R,cap->dst,cap->y,cap->inj,cap->rinv,pp,hh,cap->x,cap->xh,cap->packed,true,a);
             else {

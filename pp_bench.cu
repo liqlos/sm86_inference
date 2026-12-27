@@ -47,6 +47,15 @@ __global__ void pack_pp_k(const uint4* src, uint4* dst) {
                         __byte_perm(v.y,v.w,0x5140), __byte_perm(v.y,v.w,0x7362));
 }
 
+// Interleave two E4M3 bytes into each halfword, preserving all 16 bits.
+// The even number is already in the FP16 bit locations for x / 256.
+__global__ void pair_pp(const uint32_t* src, uint32_t* dst) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    const uint32_t x = src[i];
+    dst[i] = ((x & 0x007f007fu) << 7) | ((x & 0x00800080u) << 8)
+           | ((x & 0x7f007f00u) >> 8) | ((x & 0x80008000u) >> 1);
+}
+
 __global__ void fill_pp(float* q, uint8_t* k, uint8_t* v, float* ks, float* vs) {
     const int i = threadIdx.x + blockIdx.x * blockDim.x;
     unsigned x = (i * 239881u + 337u) * 0x9e3779b9u;
@@ -93,6 +102,12 @@ int main(int argc, char** argv) {
     pack_pp_k<<<Bytes / 16 / 256,256>>>((uint4*)k,(uint4*)pk);
     std::mt19937 rng(3090);
     int failures = 0;
+#ifdef SM86_PAIR_TEST
+    auto* sk = alloc_pp<uint8_t>(Bytes);
+    auto* sv = alloc_pp<uint8_t>(Bytes);
+    pair_pp<<<Bytes / 4 / 256,256>>>((uint32_t*)pk,(uint32_t*)sk);
+    pair_pp<<<Bytes / 4 / 256,256>>>((uint32_t*)v,(uint32_t*)sv);
+#endif
     cudaEvent_t a, b;
     CUDA_CHECK(cudaEventCreate(&a));
     CUDA_CHECK(cudaEventCreate(&b));
@@ -158,6 +173,11 @@ int main(int argc, char** argv) {
                     loaded(cuLaunchKernel(functions[mode],(m+1)/2,NKV,1,128,1,1,smem,0,args,nullptr));
                 }
 #else
+#ifdef SM86_PAIR_TEST
+                if (mode >= 24 && mode <= 27)
+                    sm86_pp_attention(mode,q,mode == 25 ? k : sk,mode == 24 ? v : sv,ks,vs,pos,d,plan,xq,sel,count,Width,m,base,nullptr);
+                else
+#endif
                 if (mode == 23) sm86_pp_attention_tile(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base,nullptr);
                 else if (mode) sm86_pp_attention(mode, q, mode == 9 || mode == 10 || mode == 21 || mode == 22 ? pk : k, v, ks, vs, pos, d, plan, xq, sel, count, Width, m, base, nullptr);
 #endif

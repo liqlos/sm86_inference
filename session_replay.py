@@ -124,6 +124,15 @@ def main():
                                 out.write(raw)
                         else:
                             require(f.read_bytes() == raw, f"logits mismatch turn={turn}")
+                if "ptest1" in args.arm:
+                    words = (C.c_ulonglong * 16)()
+                    require(engine.lib.sm86_pp_counts(words) == 0, "prefill counters")
+                    require(not any(words[8:]), f"prefill mismatch at turn {turn} {words[8:]}")
+                    if not turn:
+                        require(all(words[:7]), "prefill checks incomplete")
+                        if "pidx10" in args.arm or "pidx11" in args.arm:
+                            require(words[7] > 0, "no score comparisons")
+                    timing["compared_u32_cumulative"] = words[:8]
                 recorded.append(row)
                 summary = dict(case=args.trace.stem, block=block, turn=turn, pool=pool, arm=args.arm,
                                fixed=args.fixed, scores=len(raw) // 520, checked=bool(gold), prompt=len(ids), cached=cached,

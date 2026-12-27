@@ -188,6 +188,8 @@ def main():
     p.add_argument("--cutoff", type=int)
     p.add_argument("--model", type=Path, default=Path("build/tokenizer"))
     p.add_argument("--turns", type=int, default=10)
+    p.add_argument("--target", nargs=2, type=int, action="append", metavar=("START", "POOL"),
+                   help="desired opening length and fixed KV pool, repeat for multiple lengths")
     p.add_argument("--output", type=Path, help="private directory outside git tracking")
     args = p.parse_args()
     os.umask(0o077)
@@ -196,7 +198,7 @@ def main():
     cutoff = args.cutoff or db.execute("SELECT max(time_created) FROM session_message").fetchone()[0]
     rows = profile(db, cutoff)
     if args.source:
-        targets = {65536: 81920, 118784: 139264, 178176: 196608, 245760: 262144, 393216: 425984}
+        targets = dict(args.target) if args.target else {65536: 81920, 118784: 139264, 178176: 196608, 245760: 262144, 393216: 425984}
         medians = [stats.median(row[i] for row in rows) for i in (2, 4, 3)]
         for n, data in collect(db, cutoff, args.source, args.model, args.turns, targets, medians):
             if args.output:

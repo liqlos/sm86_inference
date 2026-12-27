@@ -41,6 +41,11 @@ __device__ __forceinline__ void sm86_tile_reg(RpRow& R, float sc[4], const float
     asm("movmatrix.sync.aligned.m8n8.trans.b16 %0, %1;" : "=r"(result[0]) : "r"(*reinterpret_cast<const uint32_t*>(&u)));
     asm("movmatrix.sync.aligned.m8n8.trans.b16 %0, %1;" : "=r"(result[1]) : "r"(*reinterpret_cast<const uint32_t*>(&v)));
 }
+static __device__ __forceinline__ void sm86_pair_bits(unsigned a, unsigned& first, unsigned& second) {
+    first = a & 0xbf80bf80u;
+    second = ((a & 0x007f007fu) << 7) | ((a & 0x40004000u) << 1);
+}
+
 template<int Mode>
 __global__ void __launch_bounds__(128, 2) sm86_rowp(const float* __restrict__ qb, const uint8_t* __restrict__ kc,
                                                      const uint8_t* __restrict__ vc, const float* __restrict__ ks,
@@ -155,6 +160,8 @@ __global__ void __launch_bounds__(128, 2) sm86_rowp(const float* __restrict__ qb
     __half* Ks = reinterpret_cast<__half*>(qd_sm) + (size_t)warp * QD_KEYS * QD_SROW;
     __half* Vs = Ks;
     constexpr bool async_scale = Mode >= 19 && Mode <= 22;
+    constexpr bool pair_k = Mode == 24 || Mode == 26 || Mode == 27;
+    constexpr bool pair_v = Mode == 25 || Mode == 26 || Mode == 27;
     float* kss = reinterpret_cast<float*>(qd_sm + 4 * QD_KEYS * 2 * (HD + 16)) + warp * (async_scale ? 4 : 2) * QD_KEYS;
     float* vss = kss + QD_KEYS;
     uint32_t qf[Rows][HD / 16][2];
@@ -286,13 +293,14 @@ __global__ void __launch_bounds__(128, 2) sm86_rowp(const float* __restrict__ qb
             uint32_t a[4];
             if constexpr (Mode == 1) {
                 ta_ldsm4(a, Ks + ((lane & 7) + ((lane >> 3) & 1) * 8) * QD_SROW + kk * 16 + (lane >> 4) * 8);
-            } else if constexpr (Mode == 9 || Mode == 10 || Mode == 21 || Mode == 22) {
+            } else if constexpr (Mode == 9 || Mode == 10 || Mode == 21 || Mode == 22 || pair_k) {
                 const auto addr = (unsigned)__cvta_generic_to_shared(kbuf + (lane & 15) * Pitch + kk * 16);
                 unsigned val[2];
                 asm volatile("ldmatrix.sync.aligned.m8n8.x2.shared.b16 {%0,%1}, [%2];"
                              : "=r"(val[0]), "=r"(val[1]) : "r"(addr));
 #pragma unroll
                 for (int h = 0; h < 2; ++h) {
+                    if constexpr (pair_k) { sm86_pair_bits(val[h],a[h],a[h+2]); continue; }
                     a[h] = ((val[h] << 7) & 0x3f803f80u) | ((val[h] << 8) & 0x80008000u);
                     a[h + 2] = ((val[h] >> 1) & 0x3f803f80u) | (val[h] & 0x80008000u);
                 }
@@ -370,7 +378,7 @@ __global__ void __launch_bounds__(128, 2) sm86_rowp(const float* __restrict__ qb
         }
         }
         if constexpr (Mode >= 14 && Mode <= 16) look(next_t(T + 4));
-        if constexpr (Mode == 12) {
+        if constexpr (Mode == 12 || Mode == 27) {
 #pragma unroll
         for (int dp = 0; dp < HD / 16; dp += 2) {
             const auto addr = (unsigned)__cvta_generic_to_shared(vbuf + (lane & 15) * Pitch + dp * 16 + (lane >> 4) * 16);
@@ -383,6 +391,7 @@ __global__ void __launch_bounds__(128, 2) sm86_rowp(const float* __restrict__ qb
 #pragma unroll
                 for (int h = 0; h < 2; ++h) {
                     const unsigned x = val[pair * 2 + h];
+                    if constexpr (pair_v) { sm86_pair_bits(x,a[2*h],a[2*h+1]); continue; }
                     a[2 * h] = ((x << 7) & 0x3f803f80u) | ((x << 8) & 0x80008000u);
                     a[2 * h + 1] = ((x >> 1) & 0x3f803f80u) | (x & 0x80008000u);
                 }
@@ -403,6 +412,7 @@ __global__ void __launch_bounds__(128, 2) sm86_rowp(const float* __restrict__ qb
                              : "=r"(val[0]), "=r"(val[1]) : "r"(addr));
 #pragma unroll
                 for (int h = 0; h < 2; ++h) {
+                    if constexpr (pair_v) { sm86_pair_bits(val[h],a[2*h],a[2*h+1]); continue; }
                     if constexpr (Mode >= 8) {
                         a[2 * h] = ((val[h] << 7) & 0x3f803f80u) | ((val[h] << 8) & 0x80008000u);
                         a[2 * h + 1] = ((val[h] >> 1) & 0x3f803f80u) | (val[h] & 0x80008000u);
@@ -499,7 +509,8 @@ static void sm86_pp_attention(int mode, const float* qb, const uint8_t* kc, cons
                 mode == 14 ? sm86_rowp<14> : mode == 15 ? sm86_rowp<15> : mode == 16 ? sm86_rowp<16> :
                 mode == 17 ? sm86_rowp<17> : mode == 18 ? sm86_rowp<18> :
                 mode == 19 ? sm86_rowp<19> : mode == 20 ? sm86_rowp<20> : mode == 21 ? sm86_rowp<21> :
-                mode == 22 ? sm86_rowp<22> : sm86_rowp<11>;
+                mode == 22 ? sm86_rowp<22> : mode == 24 ? sm86_rowp<24> : mode == 25 ? sm86_rowp<25> :
+                mode == 26 ? sm86_rowp<26> : mode == 27 ? sm86_rowp<27> : sm86_rowp<11>;
 #else
                 sm86_rowp<8>;
 #endif

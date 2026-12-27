@@ -123,11 +123,23 @@ static __global__ void __launch_bounds__(512) sm86_long_kernel(const float* __re
     if (!tid) counts[row] = offsets[Warps - 1] + totals[Warps - 1];
 }
 
+#include "idx_grid.cuh"
 #include "idx_sample.cuh"
 
 static void sm86_long_select(int mode, bool prefill, int m, const float* scores, int stride,
         const int* pos, int* sel, int* nsel, unsigned* seq, cudaStream_t st) {
-    if (mode >= 2) {
+    if (mode >= 5 && !prefill) {
+        CHECK(m <= 8 && mode <= 8, "sm86 index grid shape");
+        auto grid = [&]<int Items, int Policy>() {
+            constexpr int stripe = Items * 512;
+            sm86_idx_admit<Items,Policy><<<dim3((stride+stripe-1)/stripe,m),512,0,st>>>(scores,stride,pos);
+        };
+        if (mode == 5) grid.template operator()<4,0>();
+        else if (mode == 6) grid.template operator()<4,1>();
+        else if (mode == 7) grid.template operator()<8,1>();
+        else grid.template operator()<16,1>();
+        sm86_sample_idx<false,8,true><<<m,1024,0,st>>>(scores,stride,pos,sel,nsel,seq);
+    } else if (mode >= 2) {
         auto go = [&]<int U>() {
             if (prefill) sm86_sample_idx<true, U><<<m,1024,0,st>>>(scores,stride,pos,sel,nsel,seq);
             else sm86_sample_idx<false, U><<<m,1024,0,st>>>(scores,stride,pos,sel,nsel,seq);

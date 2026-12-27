@@ -2,6 +2,7 @@
 #include "pp_gu.cuh"
 #include "pp_gate_next.cuh"
 #include "pp_gate_deep.cuh"
+#include "pp_kf_tile2.cuh"
 #include <cuda_profiler_api.h>
 #include <algorithm>
 #include <random>
@@ -110,6 +111,7 @@ int main(int argc, char** argv) {
             k_act_to_q<<<(NA*8+255)/256,256>>>(act,NA);
         } else if (mode == 10) sm86_prefill_gate_next(mode,blocks,jobs,nj,tl,wl,xq,xs,act,nullptr);
         else if (mode == 21 || mode == 22) sm86_prefill_gate_deep(mode-20,blocks,jobs,nj,tl,wl,xq,xs,act,nullptr);
+        else if (mode >= 23 && mode <= 25) sm86_prefill_kft2(mode-22,blocks,jobs,nj,tl,wl,xq,xs,act,nullptr);
         else sm86_prefill_gate(mode,blocks,jobs,nj,tl,wl,xq,xs,act,nullptr);
     };
     run(0,ref);

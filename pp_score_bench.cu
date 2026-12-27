@@ -5,6 +5,7 @@
 
 namespace flash {
 #include "pp_score.cuh"
+#include "pp_score_frag.cuh"
 }
 using namespace flash;
 
@@ -37,6 +38,7 @@ int main(int argc, char** argv) {
     constexpr int BW = 131072, B = 512, Shift = 128;
     auto* keys = alloc<bf16>((BW + Shift) * IDX_HD);
     auto* q = alloc<float>(B * IDX_NH * IDX_HD);
+    auto* frag = alloc<uint4>(B * 128);
     auto* ref = alloc<float>(B * BW);
     auto* out = alloc<float>(B * BW);
     auto* pos = alloc<int>(2);
@@ -55,6 +57,7 @@ int main(int argc, char** argv) {
             auto launch = [&](int mode, float* buf) {
                 if (!mode)
                     k_idx_score_mma<<<dim3((pitch + 127) / 128, (m + 31) / 32), 256, IT_SMEM>>>(keys, q, pos, p, pitch, m, buf, pos+1);
+                else if (mode >= 3) sm86_score_frag(mode, keys,q,pos,pitch,m,buf,pos+1,frag,nullptr);
                 else sm86_pp_score(mode, keys, q, pos, p, pitch, m, buf, pos+1, nullptr);
             };
             const int len = std::min(m+1,B) * pitch;
