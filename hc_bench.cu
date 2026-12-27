@@ -145,6 +145,46 @@ int hc_experiment(int argc, char** argv) {
                     sm86_multi_up(mode,w,cap->dst,cap->x,cap->xh,cap->y,cap->rinv,a,cap->packed,nullptr,0,cap->inj,hh,m);
             } else if (mode >= 101 && mode <= 108) {
                 sm86_hc_relay(mode,w,R,cap->dst,cap->y,cap->inj,cap->rinv,pp,hh,cap->x,cap->xh,cap->packed,true,a);
+            } else if (mode >= 180 && mode < 212) {
+                sm86_lane_down(165,w,R,cap->dst,cap->y,cap->inj,cap->rinv,pp,a);
+                auto launch = [&]<int G,int N,int M>() {
+                    sm86_hcu_warp<G,N,M><<<512/N, G*N*32, 0, a>>>(w.uq,w.us,w.norm,cap->dst,cap->x,cap->xh,
+                                                                    cap->y,cap->rinv,cap->packed,cap->inj,hh);
+                };
+                switch (mode) {
+                    case 180: launch.template operator()<4,1,0>(); break;
+                    case 181: launch.template operator()<4,2,0>(); break;
+                    case 182: launch.template operator()<4,4,0>(); break;
+                    case 183: launch.template operator()<4,8,0>(); break;
+                    case 184: launch.template operator()<4,1,1>(); break;
+                    case 185: launch.template operator()<4,2,1>(); break;
+                    case 186: launch.template operator()<4,4,1>(); break;
+                    case 187: launch.template operator()<4,8,1>(); break;
+                    case 188: launch.template operator()<2,2,0>(); break;
+                    case 189: launch.template operator()<2,4,0>(); break;
+                    case 190: launch.template operator()<2,8,0>(); break;
+                    case 191: launch.template operator()<2,16,0>(); break;
+                    case 192: launch.template operator()<2,2,1>(); break;
+                    case 193: launch.template operator()<2,4,1>(); break;
+                    case 194: launch.template operator()<2,8,1>(); break;
+                    case 195: launch.template operator()<2,16,1>(); break;
+                    case 196: launch.template operator()<4,1,1>(); break;
+                    case 197: launch.template operator()<4,1,3>(); break;
+                    case 198: launch.template operator()<4,1,5>(); break;
+                    case 199: launch.template operator()<4,1,7>(); break;
+                    case 200: launch.template operator()<4,1,9>(); break;
+                    case 201: launch.template operator()<4,1,11>(); break;
+                    case 202: launch.template operator()<4,1,13>(); break;
+                    case 203: launch.template operator()<4,1,15>(); break;
+                    case 204: launch.template operator()<4,1,17>(); break;
+                    case 205: launch.template operator()<4,1,19>(); break;
+                    case 206: launch.template operator()<4,1,21>(); break;
+                    case 207: launch.template operator()<4,1,23>(); break;
+                    case 208: launch.template operator()<4,1,25>(); break;
+                    case 209: launch.template operator()<4,1,27>(); break;
+                    case 210: launch.template operator()<4,1,29>(); break;
+                    case 211: launch.template operator()<4,1,31>(); break;
+                }
             } else if (mode >= 164 && mode < 180) {
                 auto launch = [&]<int D>() {
                     sm86_hcd_groups<D><<<72,512,0,a>>>(w.fd.q,w.fd.s,R,cap->dst,cap->y,cap->inj,cap->rinv,pp);
