@@ -11,7 +11,7 @@ def read_run(path, block):
     rows = [r for r in rows if r["block"] == block]
     if len(rows) < 2 or [r["turn"] for r in rows] != list(range(len(rows))):
         raise ValueError(f"{path} needs a complete sequence of at least two turns")
-    if any(r["fixed"] or r["scores"] or r.get("profile") or "ptest" in r["arm"] for r in rows):
+    if any(r["fixed"] or r["scores"] or r.get("head_rows") or r.get("profile") or "ptest" in r["arm"] for r in rows):
         raise ValueError(f"{path} contains diagnostic timings")
     if any(r["arm"] != rows[0]["arm"] or r["case"] != rows[0]["case"] for r in rows):
         raise ValueError(f"{path} mixes experiments")

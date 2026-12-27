@@ -1,0 +1,18 @@
+--- src/flash/flash_capi.cpp
++++ src/flash/flash_capi.cpp
+@@ -6399,4 +6399,14 @@
+ int qe_vocab(void*) { return VOCAB; }
+-
++
++// Read only the last completed TP1 greedy row. No masks, capture flags, or changes to the GPU launch path.
++int sm86_last_row(void* p, int* map, float* logits, float* residual) {
++    FE* e = (FE*)p;
++    if (e->ng != 1 || e->W[0]->vslice() != VOCAB) return 0;
++    if (map) e->W[0]->copy_lmap(map);
++    e->W[0]->copy_logits(logits, 1);
++    if (residual) e->W[0]->copy_rsave(residual, 1);
++    return RW;
++}
++
+ // activation steering of the next start (QE_STEER / QE_STEER_DIR): vector, scale, mode and layers. Sticky until the
+ // next call; the server calls it before every start. A conversation keeps the key it started with (prefix reuse,

@@ -9,7 +9,7 @@ export LD_LIBRARY_PATH=/usr/local/cuda/lib64:${LD_LIBRARY_PATH:-}
 export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$lab/build/engine/server"
 py=${PYTHON:-"$lab/../m5-asym/venv/bin/python"}
 export MODEL=${MODEL:-"$(realpath ../../../models/bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207)"}
-export FLASH_MTP_K=0 FLASH_DFLASH=0 FLASH_PAR=tp FLASH_KV_ARCHIVE_GB=0
+export FLASH_MTP_K=0 FLASH_DFLASH=0 FLASH_PAR=tp FLASH_KV_ARCHIVE_GB="${FLASH_KV_ARCHIVE_GB:-0}"
 export FLASH_MOE_DN_1W=0 QE_GEMM_TUNE=0
 work=$(mktemp -d /tmp/sm86.XXXXXX)
 trap 'rm -rf -- "$work"' EXIT
@@ -17,7 +17,7 @@ export HOME="$work"
 gpu() {
     nvidia-smi -i "$CUDA_VISIBLE_DEVICES" --query-gpu=index,name,compute_cap,power.limit,clocks.current.graphics,clocks.current.memory,temperature.gpu,memory.free --format=csv,noheader
 }
-if [[ ${1:-} == replay || ${1:-} == baseline || ${1:-} == prompt ]]; then
+if [[ ${1:-} == replay || ${1:-} == baseline || ${1:-} == prompt || ${1:-} == demo ]]; then
     mode=$1
     shift
     export FLASH_MAX_SEQS=1
@@ -30,7 +30,9 @@ if [[ ${1:-} == replay || ${1:-} == baseline || ${1:-} == prompt ]]; then
         arm=inp8+hu7+rt15+dn31+side143+att4+rec8+hd90+gu20+out22+mid13+sh6+idx21+ix3+ab1+patt8+rows4+pgu8+pdn2+pjobs5+pidx10+phu5
     fi
     gpu >&2
-    if [[ $mode == prompt ]]; then
+    if [[ $mode == demo ]]; then
+        "$py" -B -u "$lab/demo.py" --arm "$arm" "$@"
+    elif [[ $mode == prompt ]]; then
         "$py" -B -u "$lab/prompt.py" --arm "$arm" "$@"
     else
         "$py" -B -u "$lab/session_replay.py" --arm "$arm" "$@"

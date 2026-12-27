@@ -24,15 +24,34 @@ def exclusive(rows):
     return duration
 
 
+def transfers(conn, kernels, split):
+    rows = [("kernel", a, b, 0) for _, a, b, *_ in kernels]
+    rows.extend(conn.execute("""select e.label, c.start, c.end, c.bytes
+        from CUPTI_ACTIVITY_KIND_MEMCPY c join ENUM_CUDA_MEMCPY_OPER e on c.copyKind=e.id"""))
+    rows.extend(conn.execute("select 'memset', start, end, bytes from CUPTI_ACTIVITY_KIND_MEMSET"))
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    writer.writerow(("phase", "operation", "calls", "bytes", "summed_ms", "covered_ms", "exclusive_ms"))
+    for phase in ("prefill", "decode"):
+        subset = [r for r in rows if (r[1] < split) == (phase == "prefill")]
+        alone = exclusive(subset)
+        for name in sorted(set(r[0] for r in subset)):
+            ops = [r for r in subset if r[0] == name]
+            writer.writerow((phase, name, len(ops), sum(r[3] for r in ops),
+                             sum(r[2] - r[1] for r in ops) / 1e6, exclusive(ops)[name] / 1e6, alone[name] / 1e6))
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("trace", type=Path)
+    p.add_argument("--transfers", action="store_true")
     args = p.parse_args()
     conn = sqlite3.connect(args.trace.resolve().as_uri() + "?mode=ro", uri=True)
     sql = """select s.value, k.start, k.end, k.gridX, k.gridY, k.gridZ, k.blockX, k.blockY, k.blockZ
         from CUPTI_ACTIVITY_KIND_KERNEL k join StringIds s on k.shortName=s.id order by k.start, k.end"""
     rows = list(conn.execute(sql))
     start = next(row[1] for row in rows if row[0] == "k_spec_rows_k0")
+    if args.transfers:
+        return transfers(conn, rows, start)
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(("phase", "kernel", "calls", "grids", "most_common", "threads",
                      "duration_us", "covered_us", "per_step_covered_us", "per_step_exclusive_us"))

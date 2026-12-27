@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QEngine · RTX 3090</title>
+<style>
+:root{font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#1d2827;background:#f7f8f6;--muted:#5b6b66;--accent:#126449;--line:#d9e0da}
+*{box-sizing:border-box}body{margin:0}button,textarea,select{font:inherit;color:inherit}button,select{cursor:pointer;border:1px solid var(--line);border-radius:9px;padding:8px 12px;background:#fff;font-size:14px}button:hover,select:hover{background:#ecf3ee}button:disabled,select:disabled{cursor:default;opacity:.55}button:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #2c976f;outline-offset:2px}header{border-bottom:1px solid var(--line);background:#fff}header>div,.wrap{width:min(930px,100%);margin:auto;padding-inline:24px}header>div{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-block:18px}.brand{font-weight:700;letter-spacing:-.025em;font-size:19px}.brand:before{content:"";display:inline-block;width:17px;height:17px;vertical-align:-1px;background:repeating-linear-gradient(90deg,#156145 0 4px,transparent 4px 6px);transform:skewX(-16deg);margin-right:11px}#gpu{color:var(--muted);font-size:13px;font-weight:500;letter-spacing:0;margin-left:14px}.wrap{display:flex;flex-direction:column;min-height:calc(100dvh - 73px)}main{flex:1;padding-block:26px}#welcome{margin:9vh auto 6vh;max-width:690px;text-align:center}h1{font-size:clamp(26px,4.5vw,40px);line-height:1.1;letter-spacing:-.04em;margin:14px 0}p{margin:8px 0;line-height:1.5;color:var(--muted)}.tag{font:600 12px ui-monospace,monospace;color:var(--accent);letter-spacing:.08em}.hint{margin:22px auto 0;display:flex;flex-wrap:wrap;justify-content:center;gap:8px}.hint button{border-radius:24px;padding:10px 16px}article{margin:12px 0 28px;line-height:1.58;overflow-wrap:anywhere}.message{white-space:pre-wrap}.question{max-width:85%;width:fit-content;margin-left:auto;padding:12px 17px;background:#e1eee6;border-radius:15px 15px 3px 15px;max-height:240px;overflow:auto}.answer>.tag{margin-bottom:10px}.foot{position:sticky;bottom:0;background:linear-gradient(transparent,#f7f8f6 18px);padding:18px 0 22px}.box{background:#fff;border:1px solid #c8d4cf;border-radius:18px;padding:14px;box-shadow:0 5px 20px #0b332209}textarea{padding:5px 6px;width:100%;background:none;resize:vertical;height:88px;max-height:34vh;border:none;line-height:1.5;border-radius:6px}.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}.space{flex:1}.primary{background:#12573f;color:white;font-weight:600;border:none;padding:10px 17px}.primary:hover{background:#0e4632}.small,.stats{font-size:13px;color:var(--muted)}.small{margin-top:10px;padding-inline:4px;line-height:1.45}#status{color:var(--accent);padding:4px 8px 9px;font-size:14px}.error{color:#97382c}.stats{font-variant-numeric:tabular-nums;border-top:1px solid var(--line);margin-top:15px;padding-top:9px;display:flex;flex-wrap:wrap;gap:6px 18px}.stats strong{color:var(--accent)}table{width:100%;text-align:right;font-size:14px;border-spacing:0;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{padding:7px 3px;border-bottom:1px solid var(--line)}td:first-child,th:first-child{text-align:left}th{font-weight:500;color:var(--muted)}summary{cursor:pointer}.stats details{width:100%}
+@media(max-width:600px){header>div,.wrap{padding-inline:14px}#gpu{display:block;margin:4px 0 0;font-size:12px}button,select{padding:8px;font-size:13px}.row{gap:6px}.box{padding:10px}.primary{padding:10px 12px}#welcome{margin-top:4vh}.foot{padding-bottom:10px}.row .space{display:none}.primary{margin-left:auto}.small{font-size:12px}article{font-size:15px}.stats{gap:6px 10px}}
+</style>
+</head>
+<body>
+<header><div><div class="brand">QEngine<span id="gpu">Подключение…</span></div><button id="reset">Новый чат</button></div></header>
+<div class="wrap">
+<main>
+<section id="welcome">
+<div class="tag">SM 86 &nbsp; / &nbsp; KF4 + DENSE INT8</div>
+<h1>Qwen4-35B-A3B</h1>
+<p>Одна RTX 3090 на Home Lab. Задайте вопрос или загрузите текст.<br>Для проверки скорости выберите «Сравнить ядра».</p>
+<div class="hint">
+<button>Объясни, как GPU скрывает задержки памяти</button>
+<button>Напиши LRU-кеш на Python и три теста</button>
+</div>
+</section>
+<div id="chat"></div>
+</main>
+<div class="foot">
+<div id="status" role="status" hidden></div>
+<form class="box" id="form">
+<textarea id="input" aria-label="Сообщение" placeholder="Сообщение для Qwen…" required></textarea>
+<div class="row">
+<input hidden type="file" id="file" accept="text/*,.md,.py,.json,.cu,.cpp,.log">
+<button type="button" id="attach">Файл</button>
+<select id="mode" aria-label="Режим">
+<option value="fast">Оптимизация</option>
+<option value="stock">Штатные ядра</option>
+<option value="compare">Сравнить ядра</option>
+</select>
+<select id="limit" aria-label="Лимит токенов ответа">
+<option value="256">256 ток.</option><option value="512" selected>512 ток.</option><option value="1024">1 024 ток.</option>
+<option value="2048">2 048 ток.</option><option value="4096">4 096 ток.</option><option value="8192">8 192 ток.</option>
+</select>
+<span class="space"></span>
+<button id="submit" type="submit" class="primary" disabled>Отправить ↑</button>
+</div>
+</form>
+<div id="note" class="small"></div>
+</div>
+</div>
+<script>
+const $ = id => document.getElementById(id)
+let historyRows = [], active, online = false
+const fmt = (v,n=0) => v.toLocaleString('ru-RU',{maximumFractionDigits:n})
+const names = {stock:'Штатные ядра',fast:'Оптимизация'}
+const seconds = t => t<1000 ? fmt(t,1)+' мс' : fmt(t/1000,3)+' с'
+function note(){
+  $('note').textContent=$('mode').value==='compare' ?
+    'После прогрева выполняются четыре прогона на одних весах. Сначала штатные ядра, дважды оптимизация, затем штатные. История каждый раз обрабатывается заново. Проверяются все ID токенов.' :
+    'Один диалог за раз. Enter отправляет, Shift + Enter добавляет строку. История хранится во вкладке. Модель работает без вызова инструментов.'
+}
+function status(text){
+  $('status').textContent=text
+  $('status').hidden=!text
+}
+function busy(on){
+  for (const id of ['reset','input','attach','mode','limit']) $(id).disabled=on
+  $('submit').textContent=on?'Остановить':'Отправить ↑'
+  $('submit').disabled=!online
+}
+function add(el,tag,text,cls){
+  const child=document.createElement(tag)
+  child.textContent=text
+  if(cls)child.className=cls
+  el.append(child)
+  return child
+}
+function stats(a,d){
+  const row=add(a,'div','','stats')
+  add(row,'span',fmt(d.prompt)+' на входе')
+  add(row,'span',fmt(d.tokens)+' на выходе'+(d.stop?'':' · лимит'))
+  if(d.passes.length===1){
+    const p=d.passes[0]
+    add(row,'span','Из кеша '+fmt(p.cached))
+    add(row,'span','Первый токен за '+seconds(p.ttft_ms))
+    if(p.tps)add(row,'strong',fmt(p.tps,1)+' ток/с')
+    add(row,'span','Всего '+seconds(p.total_ms))
+  }else{
+    const total=mode=>d.passes.reduce((s,p)=>s+(p.mode===mode?p.total_ms:0),0)
+    const change=100*(total('stock')/total('fast')-1)
+    const paired=mode=>d.passes.filter(p=>p.mode===mode).map(p=>p.total_ms)
+    const stock=paired('stock'), fast=paired('fast')
+    const pct=v=>(v>=0?'+':'')+fmt(v,1)+'%'
+    const low=100*(Math.min(...stock)/Math.max(...fast)-1)
+    const high=100*(Math.max(...stock)/Math.min(...fast)-1)
+    add(row,'strong','Все ID совпали · по сумме времени '+pct(change)+' к скорости')
+    add(row,'span','От '+pct(low)+' до '+pct(high)+' при попарном сравнении прогонов')
+    if(Math.max(...stock)/Math.min(...stock)>1.05||Math.max(...fast)/Math.min(...fast)>1.05)
+      add(row,'span','Повторы одного режима различаются более чем на 5%. Оценка нестабильна.')
+    const table=add(row,'table','')
+    const head=add(table,'tr','')
+    for(const h of ['Прогон','1-й токен','ток/с','Всего'])add(head,'th',h)
+    for(const [i,p] of d.passes.entries()){
+      const tr=add(table,'tr','')
+      for(const v of [(i+1)+'. '+names[p.mode],seconds(p.ttft_ms),p.tps?fmt(p.tps,1):'—',seconds(p.total_ms)])add(tr,'td',v)
+    }
+    add(row,'span','Сравнение в одной сборке с одинаковым размещением весов. Время включает чтение запроса и генерацию. Загрузка модели и передача по сети исключены.')
+    if(d.tokens<64)add(row,'span','При коротком ответе оценка скорости генерации особенно чувствительна к задержкам запуска.')
+  }
+}
+async function submit(e){
+  e.preventDefault()
+  if(active){active.abort();return}
+  const text=$('input').value
+  if(!online||!text.trim())return
+  const mode=$('mode').value
+  status(mode==='compare' && text.length>1000000?'Длинный контекст. Четыре прогона могут занять несколько минут.':'Подготовка запроса…')
+  active=new AbortController()
+  busy(true)
+  $('input').value=''
+  $('welcome').hidden=true
+  const q=add($('chat'),'article',text,'question message')
+  const a=add($('chat'),'article','','answer')
+  add(a,'div','QWEN4 · '+(names[mode]||'СРАВНЕНИЕ').toUpperCase(),'tag')
+  const body=add(a,'div','','message')
+  const messages=historyRows.concat({role:'user',content:text})
+  let finished=false
+  status('Подготовка запроса…')
+  window.scrollTo(0,document.body.scrollHeight)
+  try{
+    const r=await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json'},
+      signal:active.signal,body:JSON.stringify({mode,messages,limit:Number($('limit').value)})})
+    if(!r.ok)throw Error(r.status===409?'Карта ещё занята предыдущим запросом.':r.status===413?'Запрос превышает 16 МиБ.':'Сервер не принял запрос.')
+    const reader=r.body.pipeThrough(new TextDecoderStream()).getReader()
+    let buffer=''
+    for(;;){
+      const {done,value}=await reader.read()
+      if(done)break
+      buffer+=value
+      const parts=buffer.split('\n')
+      buffer=parts.pop()
+      for(const part of parts){
+        const data=JSON.parse(part)
+        if(data.error)throw Error(data.error)
+        const follow=window.scrollY+innerHeight>=document.documentElement.scrollHeight-135
+        if(data.warmup)status('Прогрев обоих наборов ядер…')
+        if(data.stage)status((data.count>1?data.run+' из '+data.count+' · ':'')+names[data.stage]+' · '+fmt(data.prompt)+' токенов на входе…')
+        if(data.chunk!==undefined){
+          body.append(document.createTextNode(data.chunk))
+          status('Генерация · '+fmt(data.tokens)+' токенов')
+        }
+        if(data.answer!==undefined){
+          body.textContent=data.answer||'Модель сразу завершила ответ.'
+          stats(a,data)
+          historyRows=messages.concat({role:'assistant',content:data.answer})
+          status('')
+          finished=true
+        }
+        if(follow&&finished&&mode==='compare')a.scrollIntoView({block:'start'})
+        else if(follow)window.scrollTo(0,document.body.scrollHeight)
+      }
+    }
+    if(!finished)throw Error('Соединение прервалось.')
+  }catch(err){
+    if(!finished){
+      a.remove();q.remove()
+      $('input').value=text
+      $('welcome').hidden=historyRows.length>0
+      status(err.name==='AbortError'?'Остановлено. Дождитесь окончания текущей стадии на карте перед повтором.':err instanceof TypeError?'Соединение прервано. Если карта освобождена, запустите ./try.sh на Mac.':err.message)
+    }
+  }finally{
+    active=null
+    busy(false)
+    $('input').focus({preventScroll:true})
+  }
+}
+$('form').onsubmit=submit
+$('submit').onclick=e=>{if(active){e.preventDefault();active.abort()}}
+$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('form').requestSubmit()}}
+$('reset').onclick=()=>{historyRows=[];$('chat').replaceChildren();$('welcome').hidden=false;$('input').value='';status('');$('input').focus()}
+$('mode').onchange=note
+$('attach').onclick=()=>$('file').click()
+$('file').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return
+  if(f.size>12000000)status('Выберите текстовый файл размером до 12 МБ.')
+  else{$('input').value+=($('input').value?'\n\n':'')+await f.text();$('input').focus();status(f.name+' · '+fmt(f.size)+' байт')}
+  e.target.value=''
+}
+for(const b of document.querySelectorAll('.hint button'))b.onclick=()=>{$('input').value=b.textContent;$('input').focus()}
+note()
+fetch('/info').then(r=>r.json()).then(d=>{
+  $('gpu').textContent='RTX 3090 · GPU '+d.gpu+' · '+fmt(d.context)+' токенов'
+  $('gpu').title=d.build+' · '+d.arm
+  online=true;busy(false)
+}).catch(()=>status('Нет соединения с Home Lab.'))
+</script>
+</body>
+</html>

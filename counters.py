@@ -39,10 +39,16 @@ def summarize(path):
                        ("local_st_sectors", "l1tex__t_sectors_pipe_lsu_mem_local_op_st.sum"),
                        ("warp_instructions", "smsp__inst_executed.sum"),
                        ("global_load_sectors", "l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum"),
-                       ("L2_read_sectors", "lts__t_sectors_op_read.sum")):
+                       ("L2_read_sectors", "lts__t_sectors_op_read.sum"),
+                       ("L2_read_sectors_min", "lts__t_sectors_op_read.min"),
+                       ("L2_read_sectors_max", "lts__t_sectors_op_read.max"),
+                       ("dram_read_bytes_min", "dram__bytes_read.min"),
+                       ("dram_read_bytes_max", "dram__bytes_read.max")):
         if key in keys:
             metrics[label] = key, 1
-    data = sorted([dict(zip(keys, r)) for r in rows], key=group)
+    # NCU --print-metric-instances values appends per-instance data to some aggregates.
+    data = sorted([{k: v.split(" (", 1)[0] if k != "Kernel Name" else v for k, v in zip(keys, r)}
+                   for r in rows], key=group)
     for (kernel, blocks, threads, regs), values in itertools.groupby(data, key=group):
         rows = list(values)
         d = dict(kernel=kernel, blocks=blocks, threads=threads, regs=regs, n=len(rows))

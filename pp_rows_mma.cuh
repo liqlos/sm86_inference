@@ -1,4 +1,4 @@
-template <int KFixed, int WN = 4>
+template <int KFixed, int WN = 4, int Stripe = 0, bool Packed = false, int Skew = 0>
 __global__ void __launch_bounds__(256, 1) sm86_rows_tile(const uint4* __restrict__ wq, const bf16* __restrict__ ws, int K, int N,
                                                        const int8_t* __restrict__ xq, const float2* __restrict__ xsc,
                                                        float* __restrict__ y, int ldy, int m) {
@@ -9,7 +9,18 @@ __global__ void __launch_bounds__(256, 1) sm86_rows_tile(const uint4* __restrict
     extern __shared__ __align__(16) unsigned char rq_smem[];
     const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, g = lane >> 2, t4 = lane & 3;
     const int wn = warp % WN, wt = warp / WN;
-    const int t0 = blockIdx.x * RQ_TB, nb0 = blockIdx.y * (NB / 16);
+    int tx = blockIdx.x, ny = blockIdx.y;
+    if constexpr (Stripe) {
+        // Enumerate a band of activation tiles before moving to the next band.
+        const unsigned ordinal = blockIdx.y * gridDim.x + blockIdx.x;
+        const unsigned span = Stripe * gridDim.y, group = ordinal / span;
+        const unsigned first = group * Stripe, inside = ordinal - group * span;
+        const unsigned width = min((unsigned)Stripe, gridDim.x - first);
+        tx = first + inside % width;
+        ny = inside / width;
+    }
+    if constexpr (Skew) tx = (tx + Skew * ny) % gridDim.x;
+    const int t0 = tx * RQ_TB, nb0 = ny * (NB / 16);
     const unsigned sm0 = (unsigned)__cvta_generic_to_shared(rq_smem);
     const unsigned wss0 = sm0 + NST * RM_STAGE;
     const unsigned bar0 = wss0 + NST * RM_WSS;
@@ -71,6 +82,11 @@ __global__ void __launch_bounds__(256, 1) sm86_rows_tile(const uint4* __restrict
 #pragma unroll
             for (int q = 0; q < 4; q++) {
                 const uint4 u = *reinterpret_cast<const uint4*>(wsm + ((size_t)(TA * wn + a) * 128 + q * 32 + lane) * 16);
+                if constexpr (Packed) {
+                    A[a][q][0] = u.x; A[a][q][1] = u.y;
+                    A[a][q][2] = u.z; A[a][q][3] = u.w;
+                    continue;
+                }
                 A[a][q][0] = __byte_perm(u.x, u.y, 0x5410);
                 A[a][q][1] = __byte_perm(u.x, u.y, 0x7632);
                 A[a][q][2] = __byte_perm(u.z, u.w, 0x5410);

@@ -75,6 +75,16 @@ static void bench(int m,int n,const std::vector<int>& modes) {
             case 22: return sm86_rows_v2<K,5,true>;
             case 23: return sm86_rows_v2<K,4,true>;
             case 24: return sm86_rows_v2<K,5,false>;
+            case 25: return sm86_rows_tile<K,4,1>;
+            case 26: return sm86_rows_tile<K,4,4>;
+            case 27: return sm86_rows_tile<K,4,8>;
+            case 28: return sm86_rows_tile<K,4,16>;
+            case 29: return sm86_rows_tile<K,4,0,false,3>;
+            case 30: return sm86_rows_tile<K,4,0,true>;
+            case 31: return sm86_rows_tile<K,4,8,true>;
+            case 32: return sm86_rows_tile<K,2,0,true>;
+            case 33: return sm86_rows_tile<K,2,8,true>;
+            case 34: return sm86_rows_tile<K,2,8>;
             default: std::abort();
         }
     };
@@ -82,7 +92,7 @@ static void bench(int m,int n,const std::vector<int>& modes) {
             mode==22 || mode==24 ? sm86_rows_v2_smem<5> : RM_SMEM; };
     auto run=[&](int mode,float* y) {
         auto f=func(mode);
-        f<<<grid,mode>=9 && mode<=11 ? 512:256,bytes(mode)>>>((mode==2 || mode==7 || mode==8 || mode==10 || mode==19) ? tile:w,s,K,n,x,xs,y,n,m);
+        f<<<grid,mode>=9 && mode<=11 ? 512:256,bytes(mode)>>>((mode==2 || mode==7 || mode==8 || mode==10 || mode==19 || (mode>=30 && mode<=33)) ? tile:w,s,K,n,x,xs,y,n,m);
     };
     CUDA_CHECK(cudaFuncSetAttribute(func(0),cudaFuncAttributeMaxDynamicSharedMemorySize,RM_SMEM));
     run(0,ref);
@@ -101,7 +111,7 @@ static void bench(int m,int n,const std::vector<int>& modes) {
     CUDA_CHECK(cudaEventCreate(&b));
     std::mt19937 gen(3090);
     auto order=modes;
-    std::vector<float> times[32];
+    std::vector<float> times[35];
     if (getenv("PROFILE")) {
         CUDA_CHECK(cudaProfilerStart());
         for (int mode:modes) run(mode,out);

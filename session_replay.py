@@ -1,5 +1,6 @@
 """Replay local token windows on one GPU. Never execute sampled calls or print conversation tokens."""
 import argparse
+from contextlib import nullcontext
 import ctypes as C
 import hashlib
 import json
@@ -14,7 +15,7 @@ from decode import Engine, require
 from sweep import config
 
 
-def measure(engine, prompt, cap, stops, fixed, scores, profile):
+def measure(engine, prompt, cap, stops, fixed, scores, profile, progress=None, head=None):
     engine.set_sampling(0.0, seed=13)
     driver = C.CDLL("libcuda.so.1")
     delays, output = [], []
@@ -37,6 +38,10 @@ def measure(engine, prompt, cap, stops, fixed, scores, profile):
             require(engine.logits_batched(slot), "need batched logits")
         require(first >= 0 and slot >= 0, "initial token")
         output.append(first)
+        if head:
+            head(0)
+        if progress:
+            progress(output, cached)
         while len(output) < cap and (fixed or output[-1] not in stops):
             if profile == "decode" and len(output) == 17:
                 require(driver.cuProfilerStart() == 0, "decode start")
@@ -45,6 +50,10 @@ def measure(engine, prompt, cap, stops, fixed, scores, profile):
             delays.append((perf_counter_ns() - before) / 1e6)
             require(len(rows) == 1 and len(rows[0]) == 1, "expected one greedy token")
             output.append(rows[0][0])
+            if head:
+                head(len(output) - 1)
+            if progress and len(output) % 12 == 0:
+                progress(output, cached)
             if scores:
                 top, val, lse = engine.logits_top(slot, 0)
                 require(len(top) == len(val) == 64, "missing candidates")
@@ -63,6 +72,35 @@ def measure(engine, prompt, cap, stops, fixed, scores, profile):
     return output, cached, score_bytes, timing
 
 
+def head_reader(engine, file, saving, rows):
+    read = engine.lib.sm86_last_row
+    read.argtypes = [C.c_void_p] * 4
+    mapping = np.empty(engine.vocab(), dtype=np.int32)
+    logits = np.empty(engine.vocab(), dtype=np.float32)
+    residual = np.empty(8192, dtype=np.float32)
+
+    def check(row):
+        if row >= rows:
+            return
+        size = read(engine.h, None if row else mapping.ctypes.data, logits.ctypes.data,
+                    residual.ctypes.data if row else None)
+        require(size == len(residual), "expected TP1 Q35")
+        if row == 0:
+            require(np.array_equal(np.sort(mapping), np.arange(len(mapping))), "invalid vocabulary permutation")
+        require(np.isfinite(logits).all() and np.ptp(logits) > 0, "invalid logits")
+        if row:
+            require(np.isfinite(residual).all() and np.ptp(residual) > 0, "invalid residual")
+        for name, data in (("logits", logits), ("residual", residual) if row else ("vocabulary", mapping)):
+            if saving:
+                file.write(data)
+            else:
+                ref = file.read(data.nbytes)
+                require(len(ref) == data.nbytes, "truncated head reference")
+                diff = np.count_nonzero(data.view(np.uint32) != np.frombuffer(ref, np.uint32))
+                require(not diff, f"{name} row {row} differs in {diff} words")
+    return check
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("trace", type=Path)
@@ -75,6 +113,7 @@ def main():
     p.add_argument("--pair", action="store_true", help="stock, candidate, candidate, stock within the same load")
     p.add_argument("--fixed", action="store_true")
     p.add_argument("--scores", action="store_true")
+    p.add_argument("--head", type=int, default=0, metavar="ROWS", help="audit full greedy rows per turn with AUDIT_HEAD=1")
     p.add_argument("--profile", choices=("decode", "prefill", "both"))
     p.add_argument("--profile-turn", type=int, default=0)
     args = p.parse_args()
@@ -84,6 +123,9 @@ def main():
     turns = args.turns or len(data["caps"])
     require(0 < turns <= len(data["caps"]) and args.blocks > 0, "invalid request")
     require(not args.record or args.arm == "native", "record with native engine")
+    if args.head:
+        require(args.head > 0 and (args.record or args.check) and not args.scores and not args.profile,
+                "head inspection needs a private reference and ordinary greedy decoding")
     if args.pair:
         require(args.arm not in ("native", "stock") and args.check and args.blocks == 1, "pair needs a candidate and reference")
     history = data.get("history")
@@ -114,8 +156,16 @@ def main():
                 key = hashlib.sha256(np.asarray(ids, dtype="<u4").tobytes()).hexdigest()
                 if gold:
                     require(gold[turn]["key"] == key and gold[turn]["fixed"] == args.fixed, f"turn {turn} different input")
-                output, cached, raw, timing = measure(engine, ids, cap, stops, args.fixed, args.scores,
-                                                      args.profile if turn == args.profile_turn else None)
+                saving = args.record and not block
+                headfile = Path(f"{args.check or args.record}.{turn}.head") if args.head else None
+                with (headfile.open("xb" if saving else "rb") if headfile else nullcontext()) as file:
+                    head = head_reader(engine, file, saving, args.head) if file else None
+                    output, cached, raw, timing = measure(engine, ids, cap, stops, args.fixed, args.scores,
+                                                          args.profile if turn == args.profile_turn else None, head=head)
+                    if file and not saving:
+                        require(not file.read(1), "unread head reference")
+                if args.head:
+                    timing.update(head_rows=min(len(output), args.head), vocabulary=engine.vocab())
                 require(0 <= cached <= len(ids) and (cached == 0 if not turn else history is not None or cached >= previous * .9),
                         f"cache turn {turn} previous={previous} hit={cached}")
                 row = dict(key=key, cached=cached, fixed=args.fixed, output=output)
