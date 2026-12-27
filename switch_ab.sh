@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-[[ $1 =~ ^(native|fast|batch)$ && $2 =~ ^(0|2)$ ]] || exit 2
+[[ $1 =~ ^(native|fast|batch)$ && $2 =~ ^(0|1|2)$ ]] || exit 2
+slots=${3:-2}
+[[ $slots =~ ^(2|8)$ ]] || exit 2
 profile=../../../broker-local/models/qwen4-35b-a3b-qengine.toml
 model=/app/models/bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207
 lib=/lab/libqflash_q35.so
@@ -15,7 +17,7 @@ extra_ports = [[18093, 9393]]
 stats_url = "http://127.0.0.1:18093/api/stats"
 gpu_indices = [1]
 max_context_tokens = 229376
-max_concurrency = 2
+max_concurrency = $slots
 idle_unload_seconds = -1
 resident_only = false
 kv_pool_reserve_fraction = 0.0
@@ -34,7 +36,7 @@ read_only = true
 
 [environment]
 FLASH_PAR = "tp"
-FLASH_MAX_SEQS = "2"
+FLASH_MAX_SEQS = "$slots"
 FLASH_DFLASH = "0"
 FLASH_MTP_K = "$2"
 FLASH_LOOKUP = "0"
