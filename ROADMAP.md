@@ -1,6 +1,6 @@
 # Research roadmap
 
-**Status — paused.** This document describes proposed work. [The project overview](README.md) summarizes completed measurements. The first test case is Qwen4-35B-A3B on QEngine 2.7.1.
+See [WORKLOG.md](WORKLOG.md) for current progress and the next action. This document defines priorities and acceptance criteria. [The project overview](README.md) summarizes completed measurements. The first test case is Qwen4-35B-A3B on QEngine 2.7.1.
 
 | Priority | Decision | Prerequisite |
 |---|---|---|

@@ -57,4 +57,4 @@ Fresh runs require separate QEngine sources and model weights. Exact replay of t
 | [results](results) | Recorded measurements grouped by workload and subsystem |
 | [docs](docs) and [archive](docs/archive) | Methods, case studies and earlier experiments including [QEngine 2.4.0](docs/archive/QENGINE-240.md) |
 
-Use [AGENTS.md](AGENTS.md) for task-specific reading paths. Local builds and private fixtures belong in the ignored `build/` directory.
+**Continuing work?** Read [AGENTS.md](AGENTS.md) and the latest [work log](WORKLOG.md#resume-here) first. Local builds and private fixtures belong in the ignored `build/` directory.
