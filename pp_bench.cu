@@ -1,0 +1,133 @@
+#include "flash/flash_kernels.cuh"
+#include <cuda_profiler_api.h>
+#include <algorithm>
+#include <numeric>
+#include <random>
+
+namespace flash {
+#define SM86_PP_BENCH
+#include "pp_attn.cuh"
+}
+using namespace flash;
+
+constexpr int Capacity = 65536, Rows = 512, Width = Capacity / 4;
+constexpr int Bytes = (Capacity + 1024) * NKV * HD;
+constexpr int Cols = NQ * (HD + 2);
+
+__global__ void pack_pp_k(const uint4* src, uint4* dst) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    const uint4 v = src[i];
+    dst[i] = make_uint4(__byte_perm(v.x,v.z,0x5140), __byte_perm(v.x,v.z,0x7362),
+                        __byte_perm(v.y,v.w,0x5140), __byte_perm(v.y,v.w,0x7362));
+}
+
+__global__ void fill_pp(float* q, uint8_t* k, uint8_t* v, float* ks, float* vs) {
+    const int i = threadIdx.x + blockIdx.x * blockDim.x;
+    unsigned x = (i * 239881u + 337u) * 0x9e3779b9u;
+    x = (x ^ (x >> 15)) * 0x85ebca6bu;
+    x = (x ^ (x >> 16)) * 0x97829735u;
+    if (i < Rows * (NQ + 4) * HD) q[i] = float(int(x & 16383u) - 8192) * .000244140625f;
+    if (i < Bytes / HD) {
+        ks[i] = float((x & 255u) + 1) * .000071f;
+        vs[i] = float(((x >> 8) & 255u) + 1) * .000066f;
+    }
+    k[i] = (x & 128u) | ((x >> 8) % 127u);
+    v[i] = ((x >> 16) & 128u) | ((x ^ (x >> 13)) % 127u);
+}
+
+template<class T> T* alloc_pp(int n) {
+    T* p;
+    CUDA_CHECK(cudaMalloc(&p, sizeof(T) * n));
+    CUDA_CHECK(cudaMemset(p, 0, sizeof(T) * n));
+    return p;
+}
+
+int main(int argc, char** argv) {
+    float* q = alloc_pp<float>(Rows * (NQ + 4) * HD);
+    auto* k = alloc_pp<uint8_t>(Bytes);
+    auto* v = alloc_pp<uint8_t>(Bytes);
+    float* ks = alloc_pp<float>(Bytes / HD);
+    float* vs = alloc_pp<float>(Bytes / HD);
+    int* pos = alloc_pp<int>(1);
+    int* base = alloc_pp<int>(Rows);
+    int* sel = alloc_pp<int>(Rows * Width);
+    int* count = alloc_pp<int>(Rows);
+    Xchg xq{};
+    xq.done = alloc_pp<unsigned>(1);
+    xq.seq = alloc_pp<unsigned>(1);
+    Plan plan;
+    plan.ngpu = 1;
+    plan.q1 = NQ;
+    plan.period = plan.own = 512;
+    AttnDst d{};
+    d.o[0] = alloc_pp<float>(Rows * Cols);
+    CUDA_CHECK(cudaFuncSetAttribute(k_qsa_rowp, cudaFuncAttributeMaxDynamicSharedMemorySize, int(QD_SMEM1)));
+    fill_pp<<<Bytes / 256, 256>>>(q, k, v, ks, vs);
+    auto* pk = alloc_pp<uint8_t>(Bytes);
+    pack_pp_k<<<Bytes / 16 / 256,256>>>((uint4*)k,(uint4*)pk);
+    std::mt19937 rng(3090);
+    int failures = 0;
+    cudaEvent_t a, b;
+    CUDA_CHECK(cudaEventCreate(&a));
+    CUDA_CHECK(cudaEventCreate(&b));
+    std::vector<int> modes{0};
+    for (int i = 1; i < argc; ++i) modes.push_back(atoi(argv[i]));
+    if (argc == 1) for (int i = 1; i <= 5; ++i) modes.push_back(i);
+    int times = getenv("REPS") ? atoi(getenv("REPS")) : 9;
+    for (int s : {0, 1517, 2037, 4097, 8192, 15360, 32768, 65024}) {
+        const int m = (s == 4097 || s == 1517) ? 511 : Rows;
+        std::vector<int> rb(m, 512), ids(Width * m), n(m), order;
+        std::vector<unsigned> got(Cols * m), ref(Cols * m);
+        for (int r = 0; r < m; ++r) {
+            const int visible = (s + r + 1) / 4;
+            n[r] = visible > 512 ? (s == 4097 ? 641 : 512 + (r % 19 == 0)) : -1;
+            if (n[r] < 0) continue;
+            if (!(r & 1) || order.empty()) {
+                order.resize(visible);
+                std::iota(order.begin(), order.end(), 0);
+                std::shuffle(order.begin(), order.end(), rng);
+            } else {
+                const int identical = s == 15360 ? 510 : s == 32768 ? 0 : 300;
+                std::shuffle(order.begin() + identical, order.end(), rng);
+            }
+            std::copy_n(order.begin(), n[r], ids.begin() + r * Width);
+            std::sort(ids.begin() + r * Width, ids.begin() + r * Width + n[r]);
+        }
+        CUDA_CHECK(cudaMemcpy(pos, &s, 4, cudaMemcpyHostToDevice));
+        CUDA_CHECK(cudaMemcpy(base, rb.data(), 4 * m, cudaMemcpyHostToDevice));
+        CUDA_CHECK(cudaMemcpy(sel, ids.data(), 4 * m * Width, cudaMemcpyHostToDevice));
+        CUDA_CHECK(cudaMemcpy(count, n.data(), 4 * m, cudaMemcpyHostToDevice));
+        for (int mode : modes) {
+            auto launch = [&] {
+                if (mode) sm86_pp_attention(mode, q, mode == 9 || mode == 10 || mode == 21 || mode == 22 ? pk : k, v, ks, vs, pos, d, plan, xq, sel, count, Width, m, base, nullptr);
+                else k_qsa_rowp<<<dim3(NKV, (m + 1) / 2), 128, QD_SMEM1>>>(q, k, v, ks, vs, pos, d, plan, xq, sel, count, Width, m, base, KvMap{}, false);
+            };
+            CUDA_CHECK(cudaMemset(d.o[0], mode ? 0xdd : 0x77, 4 * m * Cols));
+            launch();
+            CUDA_CHECK(cudaMemcpy(mode ? got.data() : ref.data(), d.o[0], 4 * m * Cols, cudaMemcpyDeviceToHost));
+            if (mode && got != ref) {
+                const int i = std::mismatch(got.begin(), got.end(), ref.begin()).first - got.begin();
+                printf("BAD mode=%d pos=%d row=%d head=%d col=%d actual=%08x ref=%08x\n",
+                        mode, s, i / Cols, (i / (HD + 2)) % NQ, i % (HD + 2), got[i], ref[i]);
+                failures++;
+                continue;
+            }
+            if (getenv("PROFILE") && s == 65024) CUDA_CHECK(cudaProfilerStart());
+            std::vector<float> us;
+            for (int r = -2; r < times; ++r) {
+                CUDA_CHECK(cudaEventRecord(a));
+                launch();
+                CUDA_CHECK(cudaEventRecord(b));
+                CUDA_CHECK(cudaEventSynchronize(b));
+                float ms;
+                CUDA_CHECK(cudaEventElapsedTime(&ms, a, b));
+                if (r >= 0) us.push_back(ms * 1000.f);
+            }
+            if (getenv("PROFILE") && s == 65024) CUDA_CHECK(cudaProfilerStop());
+            std::sort(us.begin(), us.end());
+            printf("PAIR,%d,%d,%d,%d,%.3f\n", s, m, mode, Cols * m, us[times / 2]);
+        }
+    }
+    CUDA_CHECK(cudaDeviceReset());
+    return failures != 0;
+}

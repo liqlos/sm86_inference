@@ -1,0 +1,11 @@
+{"arm": "stock", "batch": 1, "block": 0, "steps": 3, "warm": 5, "context": 0, "audit": 2, "nbytes": 132947400, "tensors": 3882, "tokens": "reference"}
+{"arm": "inp8+hu7+rt15+dn31+side15+att3+rec8+hd43+gu20+out22+mid13+sh6+idx4", "batch": 1, "block": 0, "steps": 3, "warm": 5, "context": 0, "audit": 2, "nbytes": 132947400, "tensors": 3882, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side15+att3+rec8+hd40+gu20+out22+mid13+sh6+idx4", "batch": 1, "block": 0, "steps": 3, "warm": 5, "context": 0, "audit": 2, "nbytes": 132947400, "tensors": 3882, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side15+att3+rec8+hd44+gu20+out22+mid13+sh6+idx4", "batch": 1, "block": 0, "steps": 3, "warm": 5, "context": 0, "audit": 2, "nbytes": 132947400, "tensors": 3882, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side15+att3+rec8+hd37+gu20+out22+mid13+sh6+idx4", "batch": 1, "block": 0, "steps": 3, "warm": 5, "context": 0, "audit": 2, "nbytes": 132947400, "tensors": 3882, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side15+att3+rec8+hd41+gu20+out22+mid13+sh6+idx4", "batch": 1, "block": 0, "steps": 3, "warm": 5, "context": 0, "audit": 2, "nbytes": 132947400, "tensors": 3882, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side15+att3+rec8+hd39+gu20+out22+mid13+sh6+idx4", "batch": 1, "block": 0, "steps": 3, "warm": 5, "context": 0, "audit": 2, "nbytes": 132947400, "tensors": 3882, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side15+att3+rec8+hd45+gu20+out22+mid13+sh6+idx4", "batch": 1, "block": 0, "steps": 3, "warm": 5, "context": 0, "audit": 2, "nbytes": 132947400, "tensors": 3882, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side15+att3+rec8+hd46+gu20+out22+mid13+sh6+idx4", "batch": 1, "block": 0, "steps": 3, "warm": 5, "context": 0, "audit": 2, "nbytes": 132947400, "tensors": 3882, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side15+att3+rec8+hd38+gu20+out22+mid13+sh6+idx4", "batch": 1, "block": 0, "steps": 3, "warm": 5, "context": 0, "audit": 2, "nbytes": 132947400, "tensors": 3882, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side15+att3+rec8+hd42+gu20+out22+mid13+sh6+idx4", "batch": 1, "block": 0, "steps": 3, "warm": 5, "context": 0, "audit": 2, "nbytes": 132947400, "tensors": 3882, "tokens": "equal"}

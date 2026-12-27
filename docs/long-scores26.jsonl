@@ -1,0 +1,4 @@
+{"case": "code64", "arm": "native", "variant": 0, "rows": 1023, "nbytes": 540144, "tokens": "equal", "scores": "reference"}
+{"case": "code64", "arm": "inp8+hu7+rt15+dn31+side15+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4+patt8+rows1+pgu8+pdn2+pjobs5", "variant": 0, "rows": 1023, "nbytes": 540144, "tokens": "equal", "scores": "equal"}
+{"case": "mix", "arm": "native", "variant": 0, "rows": 4218, "nbytes": 2227104, "tokens": "equal", "scores": "reference"}
+{"case": "mix", "arm": "inp8+hu2+rt15+dn17+side23+att4+rec8+out22+hd14+gu17+mid9+sh6+idx3+patt8+rows1+pgu8+pdn2+pjobs5", "variant": 0, "rows": 4218, "nbytes": 2227104, "tokens": "equal", "scores": "equal"}

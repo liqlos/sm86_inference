@@ -1,0 +1,10 @@
+{"arm": "inp8+hu7+rt15+dn15+side15+att3+rec8+hd18+gu7+out22+mid7+sh6", "batch": 1, "block": 0, "steps": 128, "warm": 5, "context": 65536, "ms_step": 5.39807, "tokens_s": 185.251, "tokens": "equal"}
+{"arm": "stock", "batch": 1, "block": 0, "steps": 128, "warm": 5, "context": 65536, "ms_step": 6.36262, "tokens_s": 157.168, "tokens": "equal"}
+{"arm": "idx5", "batch": 1, "block": 0, "steps": 128, "warm": 5, "context": 65536, "ms_step": 6.18433, "tokens_s": 161.699, "tokens": "equal"}
+{"arm": "idx1", "batch": 1, "block": 0, "steps": 128, "warm": 5, "context": 65536, "ms_step": 6.33795, "tokens_s": 157.78, "tokens": "equal"}
+{"arm": "scr2", "batch": 1, "block": 0, "steps": 128, "warm": 5, "context": 65536, "ms_step": 6.36704, "tokens_s": 157.059, "tokens": "equal"}
+{"arm": "scr1", "batch": 1, "block": 0, "steps": 128, "warm": 5, "context": 65536, "ms_step": 6.37377, "tokens_s": 156.893, "tokens": "equal"}
+{"arm": "scr6", "batch": 1, "block": 0, "steps": 128, "warm": 5, "context": 65536, "ms_step": 6.39181, "tokens_s": 156.45, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn15+side15+att3+rec8+hd18+gu7+out22+mid7+sh6+scr2+idx4", "batch": 1, "block": 0, "steps": 128, "warm": 5, "context": 65536, "ms_step": 5.20481, "tokens_s": 192.13, "tokens": "equal"}
+{"arm": "idx4", "batch": 1, "block": 0, "steps": 128, "warm": 5, "context": 65536, "ms_step": 6.1553, "tokens_s": 162.462, "tokens": "equal"}
+{"arm": "scr5", "batch": 1, "block": 0, "steps": 128, "warm": 5, "context": 65536, "ms_step": 6.37134, "tokens_s": 156.953, "tokens": "equal"}

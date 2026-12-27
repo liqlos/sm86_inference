@@ -1,0 +1,4 @@
+kernel,blocks,threads,regs,n,us,read_MB,write_MB,dram_pct,warps_pct,tensor_pct,issue_pct,waves,L2_hit_pct,cycles_s,warps_eligible,bank_conflicts,warp_instructions,global_load_sectors,L2_read_sectors,barrier_pct,lg_throttle_pct,long_scoreboard_pct,math_pipe_throttle_pct,mio_throttle_pct,not_selected_pct,short_scoreboard_pct,wait_pct
+sm86_dn<2>,128,256,86,12,31.98133,21.85973,0.32731,76.2725,25.83583,15.40083,22.4775,0.78,47.99667,1583399963.5075,0.2925,2.0,3415808.0,2654720.0,1307803.75,9.06,0.32,67.3,2.07,0.0,2.11,0.48,9.01
+"sm86_dn_shuffle<1, 0, 0, 2>",128,256,62,12,30.992,21.85934,0.10487,77.8825,25.82333,15.9025,26.71,0.39,48.775,1581692744.13333,0.35417,0.0,3822464.0,2633699.5,1327664.5,5.83,0.01,64.82,2.74,0.0,2.85,0.77,10.72
+"sm86_dn_shuffle<2, 1, 0, 2>",128,256,84,12,30.37333,21.85887,0.04958,79.28,25.79,16.14,25.19833,0.78,47.98583,1590062325.63333,0.33167,0.75,3541504.0,2633706.75,1309810.66667,5.63,0.02,66.49,2.64,0.0,2.57,0.78,10.63

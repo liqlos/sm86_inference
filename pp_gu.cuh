@@ -1,0 +1,119 @@
+#pragma once
+
+namespace flash {
+
+#include "pp_gate_stream.cuh"
+
+template<bool SharedTile, int Mode = 0>
+__global__ void __launch_bounds__(Mode >= 7 ? 512 : 256, 1) sm86_prefill_gu(const PfJob* __restrict__ jobs, const int* __restrict__ njobs,
+        const int* __restrict__ tl, const float* __restrict__ wl, const int8_t* __restrict__ xq,
+        const float2* __restrict__ xqs, __half* __restrict__ act) {
+    constexpr int xb = GQ_NST * GQ_TT * GQ_KS;
+    constexpr int sb = GQ_NST * GQ_TT * (GQ_KS / 64) * sizeof(float2);
+    extern __shared__ __align__(16) unsigned char mem[];
+    auto* xs = reinterpret_cast<int8_t (*)[GQ_TT][GQ_KS]>(mem);
+    auto* ss = reinterpret_cast<float2 (*)[GQ_TT][GQ_KS / 64]>(mem + xb);
+    auto* tile = reinterpret_cast<__half*>(mem + xb + sb);
+    const int nj = *njobs;
+    for (int jb = blockIdx.x; jb < nj; jb += gridDim.x) {
+        const int job = nj - 1 - jb;
+        PfJob pj = jobs[job];
+        const int off = pj.aoff;
+        pj.aoff = 0;
+        __half* dst = act + (size_t)off * GRP;
+        __half* tmp = SharedTile ? tile : dst;
+        if constexpr (Mode >= 4) {
+            if (job_s8<5>(pj.w.gq)) {
+                if constexpr (Mode >= 7)
+                    sm86_stream_job<8,Mode,true>(pj,tl,wl,xq,xqs,tmp,xs,ss,nullptr);
+                else {
+#pragma unroll 1
+                    for (int h = 0; h < 2; ++h)
+                        gu_q_job<64, 8, 1, false, true, 2>(pj, h, tl, wl, xq, xqs, tmp, xs, ss, 0);
+                }
+            } else {
+                auto go = [&]<int N>() {
+                    sm86_stream_job<N,Mode>(pj,tl,wl,xq,xqs,tmp,xs,ss,reinterpret_cast<uint4*>(tile));
+                };
+                if (pj.n <= 16) go.template operator()<2>();
+                else if (pj.n <= 32) go.template operator()<4>();
+                else if (pj.n <= 48) go.template operator()<6>();
+                else go.template operator()<8>();
+            }
+        } else {
+            if (job_s8<5>(pj.w.gq))
+                gu_q_any<64, 2, false, true, 2>(pj, 0, tl, wl, xq, xqs, tmp, xs, ss, 0);
+            else
+                gu_q_any<64, 2, false, true, 3>(pj, 0, tl, wl, xq, xqs, tmp, xs, ss, 0);
+        }
+        __syncthreads();
+        const int i = threadIdx.x & 7;
+        for (int r = threadIdx.x >> 3; r < pj.n; r += blockDim.x / 8) {
+            const unsigned mask = 255u << (threadIdx.x & 24);
+            const unsigned char* row = reinterpret_cast<const unsigned char*>(tmp + (size_t)r * GRP);
+            const uint4* src = reinterpret_cast<const uint4*>(row + 32 * i);
+            const uint4 p0 = src[0], p1 = src[1];
+            const uint32_t w[8] = {p0.x, p0.y, p0.z, p0.w, p1.x, p1.y, p1.z, p1.w};
+            float v[16];
+            float mx = 0.f;
+#pragma unroll
+            for (int e = 0; e < 8; ++e) {
+                const float2 f = __half22float2(*reinterpret_cast<const __half2*>(&w[e]));
+                v[2 * e] = f.x; v[2 * e + 1] = f.y;
+                mx = fmaxf(mx, fmaxf(fabsf(f.x), fabsf(f.y)));
+            }
+#pragma unroll
+            for (int o = 1; o < 8; o <<= 1) mx = fmaxf(mx, __shfl_xor_sync(mask, mx, o));
+            const float sc = q_scale(mx), inv = mx > 0.f ? __frcp_rn(sc) : 0.f;
+            uint32_t o4[4];
+#pragma unroll
+            for (int j = 0; j < 4; ++j) {
+                const int q0 = __float2int_rn(v[4 * j] * inv), q1 = __float2int_rn(v[4 * j + 2] * inv);
+                const int q2 = __float2int_rn(v[4 * j + 1] * inv), q3 = __float2int_rn(v[4 * j + 3] * inv);
+                o4[j] = (uint32_t)(q0 & 255) | ((uint32_t)(q1 & 255) << 8) |
+                        ((uint32_t)(q2 & 255) << 16) | ((uint32_t)(q3 & 255) << 24);
+            }
+            __syncwarp(mask);
+            unsigned char* out = reinterpret_cast<unsigned char*>(dst + (size_t)r * GRP);
+            *reinterpret_cast<uint4*>(out + 16 * i) = make_uint4(o4[0], o4[1], o4[2], o4[3]);
+            if (!i) {
+                const float sx = sc * kXhScale;
+                *reinterpret_cast<float2*>(out + GRP) = make_float2(sx, -kQMagic * sx);
+            }
+        }
+        __syncthreads();
+    }
+}
+
+inline void sm86_prefill_gate(int mode, int blocks, const PfJob* jobs, const int* count, const int* tl,
+        const float* wl, const int8_t* xq, const float2* xqs, __half* act, cudaStream_t st) {
+    constexpr size_t stages = (size_t)GQ_NST * GQ_TT * (GQ_KS + (GQ_KS / 64) * sizeof(float2));
+    auto run = [&]<int Mode>() {
+        constexpr size_t bytes = stages + (Mode == 6 || Mode == 9 ? 49152 : 16384);
+        static const bool configured = [] {
+            CUDA_CHECK(cudaFuncSetAttribute(sm86_prefill_gu<true,Mode>, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes));
+            return true;
+        }();
+        (void)configured;
+        sm86_prefill_gu<true,Mode><<<blocks, Mode >= 7 ? 512 : 256, bytes, st>>>(jobs, count, tl, wl, xq, xqs, act);
+    };
+    if (mode == 4) run.template operator()<4>();
+    else if (mode == 5) run.template operator()<5>();
+    else if (mode == 6) run.template operator()<6>();
+    else if (mode == 7) run.template operator()<7>();
+    else if (mode == 8) run.template operator()<8>();
+    else if (mode == 9) run.template operator()<9>();
+    else if (mode == 1) {
+        constexpr size_t bytes = stages + (size_t)GQ_TT * GRP * sizeof(__half);
+        static const bool configured = [] {
+            CUDA_CHECK(cudaFuncSetAttribute(sm86_prefill_gu<true>, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes));
+            return true;
+        }();
+        (void)configured;
+        sm86_prefill_gu<true><<<blocks, 256, bytes, st>>>(jobs, count, tl, wl, xq, xqs, act);
+    } else {
+        sm86_prefill_gu<false><<<blocks, 256, stages, st>>>(jobs, count, tl, wl, xq, xqs, act);
+    }
+}
+
+}

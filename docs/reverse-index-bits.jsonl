@@ -1,0 +1,6 @@
+{"arm": "stock", "batch": 1, "block": 0, "steps": 3, "warm": 4, "context": 8192, "audit": 2, "nbytes": 133223880, "tensors": 3882, "tokens": "reference"}
+{"arm": "inp8+hu7+rt15+dn31+side47+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4", "batch": 1, "block": 0, "steps": 3, "warm": 4, "context": 8192, "audit": 2, "nbytes": 133223880, "tensors": 3882, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side15+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4", "batch": 1, "block": 0, "steps": 3, "warm": 4, "context": 8192, "audit": 2, "nbytes": 133223880, "tensors": 3882, "tokens": "equal"}
+{"arm": "stock", "batch": 6, "block": 0, "steps": 3, "warm": 4, "context": 8192, "audit": 2, "nbytes": 829213680, "tensors": 3882, "tokens": "reference"}
+{"arm": "inp8+hu7+rt15+dn31+side47+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4", "batch": 6, "block": 0, "steps": 3, "warm": 4, "context": 8192, "audit": 2, "nbytes": 829213680, "tensors": 3882, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side15+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4", "batch": 6, "block": 0, "steps": 3, "warm": 4, "context": 8192, "audit": 2, "nbytes": 829213680, "tensors": 3882, "tokens": "equal"}

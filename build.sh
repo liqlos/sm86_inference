@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+export PATH=/usr/local/cuda/bin:$PATH
+rev=97511fd0a0f538eab49bba056e26921c239b5458
+repo=${QENGINE_ROOT:-../..}
+build=build
+flags=()
+if [[ ${1:-} == idle ]]; then
+    build=build/idle
+    flags+=(-DCMAKE_CUDA_FLAGS=-DQE_IDLE_PROBE)
+fi
+mkdir -p "$build/engine"
+git -C "$repo" archive "$rev" CMakeLists.txt LICENSE VERSION src server | tar -x -C "$build/engine"
+patch -p0 -d "$build/engine" --batch --fuzz=0 < engine.patch
+cat >>"$build/engine/CMakeLists.txt" <<EOF
+
+target_sources(qflash_q35 PRIVATE "$PWD/down.cu" "$PWD/w8.cu" "$PWD/gu.cu" "$PWD/hc.cu" "$PWD/idx.cu" "$PWD/gdn.cu")
+target_include_directories(qflash_q35 PRIVATE "$PWD")
+EOF
+cmake -G Ninja -S "$build/engine" -B "$build" -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_CUDA_ARCHITECTURES=86 -DQE_Q35_COMPACT_PENDING=ON -DQE_GIT_HASH="${rev:0:12}-sm86" "${flags[@]}"
+cmake --build "$build" --target qflash_q35 -j "${JOBS:-6}"

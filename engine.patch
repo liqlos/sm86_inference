@@ -1,0 +1,734 @@
+--- src/flash/flash.cu
++++ src/flash/flash.cu
+@@ -20,4 +20,6 @@
+ #include "flash_kernels.cuh"
+ #include "flash_pfq.cuh"
++#include "pp_gu.cuh"
++#include "pp_gate_tile.cuh"
+ #include "../kernels/watchdog.cuh"
+ #include "../gpu_diag.h"
+@@ -523,5 +525,21 @@
+ }
+ // W8 GEMV over any row count (<= 64 rows per call)
++#include "lab.cuh"
++#include "pp_rows.cuh"
++#include "pp_down.cuh"
++#include "pp_jobs.cuh"
++#include "pp_hcd.cuh"
++#include "pp_verify.cuh"
++#include "pp_attn.cuh"
++#include "pp_idx.cuh"
+ static void gemv_w8_rows(const W8& w, const bf16* x, int ldx, float* y, int ldy, int m, cudaStream_t st) {
++    if (measuring) {
++        const int mode = w.k == H ? arm.dense_in : ((arm.dense_out == 8 || arm.dense_out >= 18) && !gdn_packed ? 0 : arm.dense_out);
++        CHECK(ldy == w.n, "sm86 unexpected output stride");
++        if (mode) sm86_w8(mode, w, x, ldx, y, ldy, m, st);
++        else gemv_w8(w, x, ldx, y, ldy, m, st);
++        if (w.n != 12288) observe("w8", y, m * w.n, st);
++        return;
++    }
+     if (g_rows_min > 0 && m >= g_rows_min) {
+         if (g_rows_gemm && w.n % 16 == 0 && w.n >= 256 && w.k % 128 == 0 && ldx % 8 == 0) {
+@@ -639,4 +657,21 @@
+     }
+     if (ta == 4 && rq_mb && !rm_off_) {
++        if (arm.rows == 1 || arm.rows == 3) {
++            static const bool set = [] {
++                CUDA_CHECK(cudaFuncSetAttribute(sm86_rows_qm<2048>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)RM_SMEM));
++                CUDA_CHECK(cudaFuncSetAttribute(sm86_rows_qm<4096>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)RM_SMEM));
++                CUDA_CHECK(cudaFuncSetAttribute((sm86_rows_qm<4096, 1>), cudaFuncAttributeMaxDynamicSharedMemorySize, (int)RM_SMEM));
++                return true;
++            }();
++            (void)set;
++        }
++        if (arm.rows && sm86_rows_launch(arm.rows, w.q, w.s, w.k, w.n, xq, xs, y, ldy, m, st)) {
++            if (arm.ptest) {
++                float* ref = sm86_buffer<float>((size_t)m * ldy, st);
++                k_rows_qm<0, 2><<<grid, 256, RM_SMEM, st>>>(w.q, w.s, w.k, w.n, xq, xs, ref, ldy, m);
++                sm86_match(y, ref, ldy, w.n, m, st, 0);
++            }
++            return;
++        }
+         k_rows_qm<0, 2><<<grid, 256, RM_SMEM, st>>>(w.q, w.s, w.k, w.n, xq, xs, y, ldy, m);
+     } else if (ta == 4) k_rows_qt<4><<<grid, 256, rq_smem<4>(), st>>>(w.q, w.s, w.k, w.n, xq, xs, y, ldy, m);
+@@ -7148,4 +7183,10 @@
+ }
+ 
++#include "hcd.cuh"
++#include "hcu.cuh"
++#include "route.cuh"
++
++#include "route_fast.cuh"
++#include "route_sm.cuh"
+ void Worker::hc_read(const HcW& w, int m, bool inject) {
+     static const bool fuse = env_int("FLASH_HCW", 0);  // measured slower (extra y loads in k_hcd)
+@@ -7235,4 +7276,32 @@
+                 return;
+             }
++            const bool overlap = measuring && arm.hd >= 11 && (arm.hd <= 20 || arm.hd >= 25);
++            const bool ready = overlap && residual_ready && yp;
++            const bool band = overlap && arm.hd >= 37 && m == 1;
++            residual_ready = false;
++            const bool last = measuring && arm.hd >= 8 && arm.hd <= 10;
++            const bool hc_pack = last || (measuring && ((arm.hd >= 3 && arm.hd <= 6) || (arm.hd >= 21 && arm.hd <= 24)));
++            if (overlap) {
++                CHECK(!sfa.w && !fz_pend_, "sm86 overlapping HC requires unsteered input");
++                CUDA_CHECK(cudaEventRecord(pfe0_, st_));
++                CUDA_CHECK(cudaStreamWaitEvent(pfs_, pfe0_, 0));
++                if (ready) std::swap(other_r, R_);
++                sm86_shadow_norm(R_, m, ready ? nullptr : yp, inj_, rinv_pf_, other_r, pfs_);
++                CUDA_CHECK(cudaEventRecord(pfe1_, pfs_));
++            }
++            if (ready) {
++                sm86_hc_ready(w, hcp_, m, st_);
++            } else if (hc_pack) {
++                CHECK(!sfa.w && !fz_pend_, "sm86 packed HC requires unsteered input");
++                sm86_hc_start(arm.hd, w, R_, hcp_, m, yp, inj_, rinv_pf_, hh_pf_, inject ? inj_ : nullptr, st_);
++            } else if (band) {
++                sm86_band_launch(arm.hd, w, R_, arm.audit ? hcp_ : nullptr, yp, inj_, st_);
++            } else if (measuring && arm.hd >= 13) {
++                sm86_hcd_stage_launch(arm.hd, w, R_, hcp_, m, yp, inj_, st_);
++            } else if (measuring && (arm.hd == 7 || arm.hd == 12)) {
++                NT_LAUNCH(m, k_hcd_x, dim3(HC * HCD_GPS / HCD_GPW, (HCD_ROWS / 16 + HCDX_TW - 1) / HCDX_TW), 32 * HCDX_TW, w.fd.q, w.fd.s, R_, hcp_, m, yp, inj_);
++            } else if (measuring && arm.hd && !overlap)
++                sm86_hcd(arm.hd, w, R_, hcp_, m, yp, inj_, st_);
++            else
+             if (hcx > 0 && m >= hcx)
+                 NT_LAUNCH(m, k_hcd_x, dim3(HC * HCD_GPS / HCD_GPW, (HCD_ROWS / 16 + HCDX_TW - 1) / HCDX_TW), 32 * HCDX_TW, w.fd.q, w.fd.s, R_, hcp_, m, yp, inj_);
+@@ -7242,5 +7311,10 @@
+             } else
+             NT_LAUNCH(m, k_hcd_s, dim3(HCD_ROWS / 16, HC * HCD_GPS / HCD_GPW / 4), 128, w.fd.q, w.fd.s, R_, hcp_, m, yp, inj_);
+-            const bool l2u = (hcl2_ & 2) && !pf_ && m <= 8;  // measured at m = 4 (MTP k = 3) only
++            if (overlap) {
++                CUDA_CHECK(cudaStreamWaitEvent(st_, pfe1_, 0));
++                if (yp && !ready) std::swap(other_r, R_);
++            }
++            observe("hcd", hcp_, m * HC * HCD_NP * HCD_ROWS, st_);
++            const bool l2u = (hcl2_ & 2) && !pf_ && m <= 8 && !(measuring && ((arm.pf & 4) || arm.mid >= 3));  // measured at m = 4 (MTP k = 3) only
+             if (l2u) {  // HC up weights into L2 while the (latency-bound) mid kernel runs
+                 CUDA_CHECK(cudaEventRecord(pfe0_, st_));
+@@ -7249,4 +7323,11 @@
+                 CUDA_CHECK(cudaEventRecord(pfe1_, pfs_));
+             }
++            if (band)
++                sm86_band_up(arm.hd, w, R_, x_, xh_, const_cast<float*>(yp), rinv_pf_, st_,
++                             pack_input ? packed_device : nullptr, tpf_p_, tpf_b_, inject ? inj_ : nullptr, arm.audit ? hh_pf_ : nullptr);
++            else
++            if (overlap || (hc_pack && !last))
++                sm86_hc_end(arm.hd, arm.hu, arm.mid, w.uq, hcp_, rinv_pf_, hh_pf_, inject ? inj_ : nullptr, m, st_);
++            else if (!last)
+             k_hc_mid_dec<<<m, 512, 0, st_>>>(hcp_, R_, hh_pf_, rinv_pf_, inject ? inj_ : nullptr, yp, inj_, sfa);
+             if (fz_pend_) k_fz_clear<<<m, 128, 0, st_>>>(fz_);  // [q35-fzar]
+@@ -7255,6 +7336,28 @@
+             ypend_ = false;
+             KCHK("k_hcd_s");
++            observe("R", R_, m * RW, st_);
++            observe("hh", hh_pf_, m * LOWRANK, st_);
++            observe("rinv", rinv_pf_, m * HC, st_);
++            if (inject) observe("inj", inj_, m * HC, st_);
++            if (measuring && warm_mode) {
++                CUDA_CHECK(cudaEventRecord(pfe0_, st_));
++                CUDA_CHECK(cudaStreamWaitEvent(pfs_, pfe0_, 0));
++                if (!(arm.pf & 512)) sm86_fetch<<<64, 256, 0, pfs_>>>(warm, warm_mode);
++            }
++            if (!band && measuring && arm.hu)
++                sm86_hcu(arm.hu, w, R_, x_, xh_, m, const_cast<float*>(yp), hh_pf_, rinv_pf_, st_,
++                          pack_input ? packed_device : nullptr, tpf_p_, tpf_b_);
++            else if (!band)
+             NT_LAUNCH(m, k_hcu, (HCU_TILES + 7) / 8, 256, w.uq, w.us, hu_, hss_, R_, w.norm, nullptr, x_, xh_, m,
+                       const_cast<float*>(yp), hh_pf_, rinv_pf_, tpf_p_, tpf_b_);  // y consumed: cleared for the next all-reduce
++            if (measuring && warm_mode) {
++                if (arm.pf & 512) sm86_fetch<<<64, 256, 0, pfs_>>>(warm, warm_mode);
++                CUDA_CHECK(cudaEventRecord(pfe1_, pfs_));
++                CUDA_CHECK(cudaStreamWaitEvent(st_, pfe1_, 0));
++                warm_mode = 0;
++            }
++            observe("x", x_, m * H, st_);
++            observe("xh", xh_, m * H, st_);
++            observe("y", yp, m * H, st_);
+             tpf_p_ = nullptr; tpf_b_ = 0;
+             KCHK("k_hcu");
+@@ -7889,5 +7992,20 @@
+                     }
+                     if (use) {
+-                        k_idx_sel1s<<<mr, 1024, kCap * 2, st_>>>(iscore_, pp, p_, lbmax, xi, isel_, insel_, kCap);
++                        const int cap = arm.pidx ? std::min(lbmax, kCap) : kCap;
++                        if (arm.pidx >= 3 && lbmax <= 32768)
++                            sm86_choose(arm.pidx + 3, mr, iscore_, lbmax, pp, isel_, insel_, xi.seq, st_);
++                        else if (arm.pidx != 2 || !sm86_pp_idx_launch(iscore_, pp, p_, lbmax, xi, isel_, insel_, cap, mr, st_))
++                            k_idx_sel1s<<<mr, 1024, cap * 2, st_>>>(iscore_, pp, p_, lbmax, xi, isel_, insel_, cap);
++                        if (arm.pidx && arm.ptest) {
++                            int* ref = sm86_buffer<int>(mr * lbmax + mr + 2, st_);
++                            int* counts = ref + mr * lbmax;
++                            Xchg qc = xi;
++                            qc.seq = reinterpret_cast<unsigned*>(counts + mr);
++                            qc.done = qc.seq + 1;
++                            CUDA_CHECK(cudaMemsetAsync(qc.seq, 0, 8, st_));
++                            k_idx_sel1s<<<mr, 1024, kCap * 2, st_>>>(iscore_, pp, p_, lbmax, qc, ref, counts, kCap);
++                            sm86_equal_idx<<<mr, 256, 0, st_>>>(isel_, insel_, ref, counts, lbmax);
++                            CUDA_CHECK(cudaFreeAsync(ref, st_));
++                        }
+                         KCHK("k_idx_sel1s");
+                     } else {
+@@ -8090,4 +8208,20 @@
+                             rowp_attr_ = true;
+                         }
++                        if (arm.patt && p_.ngpu == 1 && !kvmap(L).pt && lbmax <= 32768) {
++                            sm86_pp_attention(arm.patt, qb, L.kc, L.vc, L.ks, L.vs, pp, d, p_, xq, sel_on_ ? isel_ : nullptr,
++                                              insel_, lbmax, mr, rbcur_, st_);
++                            if (arm.ptest) {
++                                constexpr int cols = NQ * (HD + 2);
++                                AttnDst ref{};
++                                ref.o[0] = sm86_buffer<float>(mr * cols + 2, st_);
++                                Xchg qc = xq;
++                                qc.seq = reinterpret_cast<unsigned*>(ref.o[0] + mr * cols);
++                                qc.done = qc.seq + 1;
++                                CUDA_CHECK(cudaMemsetAsync(qc.seq, 0, 8, st_));
++                                k_qsa_rowp<<<dim3(NKV, (mr + 1) / 2), 128, QD_SMEM1, st_>>>(qb, L.kc, L.vc, L.ks, L.vs, pp, ref, p_, qc, sel_on_ ? isel_ : nullptr,
++                                                                                           insel_, lbmax, mr, rbcur_, kvmap(L), q16);
++                                sm86_match(d.o[0], ref.o[0], cols, cols, mr, st_, 3);
++                            }
++                        } else
+                         k_qsa_rowp<<<dim3(NKV, (mr + 1) / 2), 128, QD_SMEM1, st_>>>(qb, L.kc, L.vc, L.ks, L.vs, pp, d, p_, xq, sel_on_ ? isel_ : nullptr,
+                                                                                    insel_, lbmax, mr, rbcur_, kvmap(L), q16);
+@@ -8679,4 +8813,9 @@
+             if (msync & 4) CUDA_CHECK(cudaStreamSynchronize(cst_));
+         }
++        const int jobs_mode = arm.pjobs && slot && p_.ngpu == 1 && L.wf == 5 && L.shr && L.ndev >= NE*NGRP ? arm.pjobs : 0;
++        const bool scatter = jobs_mode == 1 || jobs_mode == 5;
++        if (scatter)
++            pp_jobs_pf(m, L.gmap, L.groups, ctab(L), L.ndev, gsel_, gw_, gsh_, pfjobs_, pftl_, pfwl_, njobs_, pfinv_, st_);
++        else
+         k_jobs_pf<<<1, NE, 0, st_>>>(m, L.gmap, L.groups, pf_ && pfs_use_ && &L != &mtp_ ? stab(L) : ctab(L), L.ndev, gsel_, gw_, gsh_,
+                                      pfjobs_, pftl_, pfwl_, njobs_, slot || win ? pfinv_ : nullptr);
+@@ -8690,4 +8829,6 @@
+         if (jobchk) { if (!jobchk_) { CUDA_CHECK(cudaHostAlloc((void**)&jobchk_, 32, cudaHostAllocMapped)); memset(jobchk_, 0, 32); }
+                       k_jobchk<<<1, 1, 0, st_>>>(njobs_, mj, maxjob_pf_, 1, m, jobchk_); }
++        bool fused = false;
++        __half* ref_gu = nullptr;
+         // W4A8 gate_up (prefill-r3): the part's XH rows are quantized in place (each row's XQ bytes + scales fit its
+         // 2H bytes; the rows are dead after this MoE, the next layer's input is gathered into them later)
+@@ -8718,6 +8859,13 @@
+             lend_use(pfact_, (size_t)m * (TOPK + 1) * NGRP * GRP * 2, "MoE activations (pfact_)");
+ #ifdef QE_Q35
++            fused = arm.pgu && L.wf == 5 && L.shr && p_.ngpu == 1 && (slot || win) && !g128 && gu_wt2;
++            if (fused && arm.ptest) {
++                ref_gu = sm86_buffer<__half>(pfact_bytes_ / sizeof(__half), st_);
++                k_moe_gu_q<64, 2, false, kGuL128, 5><<<mj, 256, 0, st_>>>(pfjobs_, njobs_, pftl_, pfwl_, xq, xqs, ref_gu);
++            }
+             auto gu_wf = [&]<int WF>() {  // [q35-nf4] NF4 routed experts + INT8 shared-expert records; [q35-int6] INT6 (WF 4); [q35-kf] kf (WF 5)
+                 if (g128) k_moe_gu_q<128, 1, false, kGuL128, WF><<<2 * mj, 256, 0, st_>>>(pfjobs_, njobs_, pftl_, pfwl_, xq, xqs, pfact_);
++                else if (fused && arm.pgu == 3) sm86_prefill_gate_tile(arm.pgu, 2 * mj, pfjobs_, njobs_, pftl_, pfwl_, xq, xqs, pfact_, st_);
++                else if (fused) sm86_prefill_gate(arm.pgu, mj, pfjobs_, njobs_, pftl_, pfwl_, xq, xqs, pfact_, st_);
+                 else if (gu_wt2) k_moe_gu_q<64, 2, false, kGuL128, WF><<<mj, 256, 0, st_>>>(pfjobs_, njobs_, pftl_, pfwl_, xq, xqs, pfact_);
+                 else k_moe_gu_q<64, 1, false, kGuL128, WF><<<2 * mj, 256, 0, st_>>>(pfjobs_, njobs_, pftl_, pfwl_, xq, xqs, pfact_);
+@@ -8774,4 +8922,10 @@
+                 }
+                 const int nact = m * (TOPK + 1) * maxloc_;  // bound of the act rows of this part
++                if (ref_gu) {
++                    k_act_to_q<<<(nact * 8 + 255) / 256, 256, 0, st_>>>(ref_gu, nact);
++                    if (arm.pgu == 3) k_act_to_q<<<(nact * 8 + 255) / 256, 256, 0, st_>>>(pfact_, nact);
++                    sm86_match(pfact_, ref_gu, GRP / 2, (GRP + 8) / 4, nact, st_, 1, pfjobs_, njobs_);
++                }
++                if (!fused || (arm.pgu == 3 && !ref_gu))
+                 k_act_to_q<<<(nact * 8 + 255) / 256, 256, 0, st_>>>(pfact_, nact);
+             }
+@@ -8795,4 +8949,14 @@
+                 }
+                 if (L.wf == 4) k_moe_dn_q2<2, 4><<<mj, 256, 0, st_>>>(pfjobs_, njobs_, pfact_, sb);
++                else if (L.wf == 5 && arm.pdn && p_.ngpu == 1) {
++                    pp_down(arm.pdn, mj, pfjobs_, njobs_, pfact_, sb, st_);
++                    if (arm.ptest) {
++                        const int rows = m * (TOPK + 1);
++                        __half* ref = sm86_buffer<__half>(rows * H, st_);
++                        k_moe_dn_q2<2, 5><<<mj, 256, 0, st_>>>(pfjobs_, njobs_, pfact_, SlotBuf{ref, rows, nullptr});
++                        sm86_equal_slots<<<rows, 256, 0, st_>>>(sb, ref);
++                        CUDA_CHECK(cudaFreeAsync(ref, st_));
++                    }
++                }
+                 else if (L.wf == 5) k_moe_dn_q2<2, 5><<<mj, 256, 0, st_>>>(pfjobs_, njobs_, pfact_, sb);  // [q35-kf]
+                 else k_moe_dn_q2<2, 1><<<mj, 256, 0, st_>>>(pfjobs_, njobs_, pfact_, sb);
+@@ -8804,6 +8968,27 @@
+             else if (dpk) k_moe_dn_q<2, true, 3><<<dim3(H / 16 / 8, mj), 128, 0, st_>>>(pfjobs_, njobs_, pfact_, sb);
+             else k_moe_dn_q<2, false><<<dim3(H / 16 / 8, mj), 128, 0, st_>>>(pfjobs_, njobs_, pfact_, sb);
++            if (jobs_mode >= 2) {
++                auto run_sum = [&]<int Cache>() { pp_moe_sum<Cache><<<m, H / 8, 0, st_>>>(sb, pfinv_, m * TOPK, part_); };
++                if (jobs_mode == 3) run_sum.template operator()<1>();
++                else if (jobs_mode == 4) run_sum.template operator()<2>();
++                else run_sum.template operator()<0>();
++            } else
+             if (w1) k_moe_sum_w<<<m, H / 8, 0, st_>>>(sb, slcut_, nwin, pfinv_, m * TOPK, L.gmap, part_);
+             else k_moe_sum<<<m, H / 8, 0, st_>>>(sb, pfinv_, m * TOPK, L.gmap, part_);
++            if (jobs_mode && arm.ptest) {
++                if (scatter) {
++                    k_jobs_pf<<<1, NE, 0, st_>>>(m, L.gmap, L.groups, ctab(L), L.ndev, gsel_, gw_, gsh_,
++                                                 pfjobs_, pftl_, pfwl_, njobs_, pfinv_);
++                    const auto* xq = reinterpret_cast<const int8_t*>(xh_);
++                    const auto* xqs = reinterpret_cast<const float2*>(xq + H);
++                    k_moe_gu_q<64, 2, false, kGuL128, 5><<<mj, 256, 0, st_>>>(pfjobs_, njobs_, pftl_, pfwl_, xq, xqs, pfact_);
++                    const int nr = m * (TOPK + 1) * maxloc_;
++                    k_act_to_q<<<(nr * 8 + 255) / 256, 256, 0, st_>>>(pfact_, nr);
++                    k_moe_dn_q2<2, 5><<<mj, 256, 0, st_>>>(pfjobs_, njobs_, pfact_, sb);
++                }
++                float* ref = sm86_buffer<float>(m * H, st_);
++                k_moe_sum<<<m, H / 8, 0, st_>>>(sb, pfinv_, m * TOPK, L.gmap, ref);
++                sm86_match(part_, ref, H, H, m, st_, 4);
++            }
+             }
+         } else {
+@@ -8841,8 +9026,40 @@
+     if (L.router8.q && m <= 8 && (rv == 0 || rv == 5)) {  // router v5: GEMV + top-10 + jobs in one kernel
+         sel_ok = true;
++        if (measuring && arm.gu) {
++            CHECK(L.wf == 5 && L.shr && p_.ngpu == 1, "sm86 gate expects KF4 with INT8 shared");
++            for (int i = 0; i < NGRP; ++i) CHECK(L.sh8[i], "sm86 missing shared group");
++            if (arm.gu >= 3) {
++                CUDA_CHECK(cudaEventRecord(pfe0_, st_));
++                CUDA_CHECK(cudaStreamWaitEvent(pfs_, pfe0_, 0));
++                if (arm.gu < 7) {
++                    sm86_shared_gate(arm.sh, L.sh8, L.gmap, xh_, m, pfs_);
++                    CUDA_CHECK(cudaEventRecord(pfe1_, pfs_));
++                }
++            }
++        }
++        if (measuring && arm.route >= 10) {
++            CHECK(L.wf == 5 && L.shr && p_.ngpu == 1 && arm.hu, "sm86 fast router requires KF4 and HCU pack");
++            for (int g = 0; g < NGRP; ++g) CHECK(L.sh8[g], "sm86 shared group missing");
++        }
++        if (measuring && arm.route)
++            (arm.route >= 10 ? sm86_route_regs : arm.route >= 7 ? sm86_route_sm : arm.route >= 5 ? sm86_route_fast : sm86_route)(arm.route, L.router8.q, L.router8.s, x_, m, rfpart_, rfcnt_, rlog_, gsel_, gw_,
++                       gsh_, L.stats, L.gmap, L.groups, ctab(L), L.ndev, jobs_, jw_, njobs_, coldcnt_, st_);
++        else
+         k_route_f<<<dim3((RF_TILES + 3) / 4, RF_SPLIT), 512, 0, st_>>>(L.router8.q, L.router8.s, x_, m, rfpart_, rfcnt_, rlog_, gsel_, gw_,
+                                                      gsh_, L.stats, L.gmap, L.groups, ctab(L), L.ndev, jobs_, jw_, njobs_,
+                                                      coldcnt_);
+         KCHK("k_route_f");
++        if (measuring && arm.gu >= 7) {
++            sm86_shared_gate(arm.sh, L.sh8, L.gmap, xh_, m, pfs_);
++            CUDA_CHECK(cudaEventRecord(pfe1_, pfs_));
++        }
++        if (measuring && arm.gu >= 3) CUDA_CHECK(cudaStreamWaitEvent(st_, pfe1_, 0));
++        observe("logits", rlog_, m * RROWS, st_);
++        observe("selected", gsel_, m * TOPK, st_);
++        observe("coeff", gw_, m * TOPK, st_);
++        observe("shared", gsh_, m, st_);
++        observe("count", njobs_, 1, st_);
++        observe("counter", rfcnt_, 1, st_);
++        observe_jobs(jobs_, njobs_, jw_, nullptr, m, st_);
+     } else {
+     int RS = 4;  // router K split (33 row tiles alone would leave most SMs idle)
+@@ -8910,9 +9127,14 @@
+         // would silently leave the rows above the 32nd at the previous layer, so refuse it instead
+         CHECK(nt <= 4, "FLASH_MOE_G=0 / FLASH_ROUTE=2 MoE paths handle at most 32 rows (m = %d); keep grouped routing", m);
+-        if (nt == 1) k_moe_gu<1, WF><<<dim3(2 * GRP / 16, maxj), 128, 0, st_>>>(jobs_, njobs_, jw_, xh_, acth_, m);
++        if (measuring && arm.gu) {
++            CHECK(sel_ok && WF == 5 && nt == 1, "sm86 gate expects fused router and one tile");
++            CHECK(arm.layout != 5 || m == 1, "single row only");
++            sm86_gate_up(arm.layout, arm.gu >= 7 ? arm.gu - 4 : arm.gu, maxj, jobs_, njobs_, jw_, xh_, acth_, m, st_);
++        } else if (nt == 1) k_moe_gu<1, WF><<<dim3(2 * GRP / 16, maxj), 128, 0, st_>>>(jobs_, njobs_, jw_, xh_, acth_, m);
+         else if (nt == 2) k_moe_gu<2, WF><<<dim3(2 * GRP / 16, maxj), 128, 0, st_>>>(jobs_, njobs_, jw_, xh_, acth_, m);
+         else if (nt == 3) k_moe_gu<3, WF><<<dim3(2 * GRP / 16, maxj), 128, 0, st_>>>(jobs_, njobs_, jw_, xh_, acth_, m);
+         else k_moe_gu<4, WF><<<dim3(2 * GRP / 16, maxj), 128, 0, st_>>>(jobs_, njobs_, jw_, xh_, acth_, m);
+         KCHK("k_moe_gu");
++        observe_jobs(jobs_, njobs_, jw_, acth_, m, st_);
+         if (dn_fx_) {
+             if (nt == 1) k_moe_dn<1, true, false, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);
+@@ -8923,5 +9145,26 @@
+             k_moe_dn<1, false, true, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m, fz_);
+         } else {
+-            if (nt == 1) k_moe_dn<1, false, false, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);
++            if (nt == 1) {
++                static const int mode = env_int("SM86_DOWN", 0);
++                const int dn = WF == 5 && p_.ngpu == 1 && !pf_ && &L != &mtp_ ? (measuring ? arm.dn : mode) : 0;
++                if (dn <= 0)
++                    k_moe_dn<1, false, false, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);
++                if (dn >= 5) {
++                    CHECK(L.shr && m <= 8, "sm86 down requires a shared expert");
++                    for (int i = 0; i < NGRP; ++i) CHECK(L.sh8[i], "sm86 down requires all shared groups");
++                }
++                if (measuring && ((arm.pf >> 7) & 3) && (dn == 15 || dn == 17) && !arm.layout)
++                    sm86_dn_warm((arm.pf >> 7) & 3, dn, jobs_, njobs_, acth_, part_, m, st_, dn_next);
++                else
++                if (measuring && arm.layout)
++                    sm86_compact_down(arm.layout, dn, jobs_, njobs_, acth_, part_, m, st_);
++                else if (dn >= 21 && dn <= 24) {
++                    CHECK(other_r && hc_pack_address, "sm86 fused down requires shadow state");
++                    sm86_down_commit(dn, jobs_, njobs_, acth_, part_, m, st_, {R_, inj_, other_r, hc_pack_address});
++                    residual_ready = true;
++                } else if (dn != 0)
++                    sm86_down(dn, jobs_, njobs_, acth_, part_, m, st_);
++                observe("down", part_, m * H, st_);
++            }
+             else if (nt == 2) k_moe_dn<2, false, false, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);
+             else if (nt == 3) k_moe_dn<3, false, false, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);
+@@ -9743,4 +9986,10 @@
+ void Worker::run_cached(std::map<long long, cudaGraphExec_t>& cache, long long key, F fn) {
+     static const bool graphs = env_int("FLASH_GRAPH", 1);
++    if ((arm.rows || arm.pgu || arm.pdn || arm.patt || arm.phd || arm.pjobs || arm.pidx || arm.phu) &&
++        (&cache == &pgraphs_ || &cache == &pbgraphs_ || &cache == &pmgraphs_)) {
++        if (arm.ptest) { fn(); return; }
++        CHECK(key >= 0, "sm86 prefill key");
++        key = pp_keys.emplace(std::make_pair(arm.id, key), -1LL - (long long)pp_keys.size()).first->second;
++    }
+     auto it = cache.find(key);
+     // FLASH_XBYTES: the bytes of this key's work, counted when it is enqueued (eager / capture), added per replay
+@@ -11233,4 +11482,6 @@
+ 
+ void Worker::hc_read_pf1(const HcW& w, int m, bool upd) {
++    if (upd && arm.phd) sm86_hcd_pf<true><<<dim3(HC * 2, (m + 31) / 32), 32 * (HCD_ROWS / 16), 0, st_>>>(w.fd.q, w.fd.s, R_, part_, inj_, hu_, m, hss_);
++    else
+     if (upd) k_hcd_pf1<true><<<dim3(HC * 2, (m + 31) / 32), 32 * (HCD_ROWS / 16), 0, st_>>>(w.fd.q, w.fd.s, R_, part_, inj_, hu_, m, hss_);
+     else k_hcd_pf1<false><<<dim3(HC * 2, (m + 31) / 32), 32 * (HCD_ROWS / 16), 0, st_>>>(w.fd.q, w.fd.s, R_, part_, inj_, hu_, m, hss_);
+@@ -11247,6 +11498,14 @@
+         static_assert(sm3 <= 48 * 1024, "k_hcu_pf3: static launch without the dynamic shared-memory opt-in");
+ #ifdef QE_Q35
+-        k_hcu_pf3<2, 2, 2, true><<<dim3(HCU_TILES / 8, std::max(1, std::min(2, (m + 15) / 16))), 256, sm3, st_>>>(
++        k_hcu_pf3<2, 2, 2, true><<<dim3(HCU_TILES / 8, std::max(1, std::min(arm.phu ? arm.phu : 2, (m + 15) / 16))), 256, sm3, st_>>>(
+             w.uq, w.us, hh_pf_, rinv_pf_, R_, w.norm, x_, xh_, m);
++        if (arm.ptest && arm.phu) {
++            bf16* b = sm86_buffer<bf16>((size_t)m * H, st_);
++            __half* h = xh_ ? sm86_buffer<__half>((size_t)m * H, st_) : nullptr;
++            k_hcu_pf3<2, 2, 2, true><<<dim3(HCU_TILES / 8, std::max(1, std::min(2, (m + 15) / 16))), 256, sm3, st_>>>(
++            w.uq, w.us, hh_pf_, rinv_pf_, R_, w.norm, b, h, m);
++            sm86_match(x_, b, H / 2, H / 2, m, st_, 6);
++            if (h) sm86_match(xh_, h, H / 2, H / 2, m, st_, 6);
++        }
+ #else  // ([pfs-hcu3] review L1: Flash-Next's 20 k16 steps spill at 2 blocks / SM; same output)
+         k_hcu_pf3<2, 2, 1, true><<<dim3(HCU_TILES / 8, std::max(1, std::min(2, (m + 15) / 16))), 256, sm3, st_>>>(
+--- src/flash/flash_batch.cuh
++++ src/flash/flash_batch.cuh
+@@ -340,5 +340,11 @@
+         const int pos = rpos[t];
+         sl = rslot[t];
+-        for (int h = 0; h < IDX_NH; h++) iq[((size_t)t * IDX_NH + h) * IDX_HD + d] = norm_rope(ip[(size_t)t * ld + h * IDX_HD + d], qn, pos);
++        if (gridDim.y > 1 && blockIdx.y < IDX_NH) {
++            const int h = blockIdx.y;
++            iq[((size_t)t * IDX_NH + h) * IDX_HD + d] = norm_rope(ip[(size_t)t * ld + h * IDX_HD + d], qn, pos);
++            continue;
++        }
++        if (gridDim.y == 1)
++            for (int h = 0; h < IDX_NH; h++) iq[((size_t)t * IDX_NH + h) * IDX_HD + d] = norm_rope(ip[(size_t)t * ld + h * IDX_HD + d], qn, pos);
+         const float rk = __bfloat162float(__float2bfloat16(ip[(size_t)t * ld + IDX_NH * IDX_HD + d]));
+         tail[(pos & (IDX_TAIL - 1)) * IDX_HD + d] = rk;
+@@ -580,8 +586,50 @@
+ }
+ 
++#include "rec.cuh"
++#include "rec_fast.cuh"
++#include "qsa_fast.cuh"
++#include "qsa_pipe.cuh"
++#include "rec_conv.cuh"
++#include "qsa_index.cuh"
++#include "gdn_next.cuh"
+ void Worker::gdn_b(Layer& L, int li, int m, const int* srow, int nsg) {
+     const int vl = p_.v1 - p_.v0, kl = p_.k1 - p_.k0;
+     const int ch = 2 * kl * DK + vl * DV, ld = ch + vl * DV;
+-    if (L.dn_in8.q) gemv_w8_rows(L.dn_in8, x_, H, proj_, ld, m, st_);
++    const bool parallel = measuring && (arm.side & 1);
++    const int ce = measuring ? arm.ce : 0;
++    auto early = [&](cudaStream_t stream) {
++        sm86_conv<false, 1><<<dim3(64,m),128,0,stream>>>(nullptr, L.conv_w, tab(TB_CH, li), tab(TB_CP, li),
++            rslot_, bpn_, qbuf_, nullptr, nullptr, nullptr, nullptr, nullptr);
++    };
++    auto convolve = [&]<int Stage, int Offset>(int blocks, cudaStream_t stream) {
++        sm86_conv<true, Stage, Offset><<<dim3(blocks,m),128,0,stream>>>(proj_, L.conv_w, tab(TB_CH, li), tab(TB_CP, li),
++            rslot_, bpn_, qbuf_, proj2_, L.A, L.dtb, dnqk_, dngb_);
++    };
++    if (parallel) {
++        CUDA_CHECK(cudaEventRecord(pfe0_, st_));
++        CUDA_CHECK(cudaStreamWaitEvent(pfs_, pfe0_, 0));
++        if (ce == 1 || ce == 6) early(pfs_);
++        if (arm.ab) sm86_bf(arm.ab, L.dn_ab, x_, proj2_, m, pfs_);
++        else
++        gemv_w16(L.dn_ab, x_, H, proj2_, dn_ab_ld(vl), m, pfs_, 1, (size_t)MAXM * dn_ab_ld(vl));
++        if (ce == 2) early(pfs_);
++        if (ce == 3) early(st_);
++        CUDA_CHECK(cudaEventRecord(pfe1_, pfs_));
++    }
++    const int split = measuring ? arm.side & 24 : 0;
++    if (split) {
++        CHECK(ch == 8192 && ld == 12288 && arm.dense_in == 8 && L.dn_in8.q, "sm86 GDN split");
++        if (ce >= 4) {
++            const int first = ce == 5 ? 256 : 0;
++            sm86_gdn_span(L.dn_in8, x_, proj_, m, first, 256, st_);
++            CUDA_CHECK(cudaEventRecord(pfe0_, st_));
++            CUDA_CHECK(cudaStreamWaitEvent(pfs_, pfe0_, 0));
++            if (ce == 5) convolve.template operator()<0,32>(32, pfs_);
++            else if (ce == 6) convolve.template operator()<2,0>(32, pfs_);
++            else convolve.template operator()<0,0>(32, pfs_);
++            CUDA_CHECK(cudaEventRecord(pfe1_, pfs_));
++            sm86_gdn_span(L.dn_in8, x_, proj_, m, 256 - first, 256, st_);
++        } else sm86_gdn_span(L.dn_in8, x_, proj_, m, 0, 512, st_);
++    } else if (L.dn_in8.q) gemv_w8_rows(L.dn_in8, x_, H, proj_, ld, m, st_);
+     else gemv_w4h(L.dn_in, xh_, H, proj_, ld, m, st_);
+     static const int qkp = env_int("FLASH_DN_QK", 9);  // precomputed q / k norms from m rows (0: off)
+@@ -591,10 +639,62 @@
+     static const int ksmin = env_int("FLASH_KS_MIN_ROWS", 17);  // (as the router split: steps of 17..32 rows)
+     const int abn = qkp > 0 && !dn_fx_ && bnseg_ >= 2 && m >= qkp && m >= ksmin && m <= MAXM ? abks : 1;  // (not in the batch-invariant mode: review M1)
+-    gemv_w16(L.dn_ab, x_, H, proj2_, dn_ab_ld(vl), m, st_, abn, (size_t)MAXM * dn_ab_ld(vl));
++    if (!parallel) gemv_w16(L.dn_ab, x_, H, proj2_, dn_ab_ld(vl), m, st_, abn, (size_t)MAXM * dn_ab_ld(vl));
++    else CHECK(abn == 1, "sm86 requires unsplit W16");
++    auto z_tail = [&]() {
++        sm86_gdn_span(L.dn_in8, x_, proj_, m, 512, 256, pfs_);
++        CUDA_CHECK(cudaEventRecord(pfe1_, pfs_));
++    };
++    if (split) {
++        if (parallel) CUDA_CHECK(cudaStreamWaitEvent(st_, pfe1_, 0));
++        CUDA_CHECK(cudaEventRecord(pfe0_, st_));
++        CUDA_CHECK(cudaStreamWaitEvent(pfs_, pfe0_, 0));
++        if (split == 8) z_tail();
++    }
+     float* cv = qbuf_;
++    const int rec = measuring ? arm.rec : 0;
++    if (rec >= 6) {
++        CHECK(ch == 8192 && ld == 12288 && vl == 32 && kl == 16 && m == nsg, "sm86 GDN convolution");
++        if (!split && parallel && rec >= 7) CUDA_CHECK(cudaStreamWaitEvent(st_, pfe1_, 0));
++        if (ce == 4) convolve.template operator()<0,32>(33,st_);
++        else if (ce == 5) {
++            convolve.template operator()<0,0>(32,st_);
++            convolve.template operator()<0,64>(1,st_);
++        } else if (ce == 6) convolve.template operator()<2,32>(33,st_);
++        else if (ce) convolve.template operator()<2,0>(65,st_);
++        else
++        (rec >= 7 ? sm86_conv<true> : sm86_conv<false>)<<<dim3(rec >= 7 ? 65 : 64, m), 128, 0, st_>>>(proj_,
++            L.conv_w, tab(TB_CH, li), tab(TB_CP, li), rslot_, bpn_, cv, proj2_, L.A, L.dtb, dnqk_, dngb_);
++    } else
+     k_dn_conv_b<<<dim3((ch + 255) / 256, nsg), 256, 0, st_>>>(proj_, ld, ch, L.conv_w, tab(TB_CH, li), tab(TB_CP, li), rslot_, bpn_,
+                                                               srow, cv);
++    if (split == 16) z_tail();
++    if (!split && parallel && rec < 7) CUDA_CHECK(cudaStreamWaitEvent(st_, pfe1_, 0));
++    observe("ab", proj2_, m * dn_ab_ld(vl), st_);
++    observe("cv", cv, m * ch, st_);
+     float* o = gates_;
+-    if (qkp > 0 && m >= qkp) {
++    if (measuring && arm.rec) {
++        CHECK(state16_mode() == 1 && nsg == m && abn == 1, "sm86 rec requires one row per slot, S16=1");
++        if (rec == 11) {
++            CHECK(!split && L.dn_out8.q && arm.dense_out >= 18, "sm86 fused GDN needs Z ready");
++            sm86_gdn_next(m, cv, dnqk_, dngb_, tab(TB_S, li), tab(TB_RP, li), rslot_, bpn_, stepcs_, o,
++                          proj_ + ch, L.dn_norm, ab_, packed_device, dnctr_, st_);
++        } else if (rec >= 12) {
++            static_assert(DREC == 258);
++            sm86_gdn(rec, m, cv, dnqk_, dngb_, tab(TB_S, li), tab(TB_RP, li), rslot_, bpn_, stepcs_, o, st_);
++        } else if (rec >= 8) {
++            auto ready = [&]<int Mode, int NT>() {
++                const dim3 grid = Mode == 8 ? dim3(32, 16, m) : dim3(2048 / NT, 32, m);
++                sm86_rec_ready<Mode, NT><<<grid, NT, 0, st_>>>(cv, dnqk_, dngb_, tab(TB_S, li), tab(TB_RP, li),
++                                                              rslot_, bpn_, stepcs_, o);
++            };
++            if (rec == 8) ready.template operator()<8, 128>();
++            else if (rec == 9) ready.template operator()<9, 128>();
++            else ready.template operator()<10, 256>();
++        } else if (rec == 7)
++            k_dn_rec_bq<1><<<dim3(vl, 16, nsg), 128, 0, st_>>>(cv, ch, kl, vl, p_.k0, p_.v0, dnqk_, dngb_,
++                        tab(TB_S, li), tab(TB_RP, li), rslot_, bpn_, stepcs_, o, srow);
++        else (arm.rec >= 3 ? sm86_rec_fast : sm86_rec)(arm.rec == 6 ? 4 : arm.rec, m, cv, proj2_, L.A, L.dtb, tab(TB_S, li), tab(TB_RP, li), rslot_, bpn_,
++                 stepcs_, o, srow, dnqk_, dngb_, st_);
++    } else if (qkp > 0 && m >= qkp) {
+         k_dn_qk<<<dim3(m, kl + 1), 128, 0, st_>>>(cv, ch, kl, vl, p_.k0, p_.v0, proj2_, L.A, L.dtb, dnqk_, dngb_, abn,
+                                                  (size_t)MAXM * dn_ab_ld(vl));
+@@ -604,7 +704,23 @@
+     (state16_mode() == 2 ? k_dn_rec_b<2> : state16_mode() == 1 ? k_dn_rec_b<1> : k_dn_rec_b<0>)<<<dim3(vl, 16, nsg), 128, 0, st_>>>(cv, ch, kl, vl, p_.k0, p_.v0, proj2_, L.A, L.dtb, tab(TB_S, li), tab(TB_RP, li),
+                                                    rslot_, bpn_, stepcs_, o, srow);
++    if (split == 24) z_tail();
++    if (split) CUDA_CHECK(cudaStreamWaitEvent(st_, pfe1_, 0));
++    observe("w8", proj_, m * ld, st_);
++    observe("rec", o, m * vl * DV, st_);
++    observe_state(tab(TB_S, li), tab(TB_RP, li), stepcs_, rslot_, m, st_);
+     if (L.dn_out8.q) {
+-        k_dn_out<<<dim3(vl, m), 128, 0, st_>>>(o, proj_ + ch, ld, L.dn_norm, vl, nullptr, vl * DV, ab_);
+-        gemv_w8_rows(L.dn_out8, ab_, vl * DV, part_, H, m, st_);
++        gdn_packed = measuring && (arm.dense_out == 8 || arm.dense_out >= 18);
++        if (gdn_packed && rec != 11)
++            sm86_pack_out<<<dim3(vl, m), 128, 0, st_>>>(o, proj_ + ch, ld, L.dn_norm, vl, ab_, packed_device, (arm.pf & 64) ? L.dn_out8.q : nullptr);
++        else if (!gdn_packed)
++            k_dn_out<<<dim3(vl, m), 128, 0, st_>>>(o, proj_ + ch, ld, L.dn_norm, vl, nullptr, vl * DV, ab_);
++        observe("out", ab_, m * vl * DV, st_);
++        if (measuring && arm.dense_out >= 27) {
++            CHECK(L.dn_out8.k == 4096 && L.dn_out8.n == H && other_r, "sm86 fused GDN geometry");
++            sm86_dense_commit(arm.dense_out, L.dn_out8, part_, m, st_, {R_, inj_, other_r, hc_pack_address});
++            residual_ready = true;
++            observe("w8", part_, m * H, st_);
++        } else gemv_w8_rows(L.dn_out8, ab_, vl * DV, part_, H, m, st_);
++        gdn_packed = false;
+     } else {
+     k_dn_out<<<dim3(vl, m), 128, 0, st_>>>(o, proj_ + ch, ld, L.dn_norm, vl, ah_, vl * DV);
+@@ -619,11 +735,30 @@
+     const int ld = L.qkv.n;
+     const KvBase& kb = kvb_.at(kvi_.at(li));
+-    if (L.qkv4.q) gemv_w4h(L.qkv4, xh_, H, proj_, ld, m, st_);
+-    else gemv_w8_rows(L.qkv, x_, H, proj_, ld, m, st_);
+-    gemv_w16_rows(L.idx, x_, H, proj2_, (IDX_NH + 1) * IDX_HD, m, st_);
++    const bool parallel = measuring && (arm.side & 2);
++    cudaStream_t qstream = parallel ? pfs_ : st_;
++    if (parallel) {
++        CHECK(!L.qkv4.q, "sm86 expects INT8 QKV");
++        CUDA_CHECK(cudaEventRecord(pfe0_, st_));
++        CUDA_CHECK(cudaStreamWaitEvent(pfs_, pfe0_, 0));
++    }
++    const int schedule = parallel ? arm.side / 32 : 0;
++    auto project_idx = [&] {
++        if (measuring && arm.ix >= 2) sm86_bf(arm.ix >> 1, L.idx, x_, proj2_, m, st_);
++        else gemv_w16_rows(L.idx, x_, H, proj2_, (IDX_NH + 1) * IDX_HD, m, st_);
++    };
++    if (schedule & 1) project_idx();
++    if (schedule >= 2) {
++        CHECK(arm.dense_in == 8 && arm.hu, "sm86 QKV split requires prepared input");
++        sm86_qkv_span(L.qkv, x_, proj_, m, 1 + schedule / 2, qstream);
++        observe("w8", proj_, m * ld, qstream);
++    } else if (L.qkv4.q) gemv_w4h(L.qkv4, xh_, H, proj_, ld, m, st_);
++    else gemv_w8_rows(L.qkv, x_, H, proj_, ld, m, qstream);
++    if (!(schedule & 1)) project_idx();
+     const int nqp = ql, qh0 = p_.q0;
+-    (kv4_ ? k_qsa_prep<true> : k_qsa_prep<false>)<<<dim3(nqp + 4, m), 256, 0, st_>>>(proj_, ld, L.q_norm, L.k_norm, posd_, qbuf_, kb.kc, kb.vc, kb.ks, kb.vs, p_, nqp,
++    (kv4_ ? k_qsa_prep<true> : k_qsa_prep<false>)<<<dim3(nqp + 4, m), 256, 0, qstream>>>(proj_, ld, L.q_norm, L.k_norm, posd_, qbuf_, kb.kc, kb.vc, kb.ks, kb.vs, p_, nqp,
+                                                    qh0, rp, rb, rs, kvmap(L), QllSend());
+-    k_idx_prep_b<<<nsg, IDX_HD, 0, st_>>>(proj2_, (IDX_NH + 1) * IDX_HD, L.iq_norm, L.ik_norm, rp, rb, rs, gates_, tab(TB_IT, li),
++    if (parallel) CUDA_CHECK(cudaEventRecord(pfe1_, pfs_));
++    observe("idx", proj2_, m * (IDX_NH + 1) * IDX_HD, st_);
++    k_idx_prep_b<<<dim3(nsg, measuring && (arm.ix & 1) ? IDX_NH + 1 : 1), IDX_HD, 0, st_>>>(proj2_, (IDX_NH + 1) * IDX_HD, L.iq_norm, L.ik_norm, rp, rb, rs, gates_, tab(TB_IT, li),
+                                           kb.ikb, p_, srow);
+     KCHK("qsa_b prep");
+@@ -655,5 +790,15 @@
+     xi.seq = xiseq_;
+     xi.done = xidone_;
++    if (measuring && arm.audit == 2) {
++        CUDA_CHECK(cudaMemsetAsync(iscore_, 0, m * lbmax * sizeof(float), st_));
++        CUDA_CHECK(cudaMemsetAsync(isel_, 0, m * lbmax * sizeof(int), st_));
++    }
++    const bool local_idx = measuring && !kvs_ && rp && rb && p_.ngpu == 1 && p_.own == p_.period && !p_.own0;
++    if (local_idx && arm.scr) sm86_score_launch(arm.scr, m, kb.ikb, gates_, rp, rb, lbmax, iscore_, st_);
++    else
+     k_idx_score<<<dim3((lbmax + 255) / 256, m), 256, 0, st_>>>(kb.ikb, gates_, posd_, p_, lbmax, iscore_, rp, rb);
++    if (local_idx && arm.idx >= 2 && lbmax <= 32768)
++        sm86_choose(arm.idx, m, iscore_, lbmax, rp, isel_, insel_, xi.seq, st_);
++    else {
+     const int ilt = idx_local_threads(m);  // (1024 for <= 32 rows, as measured; 512 above)
+     // [q35-idxseg] batched rows (one rank, no KV streaming): the segmented top-512 and selection, per-row positions rp
+@@ -668,10 +813,20 @@
+     static const bool isel_seg = env_int("FLASH_IDX_SELSEG", 1);
+     if (seg && isel_seg && iseg * m <= isel_cap_)  // [q35-rev-m3] all blocks resident (they wait on each other)
+-        k_idx_select_seg<<<dim3(iseg, m), 512, 0, st_>>>(iscore_, iloc_, posd_, p_, lbmax, iseg, xi, isel_, insel_, iscnt_, isdone_, rp);
++    {
++        if (local_idx && arm.idx == 1) sm86_idx_select_seg<<<dim3(iseg, m), 512, 0, st_>>>(iscore_, iloc_, posd_, p_, lbmax, iseg, xi, isel_, insel_, iscnt_, isdone_, rp);
++        else k_idx_select_seg<<<dim3(iseg, m), 512, 0, st_>>>(iscore_, iloc_, posd_, p_, lbmax, iseg, xi, isel_, insel_, iscnt_, isdone_, rp);
++    }
+     else
+     k_idx_select<<<m, 1024, 0, st_>>>(iscore_, iloc_, posd_, p_, lbmax, xi, isel_, insel_, rp, idx_gk_ && !seg, kvs_ ? L.kvp : KvPool(), rb,
+                                       kvs_ && m <= MAXM ? psel_ : nullptr);
++    }
++    if (measuring && arm.audit == 2) {
++        observe("scores", iscore_, m * lbmax, st_);
++        observe("keylist", isel_, m * lbmax, st_);
++    }
+     KCHK("qsa_b select");
+-    if (qsd) CUDA_CHECK(cudaStreamWaitEvent(st_, pfe1_, 0));
++    if (qsd || parallel) CUDA_CHECK(cudaStreamWaitEvent(st_, pfe1_, 0));
++    observe("q", qbuf_, m * ql * HD, st_);
++    observe("nsel", insel_, m, st_);
+     xpull(xq, 0, m, (size_t)qper(p_) * (qx16b ? 2 : 4), qper(p_));  // (no peer access: the peers' q rows into device memory)
+     AttnDst d{};
+@@ -679,9 +834,22 @@
+     for (int z = 1; z < dec_split_; z++) d.o[z] = attn_spl_ + (size_t)(z - 1) * XROWS * NQ * (HD + 2);
+     qd_kv1_decide();  // (the first k_qsa_dec launch of the worker may be this one, review L1)
+-    const bool kv1 = qd_kv1_ == 1 && kv1_dec(m);  // [qfn-kv1-dec]
++    const bool kv1 = qd_kv1_ == 1 && (kv1_dec(m) || (measuring && arm.att == 1));  // [qfn-kv1-dec]
+     auto qdf = kv4_ ? (kv1 ? k_qsa_dec<true, 0, true> : k_qsa_dec<false, 0, true>) : kv1 ? k_qsa_dec<true> : k_qsa_dec<false>;
++    if (measuring && arm.att >= 2) {
++        CHECK(!kv4_ && !kvs_ && qd_mint(m, dec_split_) == 0, "sm86 requires FP8 unchunked resident KV");
++        if (arm.att == 4) {
++            CHECK(sm86_qsa_pipe(arm.att, qbuf_, kb.kc, kb.vc, kb.ks, kb.vs, posd_, d, p_, xq, isel_, insel_, lbmax, rp, rb,
++                               false, kvmap(L), nullptr, 0, m, dec_split_, st_), "sm86 blocked pipe");
++        } else
++        sm86_qsa_fast(arm.att, qbuf_, kb.kc, kb.vc, kb.ks, kb.vs, posd_, d, p_, xq, isel_, insel_, lbmax, rp, rb,
++                      false, kvmap(L), nullptr, 0, m, dec_split_, st_);
++    } else
+     qdf<<<dim3(NKV, m, dec_split_), 128, kv1 ? QD_SMEM1 : QD_SMEM, st_>>>(qbuf_, kb.kc, kb.vc, kb.ks, kb.vs, posd_, d, p_, xq, isel_, insel_, lbmax,
+                                                                rp, rb, qx16b && p_.ngpu > 1, kvmap(L), kvs_ && m <= MAXM ? psel_ : nullptr, qd_mint(m, dec_split_), false);
+-    if (dec_split_ > 1) k_attn_merge<<<dim3(NQ, m), HD, 0, st_>>>(d, dec_split_);
++    if (measuring && arm.audit == 3) {
++        for (int z = 0; z < dec_split_; ++z) observe("split", d.o[z], m * NQ * (HD + 2), st_);
++    }
++    const bool merge = measuring && (arm.side & 4) && dec_split_ > 1;
++    if (!merge && dec_split_ > 1) k_attn_merge<<<dim3(NQ, m), HD, 0, st_>>>(d, dec_split_);
+     KCHK("qsa_b attn");
+     Xchg xc;
+@@ -692,6 +860,9 @@
+     if (p_.ngpu > 1) k_xsend<<<dim3(p_.ngpu - 1, std::min(16, (m + 3) / 4)), 256, 0, st_>>>(attn_x_, m, xc, p_);
+     xpull(xc, 1, m, (size_t)xper(p_) * 4, xper(p_));
++    if (merge) k_attn_mcomb1<<<dim3(NQ, m), HD, 0, st_>>>(d, dec_split_, m, proj_, ld, ab_, ql * HD, xc, p_, nqp * HD, kv4_);
++    else
+     k_qsa_comb2<<<dim3(ql, m), HD, 0, st_>>>(attn_x_, m, proj_, ld, ab_, ql * HD, xc, p_, nqp * HD, kv4_);
+     KCHK("qsa_b comb");
++    observe("qsa", ab_, m * ql * HD, st_);
+     if (L.o4.q) {
+         xh_pack(ab_, ql * HD, ql * HD, m, ah_, ql * HD, st_);
+@@ -726,4 +897,13 @@
+ 
+ void Worker::trunk_b(int m, const int* toks, int nseg, const int* srow) {
++    float* input_r = R_;
++    residual_ready = false;
++    measuring = arm.id != 0;
++    if (measuring) {
++        CHECK(p_.ngpu == 1 && p_.first() && p_.last() && m == nseg && m <= 8 && state16_mode() == 1,
++              "sm86 requires 1 card, 1 row per slot, up to 8 slots, S16=1");
++        trace_size = 0;
++        trace_fields.clear();
++    }
+     const int rps = bsrow_h_[1];  // (bdump: segment 0's rows)
+     ll_idx_ = 0;
+@@ -735,7 +915,16 @@
+         Layer& L = L_[li];
+         nfs_li_ = li;  // [i73-sm120] FLASH_NF_SITES
++        if (li == PLE_LAYER) residual_ready = false;
+         if (li == PLE_LAYER) { ple_b(L, li, m, srow, nseg); if (nfs_d_) { flush_y(m); nfs(R_, (size_t)m * RW, 0, 3); } }
++        if (measuring && (arm.pf & 1)) tail_pf(L.full ? L.qkv : L.dn_in8, m);
++        warm_mode = measuring ? arm.pf & 32 : 0;
++        if (warm_mode) {
++            warm = {};
++            warm.p[4] = reinterpret_cast<const char*>((L.full ? L.qkv : L.dn_in8).q);
++        }
++        pack_input = measuring && arm.dense_in == 8;
+         hc_read(L.hca, m, true);
+         nfs(x_, (size_t)m * H, 1, 4);
++        pack_input = false;
+         // [w64] the taps are only read when the batched drafter is the one drafting this step: with the drafter loaded but
+         // FLASH_DFLASH_BATCH=0 the pass wrote 5 node inputs per step that nothing read (review PERF-DEFAULT worst item)
+@@ -750,6 +939,14 @@
+         if (nfs_d_) { flush_y(m); nfs(R_, (size_t)m * RW, 0, 6); }
+         bdump(li, 0, m, rps);
++        if (measuring && (arm.pf & 2)) tail_pf(L.router8, m);
++        warm_mode = measuring ? arm.pf & 24 : 0;
++        if (warm_mode) {
++            warm = {{L.sh8[0], L.sh8[1], L.sh8[2], L.sh8[3], reinterpret_cast<const char*>(L.router8.q)}, 1};
++        }
++        if (measuring && (arm.pf & 384)) dn_next = (li + 1 < p_.l1 ? L_[li + 1].hca : mixer_).fd.q;
++        pack_input = measuring && arm.route >= 10;
+         hc_read(L.hcm, m, true);
+         nfs(x_, (size_t)m * H, 1, 7);
++        pack_input = false;
+         moe(L, m);
+         nfs(part_, (size_t)m * H, 0, 9);
+@@ -761,4 +958,5 @@
+         bdump(li, 1, m, rps);
+     }
++    residual_ready = false;
+     flush_y(m);
+     if (!p_.last()) {  // pipeline stage before the last: the rows go to the next stage
+@@ -768,4 +966,9 @@
+     CUDA_CHECK(cudaMemcpyAsync(Rsave_, R_, (size_t)m * RW * 4, cudaMemcpyDeviceToDevice, st_));
+     hc_read(mixer_, m, false);
++    if (measuring && arm.hd >= 11 && R_ != input_r) {
++        CUDA_CHECK(cudaMemcpyAsync(input_r, R_, (size_t)m * RW * 4, cudaMemcpyDeviceToDevice, st_));
++        std::swap(other_r, R_);
++    }
++    measuring = false;
+     mrows_ = bmask_ ? bseg_d_ + kBsegMr : nullptr;  // [q4-grammar-batch] constrained segments' mask rows
+     if (bsamp_) head_sample_b(m, otok_, nullptr, bvt_ + 1);  // ([pen-par] rows in parallel: row j + 1's input = the draft row j verifies)
+@@ -1031,5 +1234,5 @@
+     }
+     // (the rows' layout is read from device tables: one graph per total row count; m = nseg * (k + 1) is the old key)
+-    const long long key = ((long long)lpb_ << 43) | ((long long)bmask_ << 42) | ((long long)con_ << 40) | ((long long)(ragged ? m : 0) << 24) | ((long long)nseg << 16) |
++    const long long key = ((long long)arm.id << 45) | ((long long)lpb_ << 43) | ((long long)bmask_ << 42) | ((long long)con_ << 40) | ((long long)(ragged ? m : 0) << 24) | ((long long)nseg << 16) |
+                           ((long long)k << 1) | (bsamp_ ? 1 : 0) | ((long long)(bd ? 1 : 0) << 44);  // [dfl-batch] the drafter blocks
+     if (!ev0_) { CUDA_CHECK(cudaEventCreate(&ev0_)); CUDA_CHECK(cudaEventCreate(&ev1_)); }

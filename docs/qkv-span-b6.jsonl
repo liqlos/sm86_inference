@@ -1,0 +1,14 @@
+{"arm": "inp8+hu7+rt15+dn31+side47+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4", "batch": 6, "block": 0, "steps": 160, "warm": 12, "context": 8192, "ms_step": 7.94704, "tokens_s": 754.998, "tokens": "equal"}
+{"arm": "stock", "batch": 6, "block": 0, "steps": 160, "warm": 12, "context": 8192, "ms_step": 9.82441, "tokens_s": 610.724, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side143+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4", "batch": 6, "block": 0, "steps": 160, "warm": 12, "context": 8192, "ms_step": 7.92336, "tokens_s": 757.254, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side175+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4", "batch": 6, "block": 0, "steps": 160, "warm": 12, "context": 8192, "ms_step": 7.91709, "tokens_s": 757.854, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side207+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4", "batch": 6, "block": 0, "steps": 160, "warm": 12, "context": 8192, "ms_step": 7.92045, "tokens_s": 757.533, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side15+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4", "batch": 6, "block": 0, "steps": 160, "warm": 12, "context": 8192, "ms_step": 7.96935, "tokens_s": 752.885, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side79+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4", "batch": 6, "block": 0, "steps": 160, "warm": 12, "context": 8192, "ms_step": 7.94039, "tokens_s": 755.63, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side143+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4", "batch": 6, "block": 1, "steps": 160, "warm": 12, "context": 8192, "ms_step": 7.93002, "tokens_s": 756.618, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side175+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4", "batch": 6, "block": 1, "steps": 160, "warm": 12, "context": 8192, "ms_step": 7.91049, "tokens_s": 758.487, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side79+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4", "batch": 6, "block": 1, "steps": 160, "warm": 12, "context": 8192, "ms_step": 7.94201, "tokens_s": 755.476, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side207+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4", "batch": 6, "block": 1, "steps": 160, "warm": 12, "context": 8192, "ms_step": 7.91991, "tokens_s": 757.584, "tokens": "equal"}
+{"arm": "stock", "batch": 6, "block": 1, "steps": 160, "warm": 12, "context": 8192, "ms_step": 9.84943, "tokens_s": 609.172, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side47+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4", "batch": 6, "block": 1, "steps": 160, "warm": 12, "context": 8192, "ms_step": 7.94373, "tokens_s": 755.313, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side15+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4", "batch": 6, "block": 1, "steps": 160, "warm": 12, "context": 8192, "ms_step": 7.96769, "tokens_s": 753.041, "tokens": "equal"}

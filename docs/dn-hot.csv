@@ -1,0 +1,25 @@
+kernel,offset,sass,warp_instructions,not_issued,lg,long_sb,barrier
+flash::sm86_dn<,0x550,"@!P2  HADD2.F32 R78, -RZ, R78.H0_H0",119808,28747,0,28746,0
+flash::sm86_dn<,0x440,"@!P2  IMAD.WIDE R76, R69, 0x2, R76",119808,11979,0,11977,0
+flash::sm86_dn<,0x2330,@P0   EXIT,12288,7000,0,0,6995
+flash::sm86_dn<,0x570,"@!P2  HADD2.F32 R71, -RZ, R71.H0_H0",119808,6319,0,6318,0
+flash::sm86_dn<,0x5d0,"LOP3.LUT R64, R52, 0x7777, RZ, 0xc0, !PT",119808,3375,0,3341,0
+flash::sm86_dn<,0x590,"@!P0  HADD2.F32 R71, -RZ, R79.H0_H0",119808,2357,0,2357,0
+flash::sm86_dn<,0x1b0,"LOP3.LUT R6, R4, 0x1, RZ, 0xc0, !PT",18432,1863,0,1857,0
+flash::sm86_dn<,0x10,"IMAD.MOV.U32 R3, RZ, RZ, c[0x0][0x16c]",12288,907,0,0,0
+flash::sm86_dn<,0x80,"IMAD R4, R4, R3, RZ",12288,765,0,758,0
+flash::sm86_dn<,0x1af0,"PRMT R42, R37, 0x7170, RZ",6144,621,0,620,0
+flash::sm86_dn<,0x0,"IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]",12288,597,0,0,0
+flash::sm86_dn<,0x490,"@!P0  IMAD.WIDE R72, R69, 0x10, R72",119808,497,0,454,0
+flash::sm86_dn_tail<,0x1680,"@!P2  HADD2.F32 R10, -RZ, R10.H0_H0",119808,17914,0,17912,0
+flash::sm86_dn_tail<,0x2960,@P0   EXIT,15360,14843,0,0,14843
+flash::sm86_dn_tail<,0x1510,"@!P2  IMAD.WIDE R72, R67, 0x2, R72",119808,9890,0,9867,0
+flash::sm86_dn_tail<,0x16c0,"@!P0  HADD2.F32 R68, -RZ, R76.H0_H0",119808,9833,0,9831,0
+flash::sm86_dn_tail<,0x1700,"LOP3.LUT R64, R52, 0x7777, RZ, 0xc0, !PT",119808,8414,0,8399,0
+flash::sm86_dn_tail<,0x10,"IMAD.MOV.U32 R2, RZ, RZ, c[0x0][0x168]",15360,926,0,0,0
+flash::sm86_dn_tail<,0x0,"IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]",15360,807,0,0,0
+flash::sm86_dn_tail<,0x370,"PRMT R49, R25, 0x7170, RZ",3072,527,0,525,0
+flash::sm86_dn_tail<,0xac0,"LEA R42, P0, R40, R4, 0x4",3072,525,0,524,0
+flash::sm86_dn_tail<,0x12b0,"IMAD R41, R41, R2, RZ",12288,393,0,393,0
+flash::sm86_dn_tail<,0x2f0,"PRMT R49, R36, 0x7170, RZ",3072,353,0,353,0
+flash::sm86_dn_tail<,0x1550,"@!P0  IMAD.WIDE R70, R77, 0x10, R70",119808,331,0,331,0

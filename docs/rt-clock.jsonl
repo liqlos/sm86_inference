@@ -1,0 +1,6 @@
+{"arm": "inp8+hu7+rt22+dn31+side143+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4+ix3+ab1", "batch": 1, "block": 0, "steps": 64, "warm": 12, "context": 8192, "ms_step": 4.82204, "tokens_s": 207.381, "tokens": "equal"}
+{"arm": "stock", "batch": 1, "block": 0, "steps": 64, "warm": 12, "context": 8192, "ms_step": 6.20582, "tokens_s": 161.139, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side143+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4+ix3+ab1", "batch": 1, "block": 0, "steps": 64, "warm": 12, "context": 8192, "ms_step": 4.81094, "tokens_s": 207.859, "tokens": "equal"}
+{"arm": "inp8+hu7+rt22+dn31+side143+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4+ix3+ab1", "batch": 6, "block": 0, "steps": 64, "warm": 12, "context": 8192, "ms_step": 7.72709, "tokens_s": 776.489, "tokens": "equal"}
+{"arm": "stock", "batch": 6, "block": 0, "steps": 64, "warm": 12, "context": 8192, "ms_step": 9.67123, "tokens_s": 620.397, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn31+side143+att4+rec8+hd46+gu20+out22+mid13+sh6+idx4+ix3+ab1", "batch": 6, "block": 0, "steps": 64, "warm": 12, "context": 8192, "ms_step": 7.73728, "tokens_s": 775.467, "tokens": "equal"}

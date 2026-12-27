@@ -1,0 +1,12 @@
+{"arm": "inp8+hu2+rt5+dn2+side7+att3+rec4+out8+hd12+gu8", "batch": 1, "block": 0, "steps": 144, "warm": 16, "context": 8192, "ms_step": 5.56643, "tokens_s": 179.648, "tokens": "equal"}
+{"arm": "stock", "batch": 1, "block": 0, "steps": 144, "warm": 16, "context": 8192, "ms_step": 6.2031, "tokens_s": 161.21, "tokens": "equal"}
+{"arm": "inp8+hu2+rt5+dn2+side7+att3+rec4+hd11+gu7", "batch": 1, "block": 0, "steps": 144, "warm": 16, "context": 8192, "ms_step": 5.52127, "tokens_s": 181.118, "tokens": "equal"}
+{"arm": "inp8+hu2+rt5+dn2+side7+att3+rec4+out8+hd12+gu8", "batch": 1, "block": 1, "steps": 144, "warm": 16, "context": 8192, "ms_step": 5.57412, "tokens_s": 179.401, "tokens": "equal"}
+{"arm": "stock", "batch": 1, "block": 1, "steps": 144, "warm": 16, "context": 8192, "ms_step": 6.20387, "tokens_s": 161.19, "tokens": "equal"}
+{"arm": "inp8+hu2+rt5+dn2+side7+att3+rec4+hd11+gu7", "batch": 1, "block": 1, "steps": 144, "warm": 16, "context": 8192, "ms_step": 5.52113, "tokens_s": 181.122, "tokens": "equal"}
+{"arm": "inp8+hu2+rt5+dn2+side7+att3+rec4+out8+hd12+gu8", "batch": 2, "block": 0, "steps": 144, "warm": 16, "context": 8192, "ms_step": 6.34533, "tokens_s": 315.192, "tokens": "equal"}
+{"arm": "stock", "batch": 2, "block": 0, "steps": 144, "warm": 16, "context": 8192, "ms_step": 7.04929, "tokens_s": 283.716, "tokens": "equal"}
+{"arm": "inp8+hu2+rt5+dn2+side7+att3+rec4+hd11+gu7", "batch": 2, "block": 0, "steps": 144, "warm": 16, "context": 8192, "ms_step": 6.33144, "tokens_s": 315.884, "tokens": "equal"}
+{"arm": "inp8+hu2+rt5+dn2+side7+att3+rec4+out8+hd12+gu8", "batch": 2, "block": 1, "steps": 144, "warm": 16, "context": 8192, "ms_step": 6.34557, "tokens_s": 315.181, "tokens": "equal"}
+{"arm": "inp8+hu2+rt5+dn2+side7+att3+rec4+hd11+gu7", "batch": 2, "block": 1, "steps": 144, "warm": 16, "context": 8192, "ms_step": 6.32643, "tokens_s": 316.134, "tokens": "equal"}
+{"arm": "stock", "batch": 2, "block": 1, "steps": 144, "warm": 16, "context": 8192, "ms_step": 7.04674, "tokens_s": 283.819, "tokens": "equal"}

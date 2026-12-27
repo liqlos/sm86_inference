@@ -1,0 +1,12 @@
+{"arm": "stock", "batch": 1, "block": 0, "steps": 2, "warm": 4, "audit": 2, "nbytes": 85452000, "tensors": 2288, "tokens": "reference"}
+{"arm": "inp1+out3+hd2+hu2+rt2+rec2+dn3", "batch": 1, "block": 0, "steps": 2, "warm": 4, "audit": 2, "nbytes": 85452000, "tensors": 2288, "tokens": "equal"}
+{"arm": "inp3+hd1+hu1+rt1+rec1+dn2", "batch": 1, "block": 0, "steps": 2, "warm": 4, "audit": 2, "nbytes": 85452000, "tensors": 2288, "tokens": "equal"}
+{"arm": "inp2+out2+rt4+dn4", "batch": 1, "block": 0, "steps": 2, "warm": 4, "audit": 2, "nbytes": 85452000, "tensors": 2288, "tokens": "equal"}
+{"arm": "stock", "batch": 6, "block": 0, "steps": 2, "warm": 4, "audit": 2, "nbytes": 532625600, "tensors": 2288, "tokens": "reference"}
+{"arm": "inp1+out3+hd2+hu2+rt2+rec2+dn3", "batch": 6, "block": 0, "steps": 2, "warm": 4, "audit": 2, "nbytes": 532625600, "tensors": 2288, "tokens": "equal"}
+{"arm": "inp2+out2+rt4+dn4", "batch": 6, "block": 0, "steps": 2, "warm": 4, "audit": 2, "nbytes": 532625600, "tensors": 2288, "tokens": "equal"}
+{"arm": "inp3+hd1+hu1+rt1+rec1+dn2", "batch": 6, "block": 0, "steps": 2, "warm": 4, "audit": 2, "nbytes": 532625600, "tensors": 2288, "tokens": "equal"}
+{"arm": "stock", "batch": 8, "block": 0, "steps": 2, "warm": 4, "audit": 2, "nbytes": 720813440, "tensors": 2288, "tokens": "reference"}
+{"arm": "inp1+out3+hd2+hu2+rt2+rec2+dn3", "batch": 8, "block": 0, "steps": 2, "warm": 4, "audit": 2, "nbytes": 720813440, "tensors": 2288, "tokens": "equal"}
+{"arm": "inp2+out2+rt4+dn4", "batch": 8, "block": 0, "steps": 2, "warm": 4, "audit": 2, "nbytes": 720813440, "tensors": 2288, "tokens": "equal"}
+{"arm": "inp3+hd1+hu1+rt1+rec1+dn2", "batch": 8, "block": 0, "steps": 2, "warm": 4, "audit": 2, "nbytes": 720813440, "tensors": 2288, "tokens": "equal"}

@@ -1,0 +1,8 @@
+{"mode": "record", "arm": "native", "batch": 1, "steps": 128, "context": 0, "top64_rows": 128, "bytes": 67076}
+{"mode": "record", "arm": "native", "batch": 4, "steps": 128, "context": 0, "top64_rows": 512, "bytes": 268304}
+{"mode": "record", "arm": "native", "batch": 6, "steps": 128, "context": 0, "top64_rows": 768, "bytes": 402456}
+{"mode": "record", "arm": "native", "batch": 8, "steps": 128, "context": 0, "top64_rows": 1024, "bytes": 536608}
+{"mode": "check", "arm": "inp8+hu7+rt13+dn15+side15+att3+rec8+hd18+gu7+out22+mid7", "batch": 1, "steps": 128, "context": 0, "top64_rows": 128, "bytes": 67076}
+{"mode": "check", "arm": "inp8+hu2+rt11+dn17+side23+att3+rec8+out22+hd14+gu15+mid5", "batch": 4, "steps": 128, "context": 0, "top64_rows": 512, "bytes": 268304}
+{"mode": "check", "arm": "inp8+hu2+rt11+dn17+side23+att3+rec8+out22+hd14+gu15+mid5", "batch": 6, "steps": 128, "context": 0, "top64_rows": 768, "bytes": 402456}
+{"mode": "check", "arm": "inp8+hu2+rt11+dn17+side23+att3+rec8+out22+hd14+gu15+mid5", "batch": 8, "steps": 128, "context": 0, "top64_rows": 1024, "bytes": 536608}

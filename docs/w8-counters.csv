@@ -1,0 +1,4 @@
+kernel,blocks,threads,regs,n,us,read_MB,write_MB,dram_pct,warps_pct,tensor_pct,issue_pct,waves,L2_hit_pct,cycles_s,warps_eligible,bank_conflicts,warp_instructions,global_load_sectors,L2_read_sectors,barrier_pct,lg_throttle_pct,long_scoreboard_pct,math_pipe_throttle_pct,mio_throttle_pct,not_selected_pct,short_scoreboard_pct,wait_pct
+gemv_w8_kernel,768,96,116,16,38.912,25.5893,0.42256,73.44187,28.91625,7.85125,16.64813,1.87,15.98062,1570167167.57312,0.22937,6144.0,3052800.0,1990391.25,937648.4375,8.47,16.0,59.13,1.77,0.06,1.8,0.23,5.74
+"sm86_dense<2048, 3, 1, 1, 2>",768,96,56,16,33.006,25.56058,0.34247,86.23812,56.58188,9.15813,12.4025,0.78,13.03438,1586692284.87438,0.17375,0.0,1947648.0,1597440.0,903845.875,6.13,0.11,81.03,1.17,0.01,0.74,0.34,3.22
+pack_x,16,128,16,16,2.988,0.0248,0.0,0.92563,8.22313,0.0,3.94313,0.02,76.905,1734193359.645,0.03938,0.0,3328.0,1536.0,1001.375,0.0,0.0,36.82,0.0,0.0,0.0,1.29,6.59

@@ -1,0 +1,4 @@
+kernel,blocks,threads,regs,n,us,read_MB,write_MB,dram_pct,warps_pct,tensor_pct,issue_pct,waves,L2_hit_pct,cycles_s,warps_eligible,bank_conflicts,barrier_pct,lg_throttle_pct,long_scoreboard_pct,math_pipe_throttle_pct,mio_throttle_pct,not_selected_pct,short_scoreboard_pct,wait_pct
+"sm86_prefill_gu<1, 6>",3332,256,255,1,1446.912,378.05094,22.42842,30.37,16.66,42.26,35.49,40.63,76.81,1588036115.67,0.47,294912.0,6.61,0.7,20.23,27.54,2.62,5.84,1.65,12.39
+"sm86_prefill_gu<1, 0>",3332,256,255,1,1437.504,395.05766,34.9929,32.83,16.66,41.45,39.4,40.63,74.73,1583517646.71,0.54,294912.0,9.47,0.8,9.33,26.68,1.45,7.24,4.2,15.68
+"sm86_prefill_gu<1, 5>",3332,256,255,1,1422.464,387.4944,25.18682,31.84,16.66,43.11,35.37,40.63,76.3,1583577939.24,0.47,294912.0,7.1,0.36,20.69,28.26,1.91,5.89,1.49,11.58

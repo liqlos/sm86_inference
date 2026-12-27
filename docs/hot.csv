@@ -1,0 +1,25 @@
+kernel,offset,sass,warp_instructions,not_issued,lg,long_sb,barrier
+gemv_w8_kernel,0x2ed0,"PRMT R95, R13, 0x7170, RZ",24576,25642,0,25640,0
+gemv_w8_kernel,0xc30,"@!P0  PRMT R47, RZ, 0x5410, R72",73728,14247,0,14224,0
+gemv_w8_kernel,0x6a50,@P0   EXIT,24576,10540,0,0,10534
+gemv_w8_kernel,0x970,"@!P0  PRMT R8, RZ, 0x5410, R10",73728,9453,0,9440,0
+gemv_w8_kernel,0x660,"IMAD.MOV.U32 R27, RZ, RZ, R47",12288,7412,0,7412,0
+gemv_w8_kernel,0x3b10,"@!P0  PRMT R8, RZ, 0x5410, R9",24576,6115,0,6111,0
+gemv_w8_kernel,0x3000,"@!P0  PRMT R12, RZ, 0x5410, R107",24576,3346,0,3346,0
+gemv_w8_kernel,0x0,"IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]",36864,2000,0,0,0
+gemv_w8_kernel,0x2b70,"IMAD.SHL.U32 R67, R7, 0x4, RZ",24576,1762,0,1753,0
+gemv_w8_kernel,0x7c0,"@!P0  LDG.E.CONSTANT R10, [R68.64]",73728,1676,1666,0,0
+gemv_w8_kernel,0x3cd0,"@!P0  PRMT R12, RZ, 0x5410, R14",24576,1588,0,1575,0
+gemv_w8_kernel,0x2ca0,"LDG.E.NA.128.CONSTANT R76, [R76.64]",24576,1371,1361,0,0
+flash::sm86_dense<,0x3b0,"PRMT R49, RZ, 0x5410, R49",196608,55233,0,55229,0
+flash::sm86_dense<,0x560,"HMMA.16816.F32 R40, R40, R24, RZ",196608,18558,0,18509,0
+flash::sm86_dense<,0x460,"LOP3.LUT R40, R16, 0x80808080, RZ, 0x3c, !PT",196608,14604,0,14596,0
+flash::sm86_dense<,0x400,"IMAD.WIDE R44, R2, R45, c[0x4][0x0]",196608,8481,0,0,0
+flash::sm86_dense<,0xb40,@P0   EXIT,36864,8419,0,0,8402
+flash::sm86_dense<,0x670,"HMMA.16816.F32 R24, R24, R28, R40",196608,3130,0,2976,0
+flash::sm86_dense<,0x20,"ULDC.64 UR6, c[0x0][0x118]",36864,908,0,0,0
+flash::sm86_dense<,0x0,"IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]",36864,776,0,0,0
+flash::sm86_dense<,0x1a0,"IMAD.SHL.U32 R3, R4, 0x100, RZ",196608,203,0,0,0
+flash::sm86_dense<,0x7d0,"HMMA.16816.F32 R24, R28, R32, R24",196608,154,0,14,0
+flash::sm86_dense<,0x3e0,@P0   BRA 0x100052d2d50,196608,152,0,0,0
+flash::sm86_dense<,0xa00,"@!UPT UIADD3 URZ, URZ, URZ, URZ",196608,151,0,0,0

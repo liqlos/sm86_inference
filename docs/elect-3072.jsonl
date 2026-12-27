@@ -1,0 +1,17 @@
+{"arm": "inp8+hu2+rt15+dn17+side23+att3+rec8+out22+hd14+gu15+mid5+sh6", "batch": 1, "block": 0, "steps": 144, "warm": 20, "context": 3072, "ms_step": 5.25946, "tokens_s": 190.133, "tokens": "equal"}
+{"arm": "stock", "batch": 1, "block": 0, "steps": 144, "warm": 20, "context": 3072, "ms_step": 6.17797, "tokens_s": 161.865, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn15+side15+att3+rec8+hd18+gu7+out22+mid7+sh6", "batch": 1, "block": 0, "steps": 144, "warm": 20, "context": 3072, "ms_step": 5.19017, "tokens_s": 192.672, "tokens": "equal"}
+{"arm": "inp8+hu2+rt15+dn17+side23+att3+rec8+out22+hd14+gu15+mid5+sh6", "batch": 1, "block": 1, "steps": 144, "warm": 20, "context": 3072, "ms_step": 5.26386, "tokens_s": 189.975, "tokens": "equal"}
+{"arm": "stock", "batch": 1, "block": 1, "steps": 144, "warm": 20, "context": 3072, "ms_step": 6.18567, "tokens_s": 161.664, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn15+side15+att3+rec8+hd18+gu7+out22+mid7+sh6", "batch": 1, "block": 1, "steps": 144, "warm": 20, "context": 3072, "ms_step": 5.18176, "tokens_s": 192.985, "tokens": "equal"}
+{"arm": "inp8+hu2+rt15+dn17+side23+att3+rec8+out22+hd14+gu15+mid5+sh6", "batch": 1, "block": 2, "steps": 144, "warm": 20, "context": 3072, "ms_step": 5.26, "tokens_s": 190.114, "tokens": "equal"}
+{"arm": "stock", "batch": 1, "block": 2, "steps": 144, "warm": 20, "context": 3072, "ms_step": 6.18138, "tokens_s": 161.776, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn15+side15+att3+rec8+hd18+gu7+out22+mid7+sh6", "batch": 1, "block": 2, "steps": 144, "warm": 20, "context": 3072, "ms_step": 5.17315, "tokens_s": 193.306, "tokens": "equal"}
+{"arm": "inp8+hu2+rt15+dn17+side23+att3+rec8+out22+hd14+gu15+mid5+sh6", "batch": 6, "block": 0, "steps": 144, "warm": 20, "context": 3072, "ms_step": 8.00392, "tokens_s": 749.633, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn15+side15+att3+rec8+hd18+gu7+out22+mid7+sh6", "batch": 6, "block": 0, "steps": 144, "warm": 20, "context": 3072, "ms_step": 8.09684, "tokens_s": 741.029, "tokens": "equal"}
+{"arm": "stock", "batch": 6, "block": 0, "steps": 144, "warm": 20, "context": 3072, "ms_step": 9.68928, "tokens_s": 619.241, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn15+side15+att3+rec8+hd18+gu7+out22+mid7+sh6", "batch": 6, "block": 1, "steps": 144, "warm": 20, "context": 3072, "ms_step": 8.09333, "tokens_s": 741.351, "tokens": "equal"}
+{"arm": "stock", "batch": 6, "block": 1, "steps": 144, "warm": 20, "context": 3072, "ms_step": 9.69282, "tokens_s": 619.015, "tokens": "equal"}
+{"arm": "inp8+hu2+rt15+dn17+side23+att3+rec8+out22+hd14+gu15+mid5+sh6", "batch": 6, "block": 1, "steps": 144, "warm": 20, "context": 3072, "ms_step": 8.00396, "tokens_s": 749.629, "tokens": "equal"}
+{"arm": "inp8+hu2+rt15+dn17+side23+att3+rec8+out22+hd14+gu15+mid5+sh6", "batch": 6, "block": 2, "steps": 144, "warm": 20, "context": 3072, "ms_step": 7.99342, "tokens_s": 750.618, "tokens": "equal"}
+{"arm": "inp8+hu7+rt15+dn15+side15+att3+rec8+hd18+gu7+out22+mid7+sh6", "batch": 6, "block": 2, "steps": 144, "warm": 20, "context": 3072, "ms_step": 9.24825, "tokens_s": 648.771, "tokens": "equal"}
