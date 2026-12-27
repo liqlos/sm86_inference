@@ -150,6 +150,10 @@ static void sm86_long_select(int mode, bool prefill, int m, const float* scores,
         else if (mode == 19) run.template operator()<59>();
         else if (mode == 20) run.template operator()<75>();
         else if (mode == 21) run.template operator()<107>();
+        else if (mode == 22) run.template operator()<139>();
+        else if (mode == 23) run.template operator()<155>();
+        else if (mode == 24) run.template operator()<267>();
+        else if (mode == 25) run.template operator()<283>();
 #endif
         else CHECK(false, "sm86 sample index mode");
     } else if (mode >= 5 && !prefill && m <= 8) {

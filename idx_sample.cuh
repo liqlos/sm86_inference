@@ -16,6 +16,9 @@ static __global__ void __launch_bounds__(1024) sm86_sample_idx(const float* __re
     __shared__ uint2 packed[Cap], digit;
     __shared__ unsigned admitted, totals[32];
     constexpr bool vector = Map & 1, preload = Map & 2, all_warps = Map & 4;
+    constexpr int Edge = Map & 256 ? 64 : Map & 128 ? 32 : 0;
+    __shared__ unsigned final_keys[Edge + 1];
+    if constexpr (Edge) if (!tid) final_keys[Edge] = 0;
     unsigned prefix = 0, k = IDX_TOPB;
     for (int j = tid; j < Words; j += N) bits[j] = 0;
     const int sample = ((tid >> 3) * (n / 8) / 128) * 8 + (tid & 7);
@@ -131,6 +134,35 @@ static __global__ void __launch_bounds__(1024) sm86_sample_idx(const float* __re
             if (digit.x > 0 && digit.x < 255) {
                 prefix += bias << 16;
                 first = 8;
+                if constexpr (Edge) {
+                    const unsigned count = hist[digit.x];
+                    __syncthreads();
+                    if (k && count <= Edge) {
+#pragma unroll
+                        for (int j = 0; j < 4; ++j)
+                            if (tid + j*N < size && (vreg[j] & 0xffff0000u) == prefix)
+                                final_keys[atomicAdd(final_keys + Edge,1u)] = vreg[j];
+                        __syncthreads();
+                        // One warp per possible crossing key. Only the first
+                        // occurrence publishes when multiple keys tie at k.
+                        for (int j = warp; j < int(count); j += 32) {
+                            const unsigned a = final_keys[j];
+                            unsigned above = 0, equal = 0, prior = 0;
+#pragma unroll
+                            for (int z = 0; z < Edge; z += 32) {
+                                const int i = lane + z;
+                                const unsigned v = i < count ? final_keys[i] : 0;
+                                above += __popc(__ballot_sync(0xffffffffu, v > a));
+                                equal += __popc(__ballot_sync(0xffffffffu, v == a));
+                                prior |= __ballot_sync(0xffffffffu, i < j && v == a);
+                            }
+                            if (!lane && !prior && above < k && k <= above + equal) digit.y = a;
+                        }
+                        __syncthreads();
+                        prefix = digit.y;
+                        k = 0;
+                    }
+                }
             } else {
                 prefix = 0;
                 k = IDX_TOPB;
