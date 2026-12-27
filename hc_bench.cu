@@ -1,4 +1,7 @@
 #include "hc.cu"
+#ifdef SM86_DN_CHAIN
+#include "down.cu"
+#endif
 #include <cuda_profiler_api.h>
 namespace flash {
 #include "hc_split.cuh"
@@ -30,6 +33,10 @@ struct alignas(16) HcCapture {
     __half xh[m*H], packed[8*H];
 };
 static constexpr int nblocks = 24;
+#ifdef SM86_DN_CHAIN
+constexpr int Layers = nblocks;
+#include "dn_fixture.cuh"
+#endif
 
 __global__ void init_hc(HcW w, int l, float* R, HcCapture* cap) {
     int t = blockIdx.x * blockDim.x + threadIdx.x;
@@ -64,6 +71,15 @@ template<class T> static T* hc_alloc(size_t n) {
 }
 int hc_experiment(int argc, char** argv) {
     std::vector<HcW> layers(nblocks);
+#ifdef SM86_DN_CHAIN
+    static_assert(m == 1);
+    constexpr int nj = 36, count = nj * Layers;
+    auto* jobs = hc_alloc<MoeJob>(count);
+    auto* act = hc_alloc<__half>(count * MAXM * GRP);
+    auto* dn = hc_alloc<uint4>(((count + Layers * 4) * GD_Q + count * GD_S) / 16);
+    auto* counts = hc_alloc<int>(Layers);
+    init_dn<<<count,256>>>(jobs,act,dn,counts,nj,m);
+#endif
     float* R = hc_alloc<float>(m*RW);
     HcCapture* cap = hc_alloc<HcCapture>(1);
     HcCapture* init = hc_alloc<HcCapture>(1);
@@ -121,10 +137,60 @@ int hc_experiment(int argc, char** argv) {
     std::vector<cudaGraphExec_t> graphs;
     std::vector<unsigned> gold(sizeof(*init)/4), got(gold.size());
     for (int mode : modes) {
+#ifdef SM86_DN_CHAIN
+        const int requested = mode;
+#endif
         auto run = [&](int i, bool trace) {
             const auto& w = (mode < 130 || mode >= 133 ? layers : mode == 130 ? encoded : swapped)[i];
             float* pp = trace ? cap->p : nullptr;
             __half* hh = trace ? cap->hh : nullptr;
+#ifdef SM86_DN_CHAIN
+            auto down = [&]<int Hint>() {
+                sm86_dn_single<2,1,false,3,Hint><<<128,256,0,a>>>(jobs+i*nj,act+i*nj*MAXM*GRP,cap->y,w.fd.q);
+            };
+            switch (mode) {
+                case 46:
+                case 212: down.template operator()<0>(); break;
+                case 213: down.template operator()<1>(); break;
+                case 214: down.template operator()<2>(); break;
+                case 215: down.template operator()<3>(); break;
+                case 217: down.template operator()<5>(); break;
+                case 218: down.template operator()<6>(); break;
+                case 219: down.template operator()<7>(); break;
+                case 221: down.template operator()<9>(); break;
+                case 222: down.template operator()<10>(); break;
+                case 223: down.template operator()<11>(); break;
+                case 225: down.template operator()<13>(); break;
+                case 226: down.template operator()<14>(); break;
+                case 227: down.template operator()<15>(); break;
+                case 229: down.template operator()<17>(); break;
+                case 230: down.template operator()<18>(); break;
+                case 231: down.template operator()<19>(); break;
+                case 233: down.template operator()<21>(); break;
+                case 234: down.template operator()<22>(); break;
+                case 235: down.template operator()<23>(); break;
+                case 237: down.template operator()<25>(); break;
+                case 238: down.template operator()<26>(); break;
+                case 239: down.template operator()<27>(); break;
+                case 241: down.template operator()<29>(); break;
+                case 242: down.template operator()<30>(); break;
+                case 243: down.template operator()<31>(); break;
+                case 245: down.template operator()<33>(); break;
+                case 246: down.template operator()<34>(); break;
+                case 247: down.template operator()<35>(); break;
+                case 249: down.template operator()<37>(); break;
+                case 250: down.template operator()<38>(); break;
+                case 251: down.template operator()<39>(); break;
+                case 253: down.template operator()<41>(); break;
+                case 254: down.template operator()<42>(); break;
+                case 255: down.template operator()<43>(); break;
+                case 257: down.template operator()<45>(); break;
+                case 258: down.template operator()<46>(); break;
+                case 259: down.template operator()<47>(); break;
+                default: std::abort();
+            }
+            if (mode != 46) mode = 184;
+#endif
             if ((mode >= 55 && mode <= 70) || (m > 1 && mode == 46)) {
                 if (mode >= 65) {
                     sm86_norm<true,true><<<m*HC,512,0,a>>>(R,cap->inj,cap->y,cap->rinv,cap->dst);
@@ -265,6 +331,9 @@ int hc_experiment(int argc, char** argv) {
                 CUDA_CHECK(cudaStreamWaitEvent(a,done,0));
                 (mode >= 71 ? sm86_split_up : sm86_band_up)(mode,w,cap->dst,cap->x,cap->xh,cap->y,cap->rinv,a,cap->packed,nullptr,0,cap->inj,hh);
             }
+#ifdef SM86_DN_CHAIN
+            if (mode == 184) mode = requested;
+#endif
         };
         for (int j = 0; j < nblocks; ++j) {
             CUDA_CHECK(cudaMemcpyAsync(cap,init,sizeof(*init),cudaMemcpyDeviceToDevice,a));

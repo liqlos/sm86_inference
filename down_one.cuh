@@ -34,19 +34,41 @@ static __device__ __forceinline__ void single_span(const MoeJob* jobs, const __h
     }
 }
 
-template<int Routed, int Shared, bool Shuffle, int Min>
+template<int Hint>
+static __device__ __forceinline__ void sm86_dn_fetch(const uint4* next) {
+    constexpr int lines = HCD_ROWS * RW / 128, per = lines / (H / 16);
+    static_assert(per == 136);
+    constexpr int shape = (Hint >> 2) & 3;
+    const int i = shape == 0 ? blockIdx.x * per + threadIdx.x :
+                  shape == 1 ? blockIdx.x * 256 + threadIdx.x :
+                  shape == 2 ? blockIdx.x * per + 2 * threadIdx.x :
+                               blockIdx.x * per + 4 * threadIdx.x;
+    if (shape == 1 ? i < lines : threadIdx.x < (per >> (shape == 2 ? 1 : shape == 3 ? 2 : 0))) {
+        if constexpr (Hint & 32) {
+            unsigned val;
+            asm volatile("ld.global.nc.L1::no_allocate.L2::128B.u32 %0, [%1];" : "=r"(val) : "l"(next + i * 8));
+        } else if constexpr (Hint & 16)
+            asm volatile("prefetch.global.L2::evict_last [%0];" :: "l"(next + i * 8));
+        else asm volatile("prefetch.global.L2 [%0];" :: "l"(next + i * 8));
+    }
+}
+
+template<int Routed, int Shared, bool Shuffle, int Min, int Hint = 0>
 static __global__ void __launch_bounds__(256, Min) sm86_dn_single(const MoeJob* __restrict__ jobs,
-        const __half* __restrict__ act, float* __restrict__ out) { QE_IDLE_PROBE_SITE;
+        const __half* __restrict__ act, float* __restrict__ out, const uint4* next = nullptr) { QE_IDLE_PROBE_SITE;
     static_assert(TOPK * NGRP == 32 && NGRP == 4);
     const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5, g = lane >> 2;
     const int base = warp * 36 / 8, size = warp == 7 ? 1 : 4 + (warp & 1);
     const auto p = Shuffle && lane < size ? reinterpret_cast<unsigned long long>(jobs[base + lane].dq) : 0ull;
     const auto h = Shuffle && warp == 7 && lane < 4 ? reinterpret_cast<unsigned long long>(jobs[32 + lane].dq) : 0ull;
     float sum[4] = {};
+    if constexpr ((Hint & 3) == 1) sm86_dn_fetch<Hint>(next);
     single_span<false, Routed, Shuffle>(jobs, act, base, size, p, sum);
+    if constexpr ((Hint & 3) == 2) sm86_dn_fetch<Hint>(next);
     if (warp == 7) single_span<true, Shared, Shuffle>(jobs, act, 32, 4, h, sum);
     __shared__ float2 part[8][8];
     if (!(lane & 3)) part[warp][g] = make_float2(sum[0], sum[2]);
+    if constexpr ((Hint & 3) == 3) sm86_dn_fetch<Hint>(next);
     __syncthreads();
     if (warp || (lane & 3)) return;
 #pragma unroll
