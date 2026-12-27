@@ -1,12 +1,13 @@
 #include "pp_rows_producer.cuh"
 
-template <int KFixed, int WN = 4, int Stripe = 0, bool Packed = false, int Skew = 0, int Loaders = 0, int Backoff = 0, int Shape = 0, int Pad = 0>
+template <int KFixed, int WN = 4, int Stripe = 0, bool Packed = false, int Skew = 0, int Loaders = 0, int Backoff = 0, int Shape = 0, int Pad = 0, int Pipe = 0, int Mix = 0>
 __global__ void __launch_bounds__(256 + Loaders*32, Shape && Shape <= 2 ? 2 : 1) sm86_rows_tile(const uint4* __restrict__ wq, const bf16* __restrict__ ws, int K, int N,
                                                        const int8_t* __restrict__ xq, const float2* __restrict__ xsc,
                                                        float* __restrict__ y, int ldy, int m) {
     static_assert(KFixed == 2048 || KFixed == 4096);
     static_assert(WN == 2 || WN == 4);
     static_assert(!Shape || !Loaders);
+    static_assert(!Pipe || (!Shape && !Loaders && RM_NST == 3));
     constexpr int TB = Shape & 1 ? 64 : 128, NB = Shape && !(Shape & 1) ? 64 : 128;
     constexpr int TA = NB / (16 * WN), J = TB * WN / 64, NST = Shape ? 2 : RM_NST;
     constexpr int Stage = (TB + NB) * 128 + TB * 4, Scale = NB * 2;
@@ -35,7 +36,7 @@ __global__ void __launch_bounds__(256 + Loaders*32, Shape && Shape <= 2 ? 2 : 1)
     const unsigned wss0 = sm0 + NST * Stage;
     const unsigned bar0 = wss0 + NST * Scale;
     constexpr int Producers = Loaders ? 32*Loaders : 256;
-    if (!Shape && threadIdx.x == 0)
+    if (!Shape && !Pipe && threadIdx.x == 0)
         for (int b = 0; b < NST; b++) {
             asm volatile("mbarrier.init.shared.b64 [%0], %1;" ::"r"(bar0 + 8 * b), "r"(Producers));
             asm volatile("mbarrier.init.shared.b64 [%0], %1;" ::"r"(bar0 + 8 * (NST + b)), "r"(256/32));
@@ -67,7 +68,7 @@ __global__ void __launch_bounds__(256 + Loaders*32, Shape && Shape <= 2 ? 2 : 1)
     const float* ssrc = reinterpret_cast<const float*>(xsc + (size_t)src(sr) * nks);
     const unsigned sdst = sm0 + NB * 128 + TB * 128 + (threadIdx.x & (TB-1)) * 4;
     const bf16* wssrc = ws + (size_t)(nb0 + ((threadIdx.x - (256 - NB/8)) >> 1)) * nks * 16 + 8 * (threadIdx.x & 1);
-    if constexpr (!Loaders && !Shape) __syncthreads();
+    if constexpr (!Loaders && !Shape && !Pipe) __syncthreads();
     auto stage = [&](int ks, int slot) {
         const unsigned bo = (unsigned)(slot * Stage);
 #pragma unroll
@@ -89,17 +90,24 @@ __global__ void __launch_bounds__(256 + Loaders*32, Shape && Shape <= 2 ? 2 : 1)
         if (threadIdx.x >= 256 - NB/8)
             asm volatile("cp.async.ca.shared.global [%0], [%1], 16;" ::"r"(wss0 + (unsigned)(slot * Scale) + (threadIdx.x - (256 - NB/8)) * 16),
                          "l"(wssrc + ks * 16));
-        if constexpr (Shape) asm volatile("cp.async.commit_group;" ::: "memory");
+        if constexpr (Shape || Pipe) asm volatile("cp.async.commit_group;" ::: "memory");
         else asm volatile("cp.async.mbarrier.arrive.noinc.shared.b64 [%0];" ::"r"(bar0 + 8 * slot) : "memory");
     };
     float acc[TA][J][4] = {};
     if constexpr (!Loaders) { stage(0, 0); stage(1, 1); }
     auto step = [&]<int B>(int ks, unsigned phase) {
         constexpr int prev = (B + 2) % NST;
-        if constexpr (Shape) {
+        auto next = [&]() {
+            if (ks + 2 < nks) stage(ks + 2, prev);
+            else asm volatile("cp.async.commit_group;" ::: "memory");
+        };
+        if constexpr (Shape || Pipe) {
             asm volatile("cp.async.wait_group 1;" ::: "memory");
             __syncthreads();
         } else rm_wait(bar0 + 8 * B, phase, Backoff);
+        // The CTA barrier for k also retires all readers of k-1. Its
+        // slot in the three-stage ring is now free to receive k+2.
+        if constexpr (Pipe == 1) next();
         const unsigned char* wsm = rq_smem + B * Stage;
         const unsigned char* xsm = wsm + NB * 128;
         const float* ssm = reinterpret_cast<const float*>(xsm + TB * 128);
@@ -124,8 +132,10 @@ __global__ void __launch_bounds__(256 + Loaders*32, Shape && Shape <= 2 ? 2 : 1)
                 A[a][q][3] = __byte_perm(u.z, u.w, 0x7632);
             }
         }
+        if constexpr (Pipe == 2) next();
 #pragma unroll
         for (int j = 0; j < J; j++) {
+            if constexpr (Pipe == 3) if (j == J/2) next();
             uint4 bx[2];
 #pragma unroll
             for (int cp = 0; cp < 2; cp++) {
@@ -141,11 +151,18 @@ __global__ void __launch_bounds__(256 + Loaders*32, Shape && Shape <= 2 ? 2 : 1)
                 q_mma(ci, A[a][1], bx[0].z, bx[0].w);
                 q_mma(ci, A[a][2], bx[1].x, bx[1].y);
                 q_mma(ci, A[a][3], bx[1].z, bx[1].w);
+                if constexpr (Mix > 0) if (j >= Mix)
+                    asm volatile("" : "+r"(ci[0]), "+r"(ci[1]), "+r"(ci[2]), "+r"(ci[3]) :
+                        "f"(acc[a][j-Mix][0]) : "memory");
                 acc[a][j][0] = __fmaf_rn(__fmaf_rn(__uint_as_float(ci[0]), sx.x, m0), sw0[a], acc[a][j][0]);
                 acc[a][j][1] = __fmaf_rn(__fmaf_rn(__uint_as_float(ci[1]), sx.y, m1), sw0[a], acc[a][j][1]);
                 acc[a][j][2] = __fmaf_rn(__fmaf_rn(__uint_as_float(ci[2]), sx.x, m0), sw8[a], acc[a][j][2]);
                 acc[a][j][3] = __fmaf_rn(__fmaf_rn(__uint_as_float(ci[3]), sx.y, m1), sw8[a], acc[a][j][3]);
             }
+        }
+        if constexpr (Pipe) {
+            if constexpr (Pipe == 4) next();
+            return;
         }
         if constexpr (Shape) {
             __syncthreads();
