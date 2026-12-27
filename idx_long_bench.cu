@@ -1,3 +1,4 @@
+#define SM86_BENCH_RADIX
 #include "idx.cu"
 #include <cuda_profiler_api.h>
 #include <algorithm>

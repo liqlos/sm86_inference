@@ -41,6 +41,18 @@ static __global__ void __launch_bounds__(1024) sm86_sample_idx(const float* __re
         unsigned x = sm86_long_key(src[sample]);
         k = min(1000, 5 + (N * 1280 + n - 1) / n);
         if (!tid) admitted = 0;
+        if constexpr (Map & 32) {
+            if (tid < 256) hist[tid] = 0;
+            if (!warp) {
+                unsigned top = __reduce_max_sync(0xffffffffu, x >> 17);
+                if (!lane) digit.x = max(top, 128u) - 128u;
+            }
+            __syncthreads();
+            unsigned bias = digit.x;
+            sm86_long_hist_add(hist, min(255u, max(x >> 17, bias) - bias), true);
+            finish(17);
+            prefix = digit.x ? (bias + digit.x) << 17 : 0;
+        } else
 #pragma unroll
         for (int shift = 24; shift >= 16; shift -= 8) {
             start();
@@ -55,16 +67,36 @@ static __global__ void __launch_bounds__(1024) sm86_sample_idx(const float* __re
                 const int i = off + j*N + tid;
                 keys[j] = i < n ? sm86_long_key(src[i]) : 0;
             }
+            if constexpr (Map & 16) {
+                unsigned masks[Unroll], count = 0;
 #pragma unroll
-            for (int j = 0; j < Unroll; ++j) {
-                const int i = off + j*N + tid;
-                const bool accept = i < n && keys[j] >= prefix;
-                const unsigned mask = __ballot_sync(0xffffffffu, accept);
-                if (mask) {
-                    unsigned base = !lane ? atomicAdd(&admitted, __popc(mask)) : 0;
+                for (int j = 0; j < Unroll; ++j) {
+                    masks[j] = __ballot_sync(0xffffffffu, off + j*N + tid < n && keys[j] >= prefix);
+                    count += __popc(masks[j]);
+                }
+                if (count) {
+                    unsigned base = !lane ? atomicAdd(&admitted, count) : 0;
                     base = __shfl_sync(0xffffffffu, base, 0);
-                    const unsigned at = base + __popc(mask & ((1u << lane) - 1u));
-                    if (accept && at < Cap) packed[at] = make_uint2(keys[j], i);
+#pragma unroll
+                    for (int j = 0; j < Unroll; ++j) {
+                        const unsigned at = base + __popc(masks[j] & ((1u << lane) - 1u));
+                        if ((masks[j] & (1u << lane)) && at < Cap)
+                            packed[at] = make_uint2(keys[j], off + j*N + tid);
+                        base += __popc(masks[j]);
+                    }
+                }
+            } else {
+#pragma unroll
+                for (int j = 0; j < Unroll; ++j) {
+                    const int i = off + j*N + tid;
+                    const bool accept = i < n && keys[j] >= prefix;
+                    const unsigned mask = __ballot_sync(0xffffffffu, accept);
+                    if (mask) {
+                        unsigned base = !lane ? atomicAdd(&admitted, __popc(mask)) : 0;
+                        base = __shfl_sync(0xffffffffu, base, 0);
+                        const unsigned at = base + __popc(mask & ((1u << lane) - 1u));
+                        if (accept && at < Cap) packed[at] = make_uint2(keys[j], i);
+                    }
                 }
             }
         }
@@ -83,15 +115,40 @@ static __global__ void __launch_bounds__(1024) sm86_sample_idx(const float* __re
     }
     prefix = 0;
     k = IDX_TOPB;
+    int first = 24;
+    if constexpr (preload && (Map & 8)) {
+        if (fit) {
+            // Only interior bins encode an exact high half. Either saturated edge
+            // restarts the full radix pass, including all ties.
+            const unsigned bias = max(128u, packed[0].x >> 16) - 128u;
+            start();
+#pragma unroll
+            for (int j = 0; j < 4; ++j) {
+                const unsigned bin = min(255u, max(vreg[j] >> 16, bias) - bias);
+                sm86_long_hist_add(hist, bin, tid + j*N < size);
+            }
+            finish(16);
+            if (digit.x > 0 && digit.x < 255) {
+                prefix += bias << 16;
+                first = 8;
+            } else {
+                prefix = 0;
+                k = IDX_TOPB;
+            }
+        }
+    }
 #pragma unroll 1
-    for (int shift = 24; shift >= 0 && k; shift -= 8) {
+    for (int shift = first; shift >= 0 && k; shift -= 8) {
         const unsigned keep = shift == 24 ? 0 : 0xffffffffu << (shift + 8);
         start();
         if (preload && fit) {
 #pragma unroll
             for (int j = 0; j < 4; ++j) {
                 const unsigned v = vreg[j];
-                sm86_long_hist_add(hist, (v >> shift) & 255u, tid + j*N < size && (v & keep) == prefix);
+                const bool active = tid + j*N < size && (v & keep) == prefix;
+                if constexpr (Map & 64) {
+                    if (active) atomicAdd(hist + ((v >> shift) & 255u), 1u);
+                } else sm86_long_hist_add(hist, (v >> shift) & 255u, active);
             }
         } else {
             for (int off = 0; off < size; off += N) {

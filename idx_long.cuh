@@ -140,7 +140,18 @@ static void sm86_long_select(int mode, bool prefill, int m, const float* scores,
         else if (mode == 10) run.template operator()<2>();
         else if (mode == 11) run.template operator()<3>();
         else if (mode == 12) run.template operator()<5>();
-        else run.template operator()<7>();
+        else if (mode == 13) run.template operator()<7>();
+        else if (mode == 14) run.template operator()<11>();
+        else if (mode == 16) run.template operator()<27>();
+#ifdef SM86_BENCH_RADIX
+        else if (mode == 15) run.template operator()<19>();
+        else if (mode == 17) run.template operator()<35>();
+        else if (mode == 18) run.template operator()<43>();
+        else if (mode == 19) run.template operator()<59>();
+        else if (mode == 20) run.template operator()<75>();
+        else if (mode == 21) run.template operator()<107>();
+#endif
+        else CHECK(false, "sm86 sample index mode");
     } else if (mode >= 5 && !prefill && m <= 8) {
         CHECK(mode <= 8, "sm86 index grid mode");
         auto grid = [&]<int Items, int Policy>() {

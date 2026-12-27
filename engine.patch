@@ -298,7 +298,7 @@
 +                    // The preceding attention is finished on this stream. No selection is live until scores are complete.
 +                    const size_t bytes = (size_t)mr * lbmax * 4;
 +                    if (arm.ptest) CUDA_CHECK(cudaMemsetAsync(iscore_, 0, bytes, st_));
-+                    if (arm.pidx == 13) sm86_score_stream(39, L.ikb, iq, pp, lbmax, mr, iscore_, rbcur_, (uint4*)isel_, st_);
++                    if (arm.pidx >= 13) sm86_score_stream(39, L.ikb, iq, pp, lbmax, mr, iscore_, rbcur_, (uint4*)isel_, st_);
 +                    else sm86_score_frag(arm.pidx == 11 ? 5 : 3, L.ikb, iq, pp, lbmax, mr, iscore_, rbcur_, (uint4*)isel_, st_);
 +                    if (arm.ptest) {
 +                        float* ref = sm86_buffer<float>((size_t)mr * lbmax, st_);
@@ -315,7 +315,7 @@
 -                        k_idx_sel1s<<<mr, 1024, kCap * 2, st_>>>(iscore_, pp, p_, lbmax, xi, isel_, insel_, kCap);
 +                        const int cap = arm.pidx ? std::min(lbmax, kCap) : kCap;
 +                        if (arm.pidx >= 3 && lbmax <= (arm.pidx >= 6 ? 131072 : 32768))
-+                            sm86_choose(arm.pidx >= 12 ? 42 : arm.pidx >= 10 ? 34 : arm.pidx >= 6 ? arm.pidx + 26 : arm.pidx + 3, mr, iscore_, lbmax, pp, isel_, insel_, xi.seq, st_);
++                            sm86_choose(arm.pidx >= 14 ? 47 : arm.pidx >= 12 ? 42 : arm.pidx >= 10 ? 34 : arm.pidx >= 6 ? arm.pidx + 26 : arm.pidx + 3, mr, iscore_, lbmax, pp, isel_, insel_, xi.seq, st_);
 +                        else if (arm.pidx != 2 || !sm86_pp_idx_launch(iscore_, pp, p_, lbmax, xi, isel_, insel_, cap, mr, st_))
 +                            k_idx_sel1s<<<mr, 1024, cap * 2, st_>>>(iscore_, pp, p_, lbmax, xi, isel_, insel_, cap);
 +                        if (arm.pidx && arm.ptest) {
