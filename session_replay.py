@@ -19,7 +19,7 @@ def measure(engine, prompt, cap, stops, fixed, scores, profile):
     driver = C.CDLL("libcuda.so.1")
     delays, output = [], []
     score_bytes = bytearray()
-    if profile == "prefill":
+    if profile in ("prefill", "both"):
         require(driver.cuProfilerStart() == 0, "prefill profile")
     start = perf_counter_ns()
     first, cached, slot = engine.start(prompt, k=0, affinity=1001)
@@ -49,7 +49,7 @@ def measure(engine, prompt, cap, stops, fixed, scores, profile):
                 top, val, lse = engine.logits_top(slot, 0)
                 require(len(top) == len(val) == 64, "missing candidates")
                 score_bytes.extend(top.tobytes() + val.tobytes() + struct.pack("<d", lse))
-            if profile == "decode" and (len(output) == 113 or
+            if profile in ("decode", "both") and (len(output) == 113 or
                     (17 < len(output) < 113 and (len(output) == cap or not fixed and output[-1] in stops))):
                 require(driver.cuProfilerStop() == 0, "decode stop")
         end = perf_counter_ns()
@@ -72,7 +72,7 @@ def main():
     p.add_argument("--blocks", type=int, default=1)
     p.add_argument("--fixed", action="store_true")
     p.add_argument("--scores", action="store_true")
-    p.add_argument("--profile", choices=("decode", "prefill"))
+    p.add_argument("--profile", choices=("decode", "prefill", "both"))
     p.add_argument("--profile-turn", type=int, default=0)
     args = p.parse_args()
     os.umask(0o077)

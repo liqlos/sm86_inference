@@ -208,8 +208,8 @@
                      if (use) {
 -                        k_idx_sel1s<<<mr, 1024, kCap * 2, st_>>>(iscore_, pp, p_, lbmax, xi, isel_, insel_, kCap);
 +                        const int cap = arm.pidx ? std::min(lbmax, kCap) : kCap;
-+                        if (arm.pidx >= 3 && lbmax <= 32768)
-+                            sm86_choose(arm.pidx + 3, mr, iscore_, lbmax, pp, isel_, insel_, xi.seq, st_);
++                        if (arm.pidx >= 3 && lbmax <= (arm.pidx >= 6 ? 131072 : 32768))
++                            sm86_choose(arm.pidx >= 6 ? arm.pidx + 26 : arm.pidx + 3, mr, iscore_, lbmax, pp, isel_, insel_, xi.seq, st_);
 +                        else if (arm.pidx != 2 || !sm86_pp_idx_launch(iscore_, pp, p_, lbmax, xi, isel_, insel_, cap, mr, st_))
 +                            k_idx_sel1s<<<mr, 1024, cap * 2, st_>>>(iscore_, pp, p_, lbmax, xi, isel_, insel_, cap);
 +                        if (arm.pidx && arm.ptest) {
@@ -676,7 +676,7 @@
 +    if (local_idx && arm.scr) sm86_score_launch(arm.scr, m, kb.ikb, gates_, rp, rb, lbmax, iscore_, st_);
 +    else
      k_idx_score<<<dim3((lbmax + 255) / 256, m), 256, 0, st_>>>(kb.ikb, gates_, posd_, p_, lbmax, iscore_, rp, rb);
-+    if (local_idx && arm.idx >= 2 && lbmax <= 32768)
++    if (local_idx && arm.idx >= 2 && lbmax <= (arm.idx >= 16 ? 131072 : 32768))
 +        sm86_choose(arm.idx, m, iscore_, lbmax, rp, isel_, insel_, xi.seq, st_);
 +    else {
      const int ilt = idx_local_threads(m);  // (1024 for <= 32 rows, as measured; 512 above)

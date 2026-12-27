@@ -142,9 +142,19 @@ static __global__ void __launch_bounds__(Threads) sm86_cut(const float* __restri
 
 #include "idx_cut.cuh"
 #include "idx_threshold.cuh"
+#include "idx_long.cuh"
 
 void sm86_choose(int mode, int m, const float* scores, int stride, const int* pos, int* sel,
                  int* nsel, unsigned* seq, cudaStream_t st) {
+    if (mode >= 16) {
+        const bool prefill = mode >= 32;
+        if (stride > 32768) {
+            CHECK(stride <= 131072, "sm86 long index width");
+            sm86_long_select(mode - (prefill ? 31 : 15), prefill, m, scores, stride, pos, sel, nsel, seq, st);
+            return;
+        }
+        mode = prefill ? 7 : 12;
+    }
     if (mode >= 10) {
         auto run = [&]<bool Group, int Shift, bool Prefill = false>() {
             auto go = [&]<int Items>() {

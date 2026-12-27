@@ -6,6 +6,7 @@
 
 namespace flash {
 #include "pp_rows.cuh"
+#include "pp_rows_mma.cuh"
 
 __global__ void seed_rows(uint4* w, uint4* tile, bf16* s, int8_t* a, float2* b, int n, int k, int m) {
     unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -68,6 +69,8 @@ static void bench(int m,int n,const std::vector<int>& modes) {
             case 17: return sm86_rows_qm<K,0,false,256,6>;
             case 18: return sm86_rows_qm<K,0,false,256,7>;
             case 19: return sm86_rows_qm<K,0,true,256,7>;
+            case 20: return sm86_rows_tile<K,4>;
+            case 21: return sm86_rows_tile<K,2>;
             default: std::abort();
         }
     };
@@ -125,7 +128,11 @@ int main(int argc,char** argv) {
     std::vector<int> modes{0,1};
     for(int i=1;i<argc;++i)modes.push_back(atoi(argv[i]));
     int m=getenv("M")?atoi(getenv("M")):2048;
-    if(m<1 || m>4096 || ((m+127)/128)%8) return 2;
+    if(m<1 || m>4096) return 2;
+    for (int mode : modes) {
+        const int group = mode == 6 ? 8 : mode == 5 || mode == 8 ? 4 : mode == 4 ? 2 : 1;
+        if (((m+127)/128) % group) return 2;
+    }
     flash::bench<2048>(m,12288,modes);
     flash::bench<2048>(m,9216,modes);
     flash::bench<4096>(m,2048,modes);

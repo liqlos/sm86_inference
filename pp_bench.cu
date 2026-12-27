@@ -9,6 +9,9 @@ namespace flash {
 #define SM86_PP_BENCH
 #endif
 #include "pp_attn.cuh"
+#ifndef SM86_PP_TIMING
+#include "pp_attn_tile.cuh"
+#endif
 }
 using namespace flash;
 
@@ -28,6 +31,8 @@ constexpr int Capacity = 524288;
 #else
 constexpr int Capacity = 262144;
 #endif
+#elif defined(SM86_PP_LONG)
+constexpr int Capacity = 524288;
 #else
 constexpr int Capacity = 65536;
 #endif
@@ -108,7 +113,11 @@ int main(int argc, char** argv) {
     const std::vector<int> positions{4097,65024,132097,224512,261632};
 #endif
 #else
-    const std::vector<int> positions{0,1517,2037,4097,8192,15360,32768,65024};
+    CUDA_CHECK(cudaFuncSetAttribute(sm86_rowp_tile,cudaFuncAttributeMaxDynamicSharedMemorySize,int(SM86_PP_TILE_SMEM)));
+    std::vector<int> positions{0,1517,2037,4097,8192,15360,32768,65024};
+#ifdef SM86_PP_LONG
+    positions.insert(positions.end(), {132097,224512,262143,393215,413696,523776});
+#endif
     for (int i = 1; i < argc; ++i) modes.push_back(atoi(argv[i]));
     if (argc == 1) for (int i = 1; i <= 5; ++i) modes.push_back(i);
 #endif
@@ -149,7 +158,8 @@ int main(int argc, char** argv) {
                     loaded(cuLaunchKernel(functions[mode],(m+1)/2,NKV,1,128,1,1,smem,0,args,nullptr));
                 }
 #else
-                if (mode) sm86_pp_attention(mode, q, mode == 9 || mode == 10 || mode == 21 || mode == 22 ? pk : k, v, ks, vs, pos, d, plan, xq, sel, count, Width, m, base, nullptr);
+                if (mode == 23) sm86_pp_attention_tile(q,k,v,ks,vs,pos,d,plan,xq,sel,count,Width,m,base,nullptr);
+                else if (mode) sm86_pp_attention(mode, q, mode == 9 || mode == 10 || mode == 21 || mode == 22 ? pk : k, v, ks, vs, pos, d, plan, xq, sel, count, Width, m, base, nullptr);
 #endif
                 else k_qsa_rowp<<<dim3(NKV, (m + 1) / 2), 128, QD_SMEM1>>>(q, k, v, ks, vs, pos, d, plan, xq, sel, count, Width, m, base, KvMap{}, false);
             };

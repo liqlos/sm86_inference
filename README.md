@@ -41,3 +41,7 @@ build/warp_timing 31 build/warp-?.cubin
 | pp_sass, 1 cubin | 852 | 938 | a71e7f2fdee0 |
 | pp_sass, 11 cubin | 876 | 964 | 8efc7c8b2f89 |
 | pp_long, 1 cubin | 1368 | 1505 | b390dc335b8a |
+| idx_long_bench | 678 | 746 | 891d8388145e |
+| pp_score_bench | 850 | 935 | d7fd52a79213 |
+| pp_score_bench, NCU | 876 | 964 | a5a4dd11ef1c |
+| pp_bench, -DSM86_PP_LONG, 3 стадии | 1366 | 1503 | d6edfbb16e09 |

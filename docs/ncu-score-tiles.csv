@@ -1,0 +1,4 @@
+kernel,blocks,threads,regs,n,us,read_MB,write_MB,dram_pct,warps_pct,tensor_pct,issue_pct,waves,L2_hit_pct,cycles_s,warps_eligible,bank_conflicts,warp_instructions,barrier_pct,lg_throttle_pct,long_scoreboard_pct,math_pipe_throttle_pct,mio_throttle_pct,not_selected_pct,short_scoreboard_pct,wait_pct
+sm86_pp_score_mma<1>,3584,256,183,1,1017.376,115.96928,112.31053,24.62,16.37,46.19,22.04,43.71,86.03,1492320751.69,0.27,0.0,106160544.0,2.68,5.41,14.68,26.19,1.46,2.69,5.46,24.6
+sm86_pp_score_mma<2>,1792,256,255,1,886.304,59.28717,112.18035,21.23,16.27,50.02,17.86,21.85,91.17,1581777204.45,0.25,0.0,78909928.0,0.77,10.55,9.93,36.82,4.04,3.56,3.33,17.98
+k_idx_score_mma,7168,256,117,1,661.44,230.80819,114.42035,57.28,31.38,67.01,30.08,43.71,75.23,1582087824.64,0.48,405106.0,101873656.0,3.91,2.92,11.07,22.39,12.82,4.83,9.65,21.31
