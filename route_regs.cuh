@@ -153,7 +153,7 @@ static __global__ void __launch_bounds__(512) sm86_route_packed(const uint4* __r
         int m, float* __restrict__ part, unsigned* __restrict__ cnt, float* __restrict__ lg,
         int* __restrict__ gsel, float* __restrict__ gw, float* __restrict__ gsh, int* __restrict__ stats,
         const int* __restrict__ gmap, const char* __restrict__ groups, MoeJob* __restrict__ jobs,
-        float* __restrict__ jw, int* __restrict__ njobs) { QE_IDLE_PROBE_SITE;
+        float* __restrict__ jw, int* __restrict__ njobs, ColdTab ct = {}, int ndev = 0, unsigned* coldcnt = nullptr) { QE_IDLE_PROBE_SITE;
     unsigned t0, t1, t2, t3, t4, t5, t6, t7;
     if constexpr (Probe) t0 = rt_timer();
     static_assert(NE == 256 && H == 2048 && RROWS == 272 && TOPK == 8 && NGRP == 4);
@@ -343,7 +343,7 @@ static __global__ void __launch_bounds__(512) sm86_route_packed(const uint4* __r
         for (int k = 0; k < 2; ++k) {
             const int j = rank * 4 + (t & 1) + k * 2;
             const int li = k ? (t & 1 ? gi4.w : gi4.z) : (t & 1 ? gi4.y : gi4.x);
-            const char* p = groups + size_t(li) * GRP_BYTES4;
+            const char* p = Direct ? groups + size_t(li) * GRP_BYTES4 : grp_ptr(groups, li, ndev, ct, coldcnt);
             MoeJob job;
             job.gq = reinterpret_cast<const uint4*>(p);
             job.gs = reinterpret_cast<const __half*>(p + GG_Q);
@@ -372,6 +372,17 @@ static __global__ void __launch_bounds__(512) sm86_route_packed(const uint4* __r
 void sm86_route_regs(int mode, const uint4* q, const bf16* s, const bf16* x, int m,
         float* part, unsigned* cnt, float* lg, int* gsel, float* gw, float* gsh, int* stats, const int* gmap,
         const char* groups, ColdTab ct, int ndev, MoeJob* jobs, float* jw, int* njobs, unsigned* coldcnt, cudaStream_t st) {
+    if (mode >= 28) {
+        auto cold = [&]<int T, bool Merged>() {
+            dim3 grid = Merged ? dim3(17) : dim3((17 + T - 1) / T, 4);
+            sm86_route_packed<T, true, false, 1, Merged><<<grid, 512, 0, st>>>(q, s, m, part, cnt, lg,
+                      gsel, gw, gsh, stats, gmap, groups, jobs, jw, njobs, ct, ndev, coldcnt);
+        };
+        if (mode == 28) cold.template operator()<2, false>();
+        else if (mode == 29) cold.template operator()<4, false>();
+        else cold.template operator()<4, true>();
+        return;
+    }
     CHECK(ndev >= NE * NGRP, "sm86 direct routing requires all groups resident");
     auto run = [&]<int T, bool F>() {
         sm86_route_packed<T, F, true><<<dim3((17 + T - 1) / T, 4), 512, 0, st>>>(q, s, m, part, cnt, lg,

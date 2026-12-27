@@ -147,7 +147,7 @@ int main(int argc, char** argv) {
     bool packed = false;
     for (int i = 1; i < argc; ++i) {
         int mode = atoi(argv[i]);
-        if (packed != (mode >= 29)) {
+        if (packed != (mode >= 29 && mode <= 32)) {
             CUDA_CHECK(cudaMemset(bad,0,sizeof(int)));
             shuffle_kf<<<NE * NGRP,256>>>(weights, packed, bad);
             int errors;

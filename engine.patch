@@ -461,7 +461,7 @@
 +            CHECK(L.wf == 5 && L.shr && p_.ngpu == 1 && arm.hu, "sm86 fast router requires KF4 and HCU pack");
 +            for (int g = 0; g < NGRP; ++g) CHECK(L.sh8[g], "sm86 shared group missing");
 +        }
-+        if (measuring && arm.route && L.ndev >= NE * NGRP)
++        if (measuring && arm.route && (arm.route >= 28 || L.ndev >= NE * NGRP))
 +            (arm.route >= 10 ? sm86_route_regs : arm.route >= 7 ? sm86_route_sm : arm.route >= 5 ? sm86_route_fast : sm86_route)(arm.route, L.router8.q, L.router8.s, x_, m, rfpart_, rfcnt_, rlog_, gsel_, gw_,
 +                       gsh_, L.stats, L.gmap, L.groups, ctab(L), L.ndev, jobs_, jw_, njobs_, coldcnt_, st_);
 +        else

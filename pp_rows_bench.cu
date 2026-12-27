@@ -8,6 +8,7 @@ namespace flash {
 #include "pp_rows.cuh"
 #include "pp_rows_mma.cuh"
 #include "pp_rows_v2.cuh"
+#include "pp_rows_exact.cuh"
 
 __global__ void seed_rows(uint4* w, uint4* tile, bf16* s, int8_t* a, float2* b, int n, int k, int m) {
     unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -85,6 +86,7 @@ static void bench(int m,int n,const std::vector<int>& modes) {
             case 32: return sm86_rows_tile<K,2,0,true>;
             case 33: return sm86_rows_tile<K,2,8,true>;
             case 34: return sm86_rows_tile<K,2,8>;
+            case 35: return sm86_rows_exact<K>;
             default: std::abort();
         }
     };
@@ -111,7 +113,7 @@ static void bench(int m,int n,const std::vector<int>& modes) {
     CUDA_CHECK(cudaEventCreate(&b));
     std::mt19937 gen(3090);
     auto order=modes;
-    std::vector<float> times[35];
+    std::vector<float> times[36];
     if (getenv("PROFILE")) {
         CUDA_CHECK(cudaProfilerStart());
         for (int mode:modes) run(mode,out);

@@ -3,6 +3,7 @@
 namespace flash {
 
 #include "pp_gate_stream.cuh"
+#include "pp_gate_exact.cuh"
 
 template<bool SharedTile, int Mode = 0>
 __global__ void __launch_bounds__(Mode >= 7 ? 512 : 256, 1) sm86_prefill_gu(const PfJob* __restrict__ jobs, const int* __restrict__ njobs,
@@ -25,7 +26,7 @@ __global__ void __launch_bounds__(Mode >= 7 ? 512 : 256, 1) sm86_prefill_gu(cons
         if constexpr (Mode >= 4) {
             if (job_s8<5>(pj.w.gq)) {
                 if constexpr (Mode >= 7)
-                    sm86_stream_job<8,Mode,true>(pj,tl,wl,xq,xqs,tmp,xs,ss,nullptr);
+                    sm86_stream_job<8,Mode == 33 ? 27 : Mode,true>(pj,tl,wl,xq,xqs,tmp,xs,ss,nullptr);
                 else {
 #pragma unroll 1
                     for (int h = 0; h < 2; ++h)
@@ -33,7 +34,9 @@ __global__ void __launch_bounds__(Mode >= 7 ? 512 : 256, 1) sm86_prefill_gu(cons
                 }
             } else {
                 auto go = [&]<int N>() {
-                    sm86_stream_job<N,Mode>(pj,tl,wl,xq,xqs,tmp,xs,ss,reinterpret_cast<uint4*>(tile));
+                    if constexpr (Mode == 33)
+                        sm86_exact_job<N>(pj,tl,wl,xq,xqs,tmp,xs,ss,reinterpret_cast<float*>(tile + 8192));
+                    else sm86_stream_job<N,Mode>(pj,tl,wl,xq,xqs,tmp,xs,ss,reinterpret_cast<uint4*>(tile));
                 };
                 if (pj.n <= 16) go.template operator()<2>();
                 else if (pj.n <= 32) go.template operator()<4>();
@@ -89,7 +92,7 @@ inline void sm86_prefill_gate(int mode, int blocks, const PfJob* jobs, const int
         const float* wl, const int8_t* xq, const float2* xqs, __half* act, cudaStream_t st) {
     constexpr size_t stages = (size_t)GQ_NST * GQ_TT * (GQ_KS + (GQ_KS / 64) * sizeof(float2));
     auto run = [&]<int Mode>() {
-        constexpr size_t bytes = stages + (Mode == 6 || Mode == 9 ? 49152 : 16384);
+        constexpr size_t bytes = stages + (Mode == 6 || Mode == 9 ? 49152 : Mode == 33 ? 32768 : 16384);
         static const bool configured = [] {
             CUDA_CHECK(cudaFuncSetAttribute(sm86_prefill_gu<true,Mode>, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes));
             return true;
@@ -115,6 +118,7 @@ inline void sm86_prefill_gate(int mode, int blocks, const PfJob* jobs, const int
     else if (mode == 30) run.template operator()<30>();
     else if (mode == 31) run.template operator()<31>();
     else if (mode == 32) run.template operator()<32>();
+    else if (mode == 33) run.template operator()<33>();
 #endif
     else if (mode == 1) {
         constexpr size_t bytes = stages + (size_t)GQ_TT * GRP * sizeof(__half);
