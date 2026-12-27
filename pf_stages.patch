@@ -1,0 +1,56 @@
+--- src/flash/flash.cu
++++ src/flash/flash.cu
+@@ -11260,5 +11260,16 @@
+     KCHK("hc pf1");
+ }
+-
++
++static __device__ unsigned long long stage_sums[LAYERS * 14];
++
++extern "C" int sm86_stage_sums(unsigned long long* out) {
++    CUDA_CHECK(cudaDeviceSynchronize());
++    CUDA_CHECK(cudaMemcpyFromSymbol(out, stage_sums, sizeof(stage_sums)));
++    void* ptr;
++    CUDA_CHECK(cudaGetSymbolAddress(&ptr, stage_sums));
++    CUDA_CHECK(cudaMemset(ptr, 0, sizeof(stage_sums)));
++    return LAYERS * 14;
++}
++
+ void Worker::trunk_batch_1r(int n, unsigned selmask) {
+     static bool said = false;
+@@ -11300,4 +11311,6 @@
+         if (p_.l0 + 1 < p_.l1) pfs_copy(p_.l0 + 1);
+     }
++    unsigned long long* marks;
++    CUDA_CHECK(cudaGetSymbolAddress((void**)&marks, stage_sums));
+     bool pend = false;  // part / inj hold an update not yet in R (the previous MoE)
+     for (int li = p_.l0; li < p_.l1; li++) {
+@@ -11313,5 +11326,17 @@
+             whole();
+         }
++        auto mark = [&](int id, const void* src, size_t words) {
++            k_dbg_hash<<<64, 256, 0, st_>>>(static_cast<const unsigned*>(src), words * n, marks + li * 14 + id);
++        };
++        auto mixer = [&](int id) {
++            mark(id, Rb, RW);
++            mark(id + 1, rinv_pf_, HC);
++            mark(id + 2, hh_pf_, LOWRANK / 2);
++            mark(id + 3, injb, HC);
++            mark(id + 4, xb, H / 2);
++            mark(id + 5, xhb, H / 2);
++        };
+         hc_read_pf1(L.hca, n, pend);
++        mixer(0);
+         if (dfl_ || cpt_cap_) dfl_tap(li, n, 0, n);  // [q35-dflash-build] (x_ = the whole batch here)
+         for (int c = 0; c < nch; c++) {
+@@ -11324,7 +11349,10 @@
+         cp_snap(li);  // [q35-d3-ckpt] this layer's state at the batch end (checkpoint batches only), before the push
+         cp_push(li);  // [q4cp] this layer's state / K / V -> the other card
++        mark(6, partb, H);
+         hc_read_pf1(L.hcm, n, true);  // + the mixer's update
++        mixer(7);
+         if (pfs_use_) CUDA_CHECK(cudaStreamWaitEvent(st_, pfs_cp_[li & 1], 0));
+         moe(L, n);
++        mark(13, partb, H);
+         if (pfs_use_ && li + 2 < p_.l1) {  // ring half li & 1 is free again: layer li + 2 goes there
+             CUDA_CHECK(cudaEventRecord(pfs_used_[li & 1], st_));

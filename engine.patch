@@ -962,3 +962,14 @@
 +        }
          return q;
      }
+--- src/flash/flash_kernels.cuh
++++ src/flash/flash_kernels.cuh
+@@ -7768,5 +7768,7 @@
+                 *reinterpret_cast<__half2*>(&act[r][c4 * 4]) = __floats2half2_rn(v.x, v.y);
+                 *reinterpret_cast<__half2*>(&act[r][c4 * 4 + 2]) = __floats2half2_rn(v.z, v.w);
+-                a += v.x * v.x + v.y * v.y + v.z * v.z + v.w * v.w;
++                // Match the shipped sm_86 FMUL(y,y) then FFMA(x,x,...), even with the CTA probe.
++                const float xy = __fmaf_rn(v.x, v.x, __fmul_rn(v.y, v.y));
++                a = __fadd_rn(a, __fmaf_rn(v.w, v.w, __fmaf_rn(v.z, v.z, xy)));
+             }
+ #pragma unroll

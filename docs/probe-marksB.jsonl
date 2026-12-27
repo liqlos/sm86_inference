@@ -1,0 +1,3 @@
+{"library":"mrki.so","n":4096,"arm":"stock","changed":545,"head":248320,"layer":1,"fields":["inv1","hh1","inj1","x1","xh1","mixer","R2","inv2","hh2","inj2","x2","xh2","moe"]}
+{"library":"mrki.so","n":8192,"arm":"stock","changed":545,"head":248320,"layer":1,"fields":["inv1","hh1","inj1","x1","xh1","mixer","R2","inv2","hh2","inj2","x2","xh2","moe"]}
+{"library":"mrki.so","n":64378,"arm":"stock","changed":545,"head":248320,"layer":1,"fields":["inv1","hh1","inj1","x1","xh1","mixer","R2","inv2","hh2","inj2","x2","xh2","moe"]}

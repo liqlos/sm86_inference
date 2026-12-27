@@ -30,6 +30,10 @@ target_sources(qflash_q35 PRIVATE "$PWD/down.cu" "$PWD/w8.cu" "$PWD/gu.cu" "$PWD
 target_include_directories(qflash_q35 PRIVATE "$PWD")
 EOF
 fi
+if [[ ${AUDIT_STAGES:-0} == 1 ]]; then
+    patch -p0 -d "$build/engine" --batch --fuzz=0 < pf_stages.patch
+    AUDIT_HEAD=1
+fi
 if [[ ${AUDIT_HEAD:-0} == 1 ]]; then
     patch -p0 -d "$build/engine" --batch --fuzz=0 < head_audit.patch
 fi
