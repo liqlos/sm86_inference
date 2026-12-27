@@ -29,6 +29,33 @@ __global__ void init_decode(float* q, uint8_t* k, uint8_t* v, float* ks, float* 
     v[i] = ((a >> 16) & 128u) | ((a ^ (a >> 13)) % 127u);
 }
 
+__global__ void qd_pair(const uint8_t* k, const uint8_t* v, uint8_t* pk, uint8_t* pv) {
+    const unsigned base = blockIdx.x * HD;
+    const unsigned d = threadIdx.x;
+    sm86_write_pair(pk + base, d, k[base + d], true);
+    sm86_write_pair(pv + base, d, v[base + d], false);
+}
+
+__global__ void qd_roundtrip(unsigned* errors) {
+    __shared__ __align__(16) uint8_t row[2][HD];
+    const unsigned d = threadIdx.x;
+    for (int b = 0; b < 2; ++b) {
+        const bool key = b == 0;
+        const unsigned side = key ? (d >> 3) & 1 : d & 1;
+        const unsigned i = blockIdx.x * (HD/2) + (key ? (d >> 4) * 8 + d % 8 : d >> 1);
+        const unsigned byte = (i >> (8 * (side ^ blockIdx.y))) & 255;
+        sm86_write_pair(row[b],d,byte,key);
+        __syncthreads();
+        const uint4 a = reinterpret_cast<const uint4*>(row[b])[d / 16];
+        unsigned out[8];
+        if (key) sm86_kv_half<true>(a,out);
+        else sm86_kv_half<false>(a,out);
+        const unsigned result = out[(d & 15)/2] >> (16*(d&1)) & 65535;
+        const unsigned expected = ((byte & 127) << 7) | ((byte & 128) << 8);
+        if (result != expected) atomicAdd(errors,1);
+    }
+}
+
 template<class T> static T* alloc(size_t n, const T* data = nullptr) {
     T* p = nullptr;
     CUDA_CHECK(cudaMalloc(&p, n * sizeof(T)));
@@ -101,6 +128,18 @@ int main(int argc, char** argv) {
     for (int i = 0; i < splits; ++i) d.o[i] = data + i * words;
     CUDA_CHECK(cudaFuncSetAttribute(k_qsa_dec<false>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)QD_SMEM));
     init_decode<<<kv_words / 256, 256>>>(q, k, v, ks, vs);
+    uint8_t *pk = nullptr, *pv = nullptr;
+    if (!patch && *std::max_element(modes.begin(),modes.end()) >= 25) {
+        unsigned* errors = alloc<unsigned>(1);
+        qd_roundtrip<<<dim3(512,2),HD>>>(errors);
+        unsigned n = 0;
+        CUDA_CHECK(cudaMemcpy(&n,errors,sizeof(n),cudaMemcpyDeviceToHost));
+        printf("PAIRS 65536 errors=%u\n",n);
+        if (n) return 5;
+        pk = alloc<uint8_t>(kv_words);
+        pv = alloc<uint8_t>(kv_words);
+        qd_pair<<<kv_words / HD, HD>>>(k,v,pk,pv);
+    }
     cudaStream_t stream;
     CUDA_CHECK(cudaStreamCreate(&stream));
     CUDA_CHECK(cudaDeviceSynchronize());
@@ -132,9 +171,10 @@ int main(int argc, char** argv) {
                         mode == 19 ? sm86_qd_tiles<3,4> : mode == 20 ? sm86_qd_tiles<3,5> :
                         mode == 21 ? sm86_qd_tiles<5,4> : mode == 22 ? sm86_qd_tiles<5,5> :
                         mode == 23 ? sm86_qd_tiles<7,4> : mode == 24 ? sm86_qd_tiles<7,5> :
+                        mode == 25 ? sm86_qd_tiles<15,4> : mode == 26 ? sm86_qd_tiles<15,5> :
                         mode >= 13 ? sm86_qd_tiles<0,5> : sm86_qd_tiles<0>;
             const int nw = mode > 16 ? (mode % 2 ? 4 : 5) : (mode >= 13 ? 5 : 4);
-            tile<<<dim3(NKV,4,8),nw*32,0,stream>>>(q,k,v,ks,vs,pos+i,stage,xq,mask,nsel+i,nullptr,nullptr);
+            tile<<<dim3(NKV,4,8),nw*32,0,stream>>>(q,mode >= 25 ? pk : k,mode >= 25 ? pv : v,ks,vs,pos+i,stage,xq,mask,nsel+i,nullptr,nullptr);
             if (check) sm86_qd_end<2,false><<<dim3(NQ,4),256,0,stream>>>(stage,d,nullptr,nullptr,xc);
             if (mode > 16) {
                 sm86_qd_end<2,true,true><<<dim3(NQ,4),256,0,stream>>>(stage,AttnDst{},q,out,xc);

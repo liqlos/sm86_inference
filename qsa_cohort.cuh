@@ -1,4 +1,5 @@
 #pragma once
+#include "kv_pair.cuh"
 
 // A CTA owns one original warp's tiles. W warps compute QK concurrently,
 // then four warps divide the V columns and replay all W tiles in order.
@@ -87,6 +88,10 @@ __global__ void __launch_bounds__(W*32) sm86_qd_tiles(
 #pragma unroll
                 for (int h = 0; h < 2; ++h) {
                     const unsigned x = packed[2 * (j & 1) + h];
+                    if constexpr (Tweak & 8) {
+                        sm86_kv_bits(x, a[h], a[h+2]);
+                        continue;
+                    }
                     const unsigned lo = __shfl_sync(0xffffffffu, x, t >> 1, 4);
                     const unsigned hi = __shfl_sync(0xffffffffu, x, 2 + (t >> 1), 4);
                     const unsigned perm = (t & 1) ? 0x3322 : 0x1100;
@@ -170,8 +175,11 @@ __global__ void __launch_bounds__(W*32) sm86_qd_tiles(
 #pragma unroll
                     for (int h = 0; h < 2; ++h) {
                         const unsigned x = val[pair * 2 + h];
-                        a[2 * h] = ((x << 7) & 0x3f803f80u) | ((x << 8) & 0x80008000u);
-                        a[2 * h + 1] = ((x >> 1) & 0x3f803f80u) | (x & 0x80008000u);
+                        if constexpr (Tweak & 8) sm86_kv_bits(x, a[2*h], a[2*h+1]);
+                        else {
+                            a[2 * h] = ((x << 7) & 0x3f803f80u) | ((x << 8) & 0x80008000u);
+                            a[2 * h + 1] = ((x >> 1) & 0x3f803f80u) | (x & 0x80008000u);
+                        }
                         accum[dp + pair][2*h] *= c.x;
                         accum[dp + pair][2*h+1] *= c.y;
                     }
