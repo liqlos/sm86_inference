@@ -1,0 +1,174 @@
+--- src/flash/flash_kernels.cuh
++++ src/flash/flash_kernels.cuh
+@@ -17,6 +17,8 @@
+ #define FLASH_HCU_H16 1  // prefill HC up: fp16-accumulate MMA per 64-k group (0: fp32 accumulate)
+ #endif
+ namespace flash {
++#define SM86_KV_PAIRS 1
++#include "kv_pair.cuh"
+ 
+ __device__ __forceinline__ float silu(float x) { return x / (1.f + __expf(-x)); }
+ __device__ __forceinline__ float sigm(float x) { return 1.f / (1.f + __expf(-x)); }
+@@ -1840,7 +1842,7 @@
+             if (d == 0) (isk ? ks : vs)[pr * NKV + kvh] = sc;
+             return;
+         }
+-        (isk ? kc : vc)[((size_t)row * NKV + kvh) * HD + d] = q8b;
++        sm86_write_pair((isk ? kc : vc) + ((size_t)row * NKV + kvh) * HD, d, q8b, isk);
+         if (d == 0) (isk ? ks : vs)[row * NKV + kvh] = sc;
+     }
+ }
+@@ -4175,8 +4177,8 @@
+             const uint4 kw = *reinterpret_cast<const uint4*>(Kr + key * HD + ch * 16);
+             const uint4 vw = *reinterpret_cast<const uint4*>(Vr + key * HD + ch * 16);
+             uint32_t kh[8], vh[8];
+-            f8x4_h(kw.x, kh[0], kh[1]); f8x4_h(kw.y, kh[2], kh[3]); f8x4_h(kw.z, kh[4], kh[5]); f8x4_h(kw.w, kh[6], kh[7]);
+-            f8x4_h(vw.x, vh[0], vh[1]); f8x4_h(vw.y, vh[2], vh[3]); f8x4_h(vw.z, vh[4], vh[5]); f8x4_h(vw.w, vh[6], vh[7]);
++            sm86_kv_half<true>(kw, kh);
++            sm86_kv_half<false>(vw, vh);
+             uint4* kd = reinterpret_cast<uint4*>(Ks + key * TA_SROW + ch * 16);
+             uint4* vd = reinterpret_cast<uint4*>(Vs + key * TA_SROW + ch * 16);
+             kd[0] = make_uint4(kh[0], kh[1], kh[2], kh[3]);
+@@ -4618,15 +4620,15 @@
+                 if (KV1) {  // K only now; V into the same buffer after Q.K
+                     const uint4 kw = ok ? __ldg(kp + c) : make_uint4(0, 0, 0, 0);
+                     uint32_t kh[8];
+-                    f8x4_h(kw.x, kh[0], kh[1]); f8x4_h(kw.y, kh[2], kh[3]); f8x4_h(kw.z, kh[4], kh[5]); f8x4_h(kw.w, kh[6], kh[7]);
++                    sm86_kv_half<true>(kw, kh);
+                     uint4* kd = reinterpret_cast<uint4*>(Ks + key * QD_SROW + hf * 128 + c * 16);
+                     kd[0] = make_uint4(kh[0], kh[1], kh[2], kh[3]); kd[1] = make_uint4(kh[4], kh[5], kh[6], kh[7]);
+                     continue;
+                 }
+                 const uint4 kw = ok ? __ldg(kp + c) : make_uint4(0, 0, 0, 0), vw = ok ? __ldg(vp + c) : make_uint4(0, 0, 0, 0);
+                 uint32_t kh[8], vh[8];
+-                f8x4_h(kw.x, kh[0], kh[1]); f8x4_h(kw.y, kh[2], kh[3]); f8x4_h(kw.z, kh[4], kh[5]); f8x4_h(kw.w, kh[6], kh[7]);
+-                f8x4_h(vw.x, vh[0], vh[1]); f8x4_h(vw.y, vh[2], vh[3]); f8x4_h(vw.z, vh[4], vh[5]); f8x4_h(vw.w, vh[6], vh[7]);
++                sm86_kv_half<true>(kw, kh);
++                sm86_kv_half<false>(vw, vh);
+                 uint4* kd = reinterpret_cast<uint4*>(Ks + key * QD_SROW + hf * 128 + c * 16);
+                 uint4* vd = reinterpret_cast<uint4*>(Vs + key * QD_SROW + hf * 128 + c * 16);
+                 kd[0] = make_uint4(kh[0], kh[1], kh[2], kh[3]); kd[1] = make_uint4(kh[4], kh[5], kh[6], kh[7]);
+@@ -4711,7 +4713,7 @@
+             for (int c = 0; c < 8; c++) {
+                 const uint4 vw = vok ? __ldg(vrow + c) : make_uint4(0, 0, 0, 0);
+                 uint32_t vh[8];
+-                f8x4_h(vw.x, vh[0], vh[1]); f8x4_h(vw.y, vh[2], vh[3]); f8x4_h(vw.z, vh[4], vh[5]); f8x4_h(vw.w, vh[6], vh[7]);
++                sm86_kv_half<false>(vw, vh);
+                 uint4* vd = reinterpret_cast<uint4*>(Vs + key * QD_SROW + hf * 128 + c * 16);
+                 vd[0] = make_uint4(vh[0], vh[1], vh[2], vh[3]); vd[1] = make_uint4(vh[4], vh[5], vh[6], vh[7]);
+             }
+@@ -4952,7 +4954,7 @@
+             for (int c = 0; c < 8; c++) {
+                 const uint4 kw = ok ? __ldg(kp + c) : make_uint4(0, 0, 0, 0);
+                 uint32_t kh[8];
+-                f8x4_h(kw.x, kh[0], kh[1]); f8x4_h(kw.y, kh[2], kh[3]); f8x4_h(kw.z, kh[4], kh[5]); f8x4_h(kw.w, kh[6], kh[7]);
++                sm86_kv_half<true>(kw, kh);
+                 uint4* kd = reinterpret_cast<uint4*>(Ks + key * QD_SROW + hf * 128 + c * 16);
+                 kd[0] = make_uint4(kh[0], kh[1], kh[2], kh[3]); kd[1] = make_uint4(kh[4], kh[5], kh[6], kh[7]);
+             }
+@@ -5032,7 +5034,7 @@
+             for (int c = 0; c < 8; c++) {
+                 const uint4 vw = vok ? __ldg(vrow + c) : make_uint4(0, 0, 0, 0);
+                 uint32_t vh[8];
+-                f8x4_h(vw.x, vh[0], vh[1]); f8x4_h(vw.y, vh[2], vh[3]); f8x4_h(vw.z, vh[4], vh[5]); f8x4_h(vw.w, vh[6], vh[7]);
++                sm86_kv_half<false>(vw, vh);
+                 uint4* vd = reinterpret_cast<uint4*>(Vs + key * QD_SROW + hf * 128 + c * 16);
+                 vd[0] = make_uint4(vh[0], vh[1], vh[2], vh[3]); vd[1] = make_uint4(vh[4], vh[5], vh[6], vh[7]);
+             }
+@@ -5274,7 +5276,7 @@
+             for (int c = 0; c < 8; c++) {
+                 const uint4 kw = ok ? __ldg(kp + c) : make_uint4(0, 0, 0, 0);
+                 uint32_t kh[8];
+-                f8x4_h(kw.x, kh[0], kh[1]); f8x4_h(kw.y, kh[2], kh[3]); f8x4_h(kw.z, kh[4], kh[5]); f8x4_h(kw.w, kh[6], kh[7]);
++                sm86_kv_half<true>(kw, kh);
+                 uint4* kd = reinterpret_cast<uint4*>(Ks + key * QD_SROW + hf * 128 + c * 16);
+                 kd[0] = make_uint4(kh[0], kh[1], kh[2], kh[3]); kd[1] = make_uint4(kh[4], kh[5], kh[6], kh[7]);
+             }
+@@ -5302,7 +5304,7 @@
+             for (int c = 0; c < 8; c++) {
+                 const uint4 vw = vok ? __ldg(vrow + c) : make_uint4(0, 0, 0, 0);
+                 uint32_t vh[8];
+-                f8x4_h(vw.x, vh[0], vh[1]); f8x4_h(vw.y, vh[2], vh[3]); f8x4_h(vw.z, vh[4], vh[5]); f8x4_h(vw.w, vh[6], vh[7]);
++                sm86_kv_half<false>(vw, vh);
+                 uint4* vd = reinterpret_cast<uint4*>(Vs + key * QD_SROW + hf * 128 + c * 16);
+                 vd[0] = make_uint4(vh[0], vh[1], vh[2], vh[3]); vd[1] = make_uint4(vh[4], vh[5], vh[6], vh[7]);
+             }
+--- src/flash/flash.cu
++++ src/flash/flash.cu
+@@ -7790,6 +7790,8 @@
+ // (bit-identical cache rows); no attention, no exchanges (every card skips the same work), no o_proj.
+ // KEEP IN SYNC with the K/V + indexer-key launches at the top of qsa() (a change to one alone desyncs the MTP cache).
+ void Worker::qsa_kv(Layer& L, int m) {
++    CHECK(p_.ngpu == 1 && p_.own0 == 0 && p_.own == p_.period && !kvs_ && !kv4_ && !kvmap(L).pt && !qsa_a_,
++          "sm86 paired KV requires one resident FP8 shard");
+     lend_use(proj_, (size_t)m * L.qkv.n * 4, "QSA proj rows");
+     const int ql = p_.q1 - p_.q0;
+     const int ld = L.qkv.n;
+@@ -7835,6 +7837,8 @@
+ }
+ 
+ void Worker::qsa(Layer& L, int li, int pos, int m) {
++    CHECK(p_.ngpu == 1 && p_.own0 == 0 && p_.own == p_.period && !kvs_ && !kv4_ && !kvmap(L).pt && !qsa_a_,
++          "sm86 paired KV requires one resident FP8 shard");
+     (void)li; (void)pos;
+     float* const proj0 = proj_;
+     float* const ax0 = attn_x_;
+@@ -8171,6 +8175,8 @@
+             if (!sel_on_) kv_need(L, mr, pp, nullptr, rbcur_, mr <= DECM ? psel_ : nullptr);  // streaming: every visible key resident (no selection)
+             static const bool rows_k = env_int("FLASH_ATTN_ROWS", 1);
+             static const bool tc_k = env_int("FLASH_ATTN_TC", 1);
++            CHECK(dec_k_ && mr <= XROWS && !env_str("FLASH_DEC_NOPF") && env_int("FLASH_ATTN_TC", 2) == 2,
++                  "sm86 paired KV reader missing");
+             if (tc_k && !sel_on_ && mr > 8 && !dinv) {  // prefill chunk without block selection: tensor cores
+                 static const int tcv = env_int("FLASH_ATTN_TC", 2);
+                 if (tcv == 2) {  // 2 heads x 32 rows per block, fast fp8 widening, Q in registers
+@@ -8205,6 +8211,7 @@
+                 static const bool qpf_ce_on = env_int("FLASH_QPF_CE", 1);
+                 const bool ce_x = xstage_ && comm_.xfer == kXferCE;
+                 if (pfsel && !pfdec_ && pf_ && sel_on_ && mr > DECM && std::min(pfs, attn_split_) >= 1 && (!ce_x || qpf_ce_on)) {
++                    CHECK(false, "sm86 paired KV does not use pfsel");
+                     const int S = std::min(pfs, attn_split_);
+                     for (int z = 1; z < S; z++) d.o[z] = attn_spl_ + (size_t)(z - 1) * kIdxRows * NQ * (HD + 2);
+                     const size_t smem = qpf_smem(lbmax);
+@@ -8349,6 +8356,7 @@
+                     d2.o[0] = attnB_;
+                     QpUnion qu = qpu_;
+                     qu.ctr = nullptr;
++                    CHECK(false, "sm86 paired KV does not use the pfsel oracle");
+                     k_qpf_union<<<(mr + QP_R - 1) / QP_R, 256, (size_t)((lbmax + 31) / 32) * 4, st_>>>(isel_, insel_, mr, lbmax, qu);
+                     k_qsa_pfsel<true, true><<<dim3(NKV, (mr + QP_R - 1) / QP_R, 1), QP_W * 32, smem, st_>>>(qb, L.kc, L.vc, L.ks, L.vs, pp, d2,
+                                                                                                     p_, xq, isel_, insel_, lbmax, mr, rbcur_, q16, 3, qu);
+--- src/flash/flash_batch.cuh
++++ src/flash/flash_batch.cuh
+@@ -732,6 +732,8 @@
+ 
+ // decode-path QSA (GQA-tile attention with block selection) over rows of several slots
+ void Worker::qsa_b(Layer& L, int li, int m, const int* rp, const int* rb, const int* rs, const int* srow, int nsg) {
++    CHECK(p_.ngpu == 1 && p_.own0 == 0 && p_.own == p_.period && !kvs_ && !kv4_ && !kvmap(L).pt,
++          "sm86 paired KV requires one resident FP8 shard");
+     const int ql = p_.q1 - p_.q0;
+     const int ld = L.qkv.n;
+     const KvBase& kb = kvb_.at(kvi_.at(li));
+@@ -839,9 +841,10 @@
+     const bool cohort = measuring && arm.att == 5 && (arm.side & 4) && m == 1 && dec_split_ == 8 &&
+                         p_.ngpu == 1 && p_.own0 == 0 && p_.own == p_.period && !kvmap(L).pt;
+     if (measuring && arm.att >= 2) {
++        CHECK(cohort, "sm86 paired KV requires one decode row");
+         CHECK(!kv4_ && !kvs_ && qd_mint(m, dec_split_) == 0, "sm86 requires FP8 unchunked resident KV");
+         if (cohort) {
+-            sm86_qd_tiles<3,5><<<dim3(NKV,4,8),160,0,st_>>>(qbuf_, kb.kc, kb.vc, kb.ks, kb.vs, posd_, d, xq, isel_, insel_, rp, rb);
++            sm86_qd_tiles<15,5><<<dim3(NKV,4,8),160,0,st_>>>(qbuf_, kb.kc, kb.vc, kb.ks, kb.vs, posd_, d, xq, isel_, insel_, rp, rb);
+         } else if (arm.att >= 4) {
+             CHECK(sm86_qsa_pipe(4, qbuf_, kb.kc, kb.vc, kb.ks, kb.vs, posd_, d, p_, xq, isel_, insel_, lbmax, rp, rb,
+                                false, kvmap(L), nullptr, 0, m, dec_split_, st_), "sm86 blocked pipe");
+--- src/flash/flash_capi.cpp
++++ src/flash/flash_capi.cpp
+@@ -2921,7 +2921,7 @@
+     std::string dk_fingerprint(const std::string& model) {
+         std::ostringstream fp;
+         char rp[PATH_MAX];
+-        fp << "qfk2|build " << qe_internal_build_id() << "|" << (realpath(model.c_str(), rp) ? rp : model.c_str());
++        fp << "qfk2|kvfmt fp8paired1|build " << qe_internal_build_id() << "|" << (realpath(model.c_str(), rp) ? rp : model.c_str());
+         std::vector<std::string> files;
+         if (DIR* d = opendir(model.c_str())) {
+             while (dirent* de = readdir(d)) {

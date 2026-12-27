@@ -13,7 +13,7 @@ from tokenizers import Tokenizer
 
 from decode import Engine, PROMPTS, decode, require
 
-MODES = dict(inp=8, out=28, hd=184, hu=24, mid=14, rt=30, rec=23, gu=24, dn=32, pf=8191, side=255, att=5, sh=9, layout=5, idx=29, scr=6, rows=6, pgu=34, ptest=1, patt=59, phd=2, pdn=2, pjobs=6, pidx=14, ix=17, ab=8, phu=10, ce=6)
+MODES = dict(inp=8, out=28, hd=184, hu=24, mid=14, rt=30, rec=23, gu=24, dn=32, pf=8191, side=255, att=5, sh=9, layout=5, idx=29, scr=6, rows=6, pgu=34, ptest=1, patt=66, phd=2, pdn=2, pjobs=6, pidx=14, ix=17, ab=8, phu=10, ce=6)
 
 
 def config(label, index, audit):
@@ -28,7 +28,7 @@ def config(label, index, audit):
             require(not (key == "rt" and value == 3), term)
             require(key != "hd" or value <= 46 or 81 <= value <= 98 or 110 <= value <= 129 or value in (165, 184), term)
             require(key != "pgu" or value <= 9 or value in (27, 34), term)
-            require(key != "patt" or value <= 8 or value in (34, 35, 39, 49, 53, 59), term)
+            require(key != "patt" or value <= 8 or value in (34, 35, 39, 49, 53, 59, 66), term)
             values[key] = value
     require(values["inp"] != 8 or values["hu"], "inp8 requires hu1 or hu2")
     require(values["rec"] != 11 or (values["out"] >= 18 and values["side"] < 8), "rec11 needs Z ready")

@@ -13,6 +13,8 @@ if [[ ${1:-} == idle ]]; then
 elif [[ ${1:-} == kf ]]; then
     build=build/kf
     flags+=(-DCMAKE_CUDA_FLAGS=-DSM86_KF_DIRECT)
+elif [[ ${1:-} == paired ]]; then
+    build=build/paired
 elif [[ ${1:-} == reference ]]; then
     build=build/reference
     label=$rev
@@ -26,6 +28,8 @@ if [[ ${1:-} != reference ]]; then
     fi
     if [[ ${1:-} == kf ]]; then
         patch -p0 -d "$build/engine" --batch --fuzz=0 < kf_layout.patch
+    elif [[ ${1:-} == paired ]]; then
+        patch -p0 -d "$build/engine" --batch --fuzz=0 < paired_cache.patch
     fi
     cat >>"$build/engine/CMakeLists.txt" <<EOF
 

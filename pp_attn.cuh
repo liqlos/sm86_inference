@@ -514,7 +514,7 @@ __global__ void __launch_bounds__(128, 2) sm86_rowp(const float* __restrict__ qb
 static void sm86_pp_attention(int mode, const float* qb, const uint8_t* kc, const uint8_t* vc, const float* ks,
         const float* vs, const int* pos, AttnDst dst, Plan p, Xchg xq, const int* sel, const int* nsel,
         int lbmax, int m, const int* rbase, cudaStream_t st) {
-    if (mode == 34 || mode == 35 || mode == 39 || mode == 49 || mode == 53 || mode == 59) {
+    if (mode == 34 || mode == 35 || mode == 39 || mode == 49 || mode == 53 || mode == 59 || mode == 66) {
         const dim3 grid((m + 1) / 2, NKV);
         auto run = [&]<int Stages, int Tweak = 3>() {
             sm86_rowp_retain<Stages,Tweak><<<grid, 128, int(SM86_PP_RETAIN_SMEM<Stages>), st>>>(
@@ -525,6 +525,9 @@ static void sm86_pp_attention(int mode, const float* qb, const uint8_t* kc, cons
         else if (mode == 49) run.template operator()<2,783>();
         else if (mode == 53) run.template operator()<2,3855>();
         else if (mode == 59) run.template operator()<2,28431>();
+#ifdef SM86_KV_PAIRS
+        else if (mode == 66) run.template operator()<2,20351>();
+#endif
         else run.template operator()<2>();
         return;
     }

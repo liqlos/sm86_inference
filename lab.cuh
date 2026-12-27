@@ -104,6 +104,11 @@ static std::vector<std::pair<const char*, size_t>> trace_fields;
 static size_t trace_size = 0;
 
 extern "C" int sm86_arm(const Arm* a) {
+#ifdef SM86_KV_PAIRS
+    if (a->id && (a->patt != 66 || a->att != 5 || !(a->side & 4))) return -1;
+#else
+    if (a->patt == 66) return -1;
+#endif
     arm = *a;
     if (arm.ptest) {
         const unsigned long long zeros[16] = {};
