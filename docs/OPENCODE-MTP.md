@@ -1,68 +1,70 @@
-# OpenCode с MTP на одной RTX 3090
+# OpenCode with MTP on one RTX 3090
 
-[Профиль Home Lab](../README.md#что-использовать-в-home-lab) · [Параллельные замеры и скорости по сессиям](#параллельные-сессии-через-основной-брокер) · [Методика](METHOD.md)
+[Parallel measurements and per-session rates](#parallel-sessions-through-the-main-broker) · [Method](METHOD.md)
 
-В отчёте два этапа. Сначала сравнивали пути генерации для одного запроса при двух доступных слотах. Затем подали 2, 4 и 8 запросов при восьми слотах. Полная сверка логитов из [отдельного replay без MTP](QENGINE-271.md) на эти запуски не распространяется.
+The original test environment (Home Lab) used QEngine 2.7.1, fast K=1 on one RTX 3090 (GPU 1), up to eight dynamic sessions and a shared 229,376-token KV pool. On that installation, OpenCode selects **`local`** through the main GPU Broker. K=1 proposes one draft token per session per MTP step. Slots fill as requests arrive. Normal use requires no scripts. [switch_ab.sh](../broker/switch_ab.sh) overwrites the profile and restarts the main broker.
 
-## Первый этап · один активный запрос
+The first stage compared generation paths for one request with two slots available. The second submitted 2, 4 and 8 requests with eight slots available. The full logit comparison from the [separate replay without MTP](QENGINE-271.md) does not apply to these runs.
 
-Home Lab, 27 декабря 2026. Основной GPU Broker на 8096, обычный alias local, GPU 1, QEngine 2.7.1, Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207. Две доступные позиции в планировщике, одно активное задание OpenCode. Контекст до 224 Ки токенов, без vision, DFlash, lookup и корпуса. Для K=2 загружена голова MTP. У K=0 генерация без драфтов. Оба варианта сохраняют место под голову и не используют совмещение буферов одиночного слота. На карте помещается около 39,5 тыс. из 40 960 групп. В этом опыте часть весов может находиться в RAM, поэтому в профиле отключено требование resident_only.
+## First stage · one active request
 
-[Клиент](../opencode/opencode_ab.py) запускал настоящий OpenCode CLI на Mac с отдельными настройками через SSH-туннель 18472 → 8096. Для повторяемости инструменты запрещены. Одна и та же задача обзора кода и разбора использования контекста на последних 30 000 токенов начального входа из окна history-81200 и исходниках проекта. Фрагмент переписки взят из ранее очищенной локальной выгрузки. В Git нет ни переписки, ни ответа. Служебные сообщения CLI различаются на несколько токенов. Генерация включала рассуждения, автоматическую задачу OpenCode и продолжения. Скорость в таблице относится к первому большому ответу на 3072 токена. Время всего CLI зависит и от длины последующих ответов. first_event_s относится к событию OpenCode, измерять по нему время до первого токена нельзя. broker_tps — опрос display.generation_tps раз в секунду, как источник показания TokGauge, включая паузы и повторяющиеся выборки.
+Home Lab, December 27, 2026. The main GPU Broker ran on port 8096 with the regular alias local, GPU 1, QEngine 2.7.1 and Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207. Two scheduler slots were available, with one active OpenCode task. Context was up to 224 Ki tokens, without vision, DFlash, lookup or the corpus. K=2 loaded the MTP head. K=0 generated without drafts. Both variants reserved space for the head and did not reuse single-slot buffers. About 39.5k of 40,960 groups fit on the card. Some weights could reside in RAM, so the profile disabled resident_only.
 
-## Почему понадобился другой путь генерации
+The [client](../opencode/opencode_ab.py) ran the actual OpenCode CLI on a Mac with separate settings through an SSH tunnel from 18472 to 8096. Tools were disabled for repeatability. Each run used the same code review and context-usage analysis task, with the last 30,000 tokens of initial input from the history-81200 window and project sources. The conversation excerpt came from a previously cleaned local export. Neither the conversation nor the response is in Git. CLI service messages differ by a few tokens. Generation included reasoning, an automatic OpenCode task and continuations. The table rate covers the first large 3072-token response. Total CLI time also depends on subsequent response lengths. first_event_s measures an OpenCode event and cannot measure time to first token. broker_tps polls display.generation_tps once per second, as used by TokGauge, including pauses and repeated samples.
 
-В первых опытах [K=0](../results/opencode/opencode-single0.txt) и [K=2](../results/opencode/opencode-single2.txt) ускоренный prefill работал, но сервер при одном активном запросе использовал step. Получили 161,05 и 274,16 ток/с. В [контейнере](../broker/Dockerfile.ab) для AB_ARM одиночная сессия идёт через step_batch. В [патче](../engine/patches/2.7.1/mtp271.patch) несколько зависимых строк при проверке черновика используют исходную свёртку и рекуррентное обновление GDN. Для матриц и внимания остаются подходящие по размеру варианты. Группы свыше восьми строк обходят специализированный путь trunk_b. Проверка 30 885 строк из предыдущего отчёта касалась режима без MTP на другом стенде. На сервер с MTP она не распространяется.
+## Why another generation path was needed
 
-## Как повторить
+In the first experiments, [K=0](../results/opencode/opencode-single0.txt) and [K=2](../results/opencode/opencode-single2.txt), accelerated prefill worked, but the server used step for one active request. The rates were 161.05 and 274.16 tokens/s. In the [container](../broker/Dockerfile.ab), a single session uses step_batch for AB_ARM. In the [patch](../engine/patches/2.7.1/mtp271.patch), multiple dependent rows during draft verification use the original convolution and recurrent GDN update. Matrices and attention retain variants appropriate to their size. Groups over eight rows bypass the specialized trunk_b path. The previous comparison of 30,885 rows covered the non-MTP mode on another setup. It does not cover the MTP server.
 
-На Home Lab в каталоге проекта выполнить `./engine/build271.sh reference` и `./engine/build271.sh mtp`. Для сборки образа передавать Docker только нужные файлы. Базовый образ 2.7.0 предоставляет системные зависимости, код сервера и обе библиотеки берутся из 2.7.1.
+## Reproducing the runs
+
+On Home Lab, run `./engine/build271.sh reference` and `./engine/build271.sh mtp` from the project directory. Pass only the required files to Docker for the image build. The 2.7.0 base image supplies system dependencies, while the server code and both libraries come from 2.7.1.
 
 ```bash
 tar cf - broker/Dockerfile.ab build/native271/engine/{server,VERSION} build/mtp271/libqflash_q35.so build/native271/libqflash_q35.so broker/serve_ab.py replay/sweep.py replay/decode.py | docker build -f broker/Dockerfile.ab -t qengine:sm86-271-batch -
 ```
 
-[Скрипт переключения](../broker/switch_ab.sh) перезаписывает профиль Qwen4 QEngine в broker-local и перезапускает основной брокер. Прежний профиль двух карт сохранён в Git Home Lab на f9e7747. Первый аргумент — native, batch (штатная библиотека через step_batch) или fast. Второй — K (0, 1 или 2), третий — число слотов (2 по умолчанию либо 8). На первом этапе использовались K=0 и K=2. Дождаться тестового ответа и запустить на Mac `build/replay-env/bin/python opencode/opencode_ab.py` через туннель. Для дополнительного контроля с тем же файлом выполнить `python3 opencode/fixed_ab.py`. В каталоге build/opencode-ab остаётся закрытый текст задания. Его можно убрать после завершения проверок.
+The [switch script](../broker/switch_ab.sh) overwrites the Qwen4 QEngine profile in broker-local and restarts the main broker. The previous two-card profile is saved in Home Lab Git at f9e7747. The first argument is native, batch (stock library through step_batch) or fast. The second is K (0, 1 or 2), and the third is the slot count (2 by default or 8). The first stage used K=0 and K=2. Wait for the test response, then run `build/replay-env/bin/python opencode/opencode_ab.py` on the Mac through the tunnel. For an additional control using the same file, run `python3 opencode/fixed_ab.py`. The private task text remains in build/opencode-ab and can be removed after verification.
 
-## Результаты через основной брокер
+## Results through the main broker
 
-| Сборка | MTP | Вход | Обработка входа, с | 3072 токена, с | Генерация, ток/с | Весь CLI, с |
+| Build | MTP | Input tokens | Input, s | 3072 tokens, s | Generation, tokens/s | Entire CLI, s |
 |---|---:|---:|---:|---:|---:|---:|
-| [Штатная](../results/opencode/opencode-native0.txt) | 0 | 63 758 | 6,63 | 19,14 | 160,47 | 43,46 |
-| [Ускоренная](../results/opencode/opencode-fast0.txt) | 0 | 63 757 | 5,59 | 14,97 | 205,16 | 32,65 |
-| [Штатная](../results/opencode/opencode-native2.txt) | 2 | 63 759 | 6,73 | 11,36 | 270,44 | 35,74 |
-| [Ускоренная](../results/opencode/opencode-fast2.txt) | 2 | 63 761 | 5,80 | 10,53 | 291,87 | 29,27 |
+| [Stock](../results/opencode/opencode-native0.txt) | 0 | 63 758 | 6.63 | 19.14 | 160.47 | 43.46 |
+| [Fast](../results/opencode/opencode-fast0.txt) | 0 | 63 757 | 5.59 | 14.97 | 205.16 | 32.65 |
+| [Stock](../results/opencode/opencode-native2.txt) | 2 | 63 759 | 6.73 | 11.36 | 270.44 | 35.74 |
+| [Fast](../results/opencode/opencode-fast2.txt) | 2 | 63 761 | 5.80 | 10.53 | 291.87 | 29.27 |
 
-Прирост от наших изменений на генерации без MTP составил 27,85%, с MTP 7,92%. Сам MTP на ускоренной версии дал 42,26%. На главном ответе штатной версии подтверждено 1704 из 2729 предложенных токенов, ускоренной 1627 из 2881. В обоих случаях lookup 0/0. При проверке нескольких строк часть ядер одиночного декодирования уступает место многорядным реализациям. Из этих замеров нельзя отдельно вычислить цену головы MTP или отнести к ней разницу в доле принятых токенов. Для каждой клетки есть один основной ответ. Меняются условия генерации и продолжения, поэтому сравнение полного времени CLI только ориентировочное.
+Our changes increased generation speed by 27.85% without MTP and 7.92% with MTP. MTP itself gave 42.26% on fast. For the main response, stock accepted 1704 of 2729 proposed tokens and fast accepted 1627 of 2881. Lookup was 0/0 in both cases. Verification of multiple rows replaces some single-decode kernels with multi-row implementations. These measurements cannot isolate the MTP head cost or attribute the difference in acceptance rate to it. Each cell has one main response. Generation and continuations vary, so total CLI time comparisons are approximate.
 
-## Повтор с фиксированным запросом
+## Repeat with a fixed request
 
-Дополнительно через /v1/chat/completions основного брокера передано одно тело запроса без системных сообщений CLI. SHA-256 c2f439e2bba07c26cd805cf3448ebc415517d2bb4396b5a856743609748aeaa3, seed 13, температура 0, без кешированного префикса. Все запуски дали 60 816 входных токенов и 1536 выходных, в том числе 602 токена рассуждений. Последний столбец — начало SHA-256 пары полей reasoning_content и content в JSON.
+One request body without CLI system messages was also sent through /v1/chat/completions on the main broker. SHA-256 c2f439e2bba07c26cd805cf3448ebc415517d2bb4396b5a856743609748aeaa3, seed 13, temperature 0, no cached prefix. All runs produced 60,816 input tokens and 1536 output tokens, including 602 reasoning tokens. The last column is the SHA-256 prefix of the JSON pair of reasoning_content and content fields.
 
-| Библиотека и путь | K | Вход, с | Генерация, с | ток/с | Хеш ответа |
+| Library and path | K | Input, s | Generation, s | tokens/s | Response hash |
 |---|---:|---:|---:|---:|---|
-| native, step | 0 | 6,339 | 9,516 | 161,41 | d2e6a798e081 |
-| fast, step_batch | 0 | 5,447 | 7,497 | 204,87 | dcc527ee1a04 |
-| native, step | 2 | 6,407 | 5,966 | 257,47 | 0e740eaad695 |
-| fast, step_batch | 2 | 5,417 | 5,269 | 291,49 | 2ba3e0fd4f58 |
-| fast, step_batch после перезапуска | 2 | 5,351 | 5,269 | 291,49 | 2ba3e0fd4f58 |
-| native, step_batch | 2 | 6,329 | 6,236 | 246,30 | 2ba3e0fd4f58 |
+| native, step | 0 | 6.339 | 9.516 | 161.41 | d2e6a798e081 |
+| fast, step_batch | 0 | 5.447 | 7.497 | 204.87 | dcc527ee1a04 |
+| native, step | 2 | 6.407 | 5.966 | 257.47 | 0e740eaad695 |
+| fast, step_batch | 2 | 5.417 | 5.269 | 291.49 | 2ba3e0fd4f58 |
+| fast, step_batch after restart | 2 | 5.351 | 5.269 | 291.49 | 2ba3e0fd4f58 |
+| native, step_batch | 2 | 6.329 | 6.236 | 246.30 | 2ba3e0fd4f58 |
 
-Контроль с тем же способом проверки черновиков даёт 246,30 → 291,49 ток/с, +18,35%. В native и fast при K=2 с step_batch совпали все 725 шагов по общему числу, 810 принятых из 1443 предложенных и полный SHA-256 ответа 2ba3e0fd4f58f06422fcf0238a0238c769701492c69fbe6114041a9663d14d6c. В стандартном одиночном step той же библиотеки ответ отличается. Таким образом, смена пути сервера влияет на результат даже без патча CUDA. Операция K=0 отдельно с native step_batch в этом опыте не проверялась. Эти проверки сравнивают текст на одном задании, без доказательства идентичности логитов. На время испытаний вариант native с принудительным step_batch запускался из отдельного слоя образа, в рецепте для повторения его выбирает AB_BATCH.
+The control using the same draft verification path gives 246.30 → 291.49 tokens/s, +18.35%. Native and fast at K=2 with step_batch matched in total step count (725), accepted tokens (810 of 1443 proposed), and full response SHA-256 2ba3e0fd4f58f06422fcf0238a0238c769701492c69fbe6114041a9663d14d6c. The standard single step path in the same library produced a different response. Changing the server path can therefore affect the result even without the CUDA patch. K=0 with native step_batch was not separately tested here. These checks compare text on one task and do not establish identical logits. During testing, native with forced step_batch ran from a separate image layer. AB_BATCH selects it in the reproduction recipe.
 
-## Параллельные сессии через основной брокер
+## Parallel sessions through the main broker
 
-27 декабря 2026. Тот же GPU 1, образ, веса и версии библиотек, но теперь восемь слотов во всех опытах. Общий фактический KV-пул 229 376 токенов. У каждого CLI окно 24 576. Запуск на Home Lab через `./broker/switch_ab.sh fast 1 8` или native с выбранным K. K=0 отключает драфты. Автоматическое снижение K отключено. После прогрева на 8 токенов на Mac с тем же туннелем выполнить `python3 opencode/parallel_ab.py fast1 2 4 8 >build/fast1.jsonl`. Нужен локальный токенизатор и закрытые выгрузки истории из build. Перед выгрузкой контейнера сохранить на Home Lab `docker logs --timestamps gpu-broker-qengine 2>&1 | grep -E '\[stats\]|routed groups on|arm enabled' >build/fast1.times`. Скопировать рядом с JSONL на Mac. После переноса файлов изменились пути исходников в тексте задач. Для сопоставимого A/B подготовить входы из одной ревизии и сверить их хеши. Для исходной структуры до переноса см. d66ea6d. Для пересчёта сохранённых результатов из корня проекта выполнить
+December 27, 2026. The same GPU 1, image, weights and library versions were used, with eight slots in all experiments. The actual shared KV pool was 229,376 tokens. Each CLI had a 24,576-token window. On Home Lab, run `./broker/switch_ab.sh fast 1 8` or native with the selected K. K=0 disables drafts. Automatic K reduction was disabled. After an eight-token warmup, run on the Mac with the same tunnel `python3 opencode/parallel_ab.py fast1 2 4 8 >build/fast1.jsonl`. A local tokenizer and private history exports in build are required. Before unloading the container, save on Home Lab `docker logs --timestamps gpu-broker-qengine 2>&1 | grep -E '\[stats\]|routed groups on|arm enabled' >build/fast1.times`. Copy it alongside the JSONL on the Mac. Source paths in task text changed after files moved. For a comparable A/B, prepare inputs from one revision and check their hashes. See d66ea6d for the original structure before the move. To recalculate saved results from the project root, run
 
 ```bash
 python3 opencode/parallel_report.py results/opencode/parallel-{native,fast}{0,1,2}.jsonl
 ```
 
-[Клиент](../opencode/parallel_ab.py) запускает 2, 4 или 8 процессов OpenCode 2.6.7. Локальный прокси одновременно выпускает их запросы к local. Один ход с запретом инструментов и фонового заголовка, temperature 0, seed 13, до 1536 токенов вместе с рассуждением. Задачи по порядку — ревью воспроизведения сессий, HC, индекса внимания, MoE down, измерений стриминга, INT8 gate, верификатора и QSA. У каждого свои исходники и 8500 токенов из очищенной истории. Это реконструкция задач с реальными данными. Продолжения диалогов и попадания в кэш длинного префикса здесь не измерялись. Один прогон на сочетание, меняются служебные поля CLI, порядок приёма, ответы и иногда длина до EOS. Совпадение выходов между сборками не установлено.
+The [client](../opencode/parallel_ab.py) launches 2, 4 or 8 OpenCode 2.6.7 processes. A local proxy releases their requests to local simultaneously. Each runs one turn with tools and background title generation disabled, temperature 0, seed 13, and up to 1536 tokens including reasoning. Tasks in order review session replay, HC, attention index, MoE down, streaming measurements, INT8 gate, verifier and QSA. Each has its own sources and 8500 tokens from cleaned history. These tasks were reconstructed with real data. Dialogue continuations and long-prefix cache hits were not measured. There was one run per combination. CLI service fields, admission order, responses and sometimes length to EOS vary. Matching outputs across builds has not been established.
 
-[Расчёт](../opencode/parallel_report.py) сопоставляет usage с серверным журналом по длинам входа и выхода. Суммарная генерация — все выходные токены за интервал от начала первой генерации до конца последней. Начало оцениваем по метке Docker в конце и eval time. В него попадают ожидания из-за prefill соседей и хвосты с меньшим батчем. По сессиям — токены каждой за её собственное eval time, складывать эти скорости нельзя. Wall включает также ожидание брокера и первый prefill, от выпуска запросов до последнего фрагмента в прокси. Поля decode и tps в сырых JSONL основаны на буферизованном SSE и для выводов не используются. Показание виджета берётся из display.generation_tps раз в полсекунды и может запаздывать.
+The [calculation](../opencode/parallel_report.py) matches usage to the server log by input and output lengths. Aggregate generation is all output tokens over the interval from the first generation start to the last end. Start time is estimated from the Docker end timestamp and eval time. The interval includes waits for neighboring prefill and tails with smaller batches. Per-session rates divide each session's tokens by its own eval time and cannot be added. Wall also includes broker waiting and initial prefill, from request release to the last fragment in the proxy. The decode and tps fields in raw JSONL use buffered SSE and are excluded from conclusions. The widget reads display.generation_tps every half second and can lag.
 
-| Сборка | K | Запросов | Генерация, ток/с | Wall, ток/с | Все генерируют, с | Принято MTP | По сессиям, ток/с |
+| Build | K | Requests | Generation, tokens/s | Wall, tokens/s | All generating, s | MTP accepted | Per session, tokens/s |
 |---|---:|---:|---:|---:|---:|---:|---|
 | native | 0 | 2 | 212.1 | 115.1 | 10.1 | — | 135.2, 116.3 |
 | native | 0 | 4 | 279.2 | 180.7 | 9.7 | — | 83.9, 114.3, 91.7, 90.5 |
@@ -83,30 +85,34 @@ python3 opencode/parallel_report.py results/opencode/parallel-{native,fast}{0,1,
 | fast | 2 | 4 | 373.6 | 341.1 | 6.3 | 60.8% | 166.5, 116.6, 134.8, 113.6 |
 | fast | 2 | 8 | 432.1 | 408.2 | 6.9 | 60.5% | 93.5, 70.7, 83.2, 69.9, 105.9, 66.0, 75.4, 117.6 |
 
-Все 84 запроса завершились, 12 685–16 799 токенов на вход каждого, cached=0. Wall нестабилен. Например, в native0 на двух и fast0 на четырёх до первого содержательного SSE-фрагмента прошло около 12 с, поэтому сравнивать ускорение по этим двум Wall некорректно. В fast1 на восьми из 27,9 с генерации 16,3 с прошло между стартом первой и последней генерации, затем 6,8 с общего перекрытия и 4,7 с хвоста. При восьми активных запросах максимум виджета для native/fast составил 669/722 без MTP, 826/822 с K=1, 828/834 с K=2. Это выборки счётчика, устойчивую скорость общей работы они завышают.
+All 84 requests completed, each with 12,685–16,799 input tokens and cached=0. Wall is unstable. For example, native0 with two requests and fast0 with four took about 12 s to the first substantive SSE fragment, so comparing acceleration using those two Wall values is unreliable. In fast1 with eight requests, of 27.9 s of generation, 16.3 s elapsed between the first and last generation starts, followed by 6.8 s of common overlap and a 4.7 s tail. With eight active requests, widget maxima for native/fast were 669/722 without MTP, 826/822 with K=1 and 828/834 with K=2. These counter samples overstate sustained aggregate speed.
 
-На fast K=1 дал лучшие суммарные результаты из проверенных. На двух разница с K=2 меньше 0,1%, на восьми около 2%, без повторов это неустойчивый порядок. На четырёх +12,1% к K=2. При неизменном K=1 ускорение к native составило 14,8%, 25,6% и 9,1%. При сравнении лучшего K каждой сборки на четырёх база native K=2, выигрыш 21,0%. Для восьми наибольший относительный выигрыш самой сборки при K=0 (+19,1%). Рост скорости с четырёх до восьми у fast K=1 всего 5,2%.
+On fast, K=1 gave the best aggregate results tested. With two requests, the difference from K=2 is below 0.1%, and with eight it is about 2%. Without repeats the ordering is uncertain. With four, K=1 gained 12.1% over K=2. At fixed K=1, fast gained 14.8%, 25.6% and 9.1% over native. Comparing the best K for each build with four requests uses native K=2 as the baseline and gives 21.0%. With eight requests the largest relative gain from the build itself was at K=0 (+19.1%). Fast K=1 gained only 5.2% from four to eight requests.
 
-### Ограничения батчинга и памяти
+### Batching and memory limits
 
-**Что подтверждено кодом.**
+**Confirmed in code**
 
-В QEngine 2.7.1 src/models/qfn/step_rows.cuh строки сегментов суммируются перед batch_body и trunk_b. [Наш патч](../engine/patches/2.7.1/mtp271.patch) включает специализированную ветку trunk_b только при m ≤ 8. С четырьмя полными сегментами K=1 это 8 строк, K=2 уже 12. Восемь полных сегментов дают 8/16/24 строки при K=0/1/2. На 24 строках меняется также путь внимания (>16). При нескольких строках на сегмент отключается оптимизация рекуррентного блока.
+In QEngine 2.7.1 src/models/qfn/step_rows.cuh, segment rows are summed before batch_body and trunk_b. [Our patch](../engine/patches/2.7.1/mtp271.patch) enables the specialized trunk_b branch only for m ≤ 8. Four full K=1 segments give 8 rows, while K=2 gives 12. Eight full segments give 8/16/24 rows for K=0/1/2. At 24 rows the attention path also changes (>16). Multiple rows per segment disable the recurrent block optimization.
 
-**Что измерено.** У fast на восьми сессиях при переходе от K=1 к K=2 доля принятых драфтов падает с 81,6% до 60,5%, а проверять нужно и отклонённые. В fast1 предложено 6759, принято 5512.
+**Measured**
 
-**Гипотеза.** Переход на другие ядра может уменьшать выигрыш при росте батча. Измерения не разделяют влияние этого перехода, prefill и промахов кеша. Счётчиков времени каждой ветки в этом прогоне нет. Фактическое m меняется по ходу генерации. Перспективная проверка — гистограмма m с длительностью шагов и отдельная проверка точности для 12/16/24 строк перед расширением ветки.
+On fast with eight sessions, moving from K=1 to K=2 reduces draft acceptance from 81.6% to 60.5%, while rejected drafts also require verification. Fast1 proposed 6759 and accepted 5512.
 
-[Журнал памяти](../results/opencode/parallel-memory.txt) содержит фрагменты загрузки fast2 и статистику кэша для K=1/2. Из 40 960 групп в RAM размещено 3876–3877 у native (1,57 ГБ) и 2803–2804 у fast (1,14 ГБ). Это начальный бюджет, свободные слоты временно отдают память кэшу. В native1 и native2 на восьми движок помечал отдельные интервалы miss-bound с показаниями до 9,9% и 10,8% соответственно при переключении режима. В fast1/fast2 таких сообщений не зафиксировано, промахи всё же есть. У fast2 дополнительно видны закреплённые в RAM 20,8 ГБ n-gram и 1,02 ГБ BF16 для пересчёта top-16. Архив неактивных контекстов тоже использует RAM. В снимках memory.swap.current контейнера при испытаниях K=1/2 получено 0, хотя хост использовал около 12 ГиБ swap, vmstat фиксировал чтения. Это не доказывает отсутствия влияния конкурирующих процессов.
+**Hypothesis**
 
-### Куда делись 500–600 ток/с
+Switching kernels may reduce gains as batches grow. Measurements do not separate that effect from prefill and cache misses. This run has no per-branch timing counters. Actual m changes during generation. A useful check would measure an m histogram with step durations and separately verify accuracy for 12/16/24 rows before extending the branch.
 
-[Ранние 558](../results/workloads/workload-mix18.jsonl) и [поздние 586–589](../results/workloads/workload-mix32.jsonl) на шести запросах измеряли прямой step_batch без MTP после всех prefill. [Контроль 9d87a9eab5db](../results/opencode/parallel-mix.txt) на GPU 1 повторяет mix через workload.py на 2.7.1, библиотека mtp271.so, тот же набор AB_ARM, восемь доступных слотов, K=0. Два отдельных запуска с FLASH_KV_POOL_TOKENS и аргументом max_t у Engine, равными указанному пулу вместо max(rows). Длины почти те же, 81 926 вместо 81 925, выход 4224. Без проверки совпадения старых и новых токенов.
+The [memory log](../results/opencode/parallel-memory.txt) contains fast2 loading excerpts and cache statistics for K=1/2. Of 40,960 groups, native placed 3876–3877 in RAM (1.57 GB) and fast placed 2803–2804 (1.14 GB). This is the initial budget. Free slots temporarily lend memory to the cache. In native1 and native2 with eight requests, the engine marked intervals as miss-bound, with readings up to 9.9% and 10.8% respectively during mode changes. No such messages were recorded in fast1/fast2, though misses occurred. Fast2 also shows 20.8 GB of n-gram and 1.02 GB of BF16 for top-16 recalculation pinned in RAM. The archive of inactive contexts also uses RAM. Container memory.swap.current snapshots during K=1/2 tests were 0, although the host used about 12 GiB of swap and vmstat recorded reads. This does not rule out effects from competing processes.
 
-| Условия | Групп экспертов в RAM на старте | Генерация | С prefill |
+### Where did 500–600 tokens/s go?
+
+[Early 558](../results/workloads/workload-mix18.jsonl) and [later 586–589](../results/workloads/workload-mix32.jsonl) measured direct step_batch without MTP after all prefill, with six requests. The [9d87a9eab5db control](../results/opencode/parallel-mix.txt) on GPU 1 repeats the mix through workload.py on 2.7.1, mtp271.so, the same AB_ARM set, eight available slots and K=0. Two separate runs set FLASH_KV_POOL_TOKENS and the Engine max_t argument to the specified pool instead of max(rows). Lengths were almost the same, 81,926 instead of 81,925, with 4224 output tokens. Old and new token equality was not checked.
+
+| Conditions | Expert groups in RAM at start | Generation | With prefill |
 |---|---:|---:|---:|
-| Ранее v32, лучший из двух | — | 588,78 | 295,18 |
-| 2.7.1, 229 376 KV | 2804 | 576,24 | 291,81 |
-| 2.7.1, 98 304 KV | 0 | 576,34 | 290,60 |
+| Earlier v32, best of two | — | 588.78 | 295.18 |
+| 2.7.1, 229,376 KV | 2804 | 576.24 | 291.81 |
+| 2.7.1, 98,304 KV | 0 | 576.34 | 290.60 |
 
-Разница с лучшим v32 по генерации −2,1%, по полному времени примерно 1%. Устранение холодных экспертов в этом опыте практически ничего не изменило. Это не исключает задержек при одновременном приёме восьми запросов, когда кэш делит VRAM с активными слотами. Для восьми входов суммарно 111 496–111 501 токен уже без ответов, уменьшать рабочий пул до 98 304 нельзя без потери одновременности. Для проверки причин на восьми нужен контроль на одинаковых входах с общим стартом decode и учётом копирований по шагам. [Выбранный профиль](../README.md#что-использовать-в-home-lab) сохраняет большой пул.
+The difference from the best v32 run is −2.1% in generation and about 1% in total time. Eliminating cold experts made almost no difference in this experiment. This does not exclude delays during simultaneous admission of eight requests when the cache shares VRAM with active slots. Eight inputs total 111,496–111,501 tokens before responses, so reducing the working pool to 98,304 would lose concurrency. To check causes with eight requests, use identical inputs with a common decode start and account for copies per step. The configured profile above retains the large pool.

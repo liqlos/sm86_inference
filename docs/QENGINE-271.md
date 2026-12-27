@@ -1,14 +1,14 @@
-# QEngine 2.7.1 · один слот на RTX 3090 без MTP
+# QEngine 2.7.1 · one slot on an RTX 3090 without MTP
 
-Здесь сравнивается время работы движка на фиксированных историях. Изменение размещения весов входит в общий выигрыш. [Контроль с одинаковым размещением](#отделение-вычислений-от-размещения) охватывает одно окно. Для параллельных запросов см. [отдельный отчёт OpenCode](OPENCODE-MTP.md).
+This report compares engine time on fixed histories. Changes in weight placement contribute to the overall gain. [The control with identical placement](#controlling-for-weight-placement) covers one window. For parallel requests, see the [separate OpenCode report](OPENCODE-MTP.md).
 
-[Релиз v2.7.1](https://github.com/bpx03/QEngine/releases/tag/v2.7.1) от 26 декабря 2026, Git 6c62e6df7fdcff2eb86e2636c5f5825da7a6deab. В эксперименте обновлён движок для Qwen4. На момент этого опыта в брокере оставался образ w64-240-p17. Последующий переход описан в [измерениях OpenCode](OPENCODE-MTP.md). Копия исходников для опыта извлечена через git archive без переключения рабочего дерева Home Lab.
+[Release v2.7.1](https://github.com/bpx03/QEngine/releases/tag/v2.7.1) is dated December 26, 2026, Git 6c62e6df7fdcff2eb86e2636c5f5825da7a6deab. The experiment updated the engine for Qwen4. At the time, the broker still used the w64-240-p17 image. The subsequent transition is described in the [OpenCode measurements](OPENCODE-MTP.md). The source copy for the experiment was extracted with git archive without switching the Home Lab working tree.
 
-## Повторение
+## Reproduction
 
-На Home Lab из каталога опыта использовать [build271.sh](../engine/build271.sh) с аргументом reference для чистой сборки и без аргументов для ускоренной. Нужен тег v2.7.1 в репозитории QEngine. Сборка Release sm_86, CUDA 13.3, одна RTX 3090 24 ГиБ на PCIe 4.0 ×16, 300 Вт. В [qfn271.patch](../engine/patches/2.7.1/qfn271.patch) перенесены изменения в 12 файлов семейства qfn. Совпадение с исходниками ускоренной сборки проверено повторным наложением патча на чистый тег и diff. Для старых опытов на 2.4.0 сохранены отдельные build.sh и engine.patch.
+For a local build, point `QENGINE_ROOT` at a Git checkout of QEngine and run [build271.sh](../engine/build271.sh) from the experiment directory with the reference argument for a clean build and without arguments for the accelerated build. The v2.7.1 tag is required in the QEngine repository. The setup used a Release build for sm_86, CUDA 13.3, one RTX 3090 with 24 GiB on PCIe 4.0 ×16, and a 300 W power limit. [qfn271.patch](../engine/patches/2.7.1/qfn271.patch) carries changes to 12 files in the qfn family. A diff after reapplying the patch to the clean tag verified that it matched the accelerated build's sources. See the [archived instructions](archive/QENGINE-240.md) for the older 2.4.0 experiments.
 
-[replay271.sh](../replay/replay271.sh) использует серверный модуль из v2.7.1 для обоих вариантов. Пример из каталога QEngine после обеих сборок, при наличии закрытых файлов истории в build. Каждый запуск на одной карте через gpuq. Для измерения всего набора повторить с 251567 и 406122. При повторной записи выбрать новый общий SERIES для всех запусков, чтобы исключить смешение эталонов. Перед следующим этапом дождаться завершения предыдущего.
+[replay271.sh](../replay/replay271.sh) uses the v2.7.1 server module for both variants. The example runs from the QEngine directory after both builds, with the private history files present in build. Each run uses one card through gpuq. To measure the full set, repeat with 251567 and 406122. When recording again, choose a new common SERIES for all runs to avoid mixing references. Wait for each stage to finish before starting the next.
 
 ```bash
 for args in 'native 146633' 'fast 146633' 'native 146633 audit' 'fast 146633 audit'; do
@@ -18,44 +18,44 @@ for args in 'native 146633' 'fast 146633' 'native 146633 audit' 'fast 146633 aud
 done
 ```
 
-## Условия сравнения
+## Comparison conditions
 
-Та же модель Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207, TP1, один слот, greedy, K=0, MTP и DFlash выключены, все эксперты сохранены. Архив 6 ГБ и графы 96 МиБ. [Три окна](../results/workloads/window-sources.jsonl) по 32 хода из одной истории OpenCode. Время движка от начала запроса до освобождения слота. Загрузка, токенизация и инструменты исключены. Скорость серии определяется отношением сумм времени. Однократный прогон на окно, без оценки разброса. Во время первого окна базы завершалась компиляция второй библиотеки на CPU.
+The same Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207 model, TP1, one slot, greedy, K=0, MTP and DFlash disabled, all experts retained. The archive is 6 GB and graphs are 96 MiB. [Three windows](../results/workloads/window-sources.jsonl) contain 32 turns each from one OpenCode history. Engine time runs from the start of a request until the slot is released. Loading, tokenization and tools are excluded. The series speed ratio is calculated from the sums of elapsed times. Each window was run once, without an estimate of variance. CPU compilation of the second library was finishing during the first baseline window.
 
-Ускоренная конфигурация соответствует v65 из прежней серии. В неё входят режимы v58, разделённые проекции HC hd184, исправленный отбор H4 pf4096, совмещение буферов индекса REUSE=7, обработка по 320 строк, передача по 4 МиБ и подготовка страниц архива. Параметры сохранены в скрипте и поле arm каждого замера. Исключены проигравшие варианты, ручные изменения cubin, экспериментальный парный формат KV и незавершённое упреждающее чтение MoE → HC. Проценты включают эффект размещения в VRAM.
+The accelerated configuration corresponds to v65 from the earlier series. It includes v58 modes, split HC projections hd184, corrected H4 selection pf4096, index buffer reuse REUSE=7, processing in groups of 320 rows, 4 MiB transfers and archive page preparation. Parameters are preserved in the script and in the arm field of each measurement. Losing variants, manual cubin changes, the experimental paired KV format and unfinished MoE → HC prefetch are excluded. The percentages include the effect of VRAM placement.
 
-SHA-256 измеренных libqflash_q35.so
+SHA-256 of the measured libqflash_q35.so files
 
 * native — f1f1aded7b1f02c59d99cb6e08ae472590e03abb8dd1574dee9ed45f4d910da4
 * fast — 692f8b39f5540965cd16d5664022287ad20346132e122d06133c6d88284b36a2
 
-Первый перенос (befdc289b873) остановился на первом шаге генерации с cudaErrorInvalidValue. В пакетном пути отсутствовали включение оптимизированного шага, часть внимания и проверка Rsave_ при отключённом MTP. Исправление d7ddf80. Результат прерванного запуска исключён.
+The first port (befdc289b873) stopped at the first generation step with cudaErrorInvalidValue. The batched path lacked activation of the optimized step, part of attention and the Rsave_ check when MTP was disabled. Fix d7ddf80. The interrupted run was excluded.
 
-## Отличие от прежней базы
+## Difference from the previous baseline
 
-У чистых 2.4.0 и 2.7.1 совпали хеши 96 входов и 95 длин попаданий кеша. Полностью совпали только 38 ответов из 96. По окнам это 20, 12 и 6. Причина различий между релизами не установлена. На 2.4.0 было 28 868 выходных токенов, на 2.7.1 их 30 885. Время 347,685 и 363,986 с соответственно описывает разный объём работы. Использовать старые эталоны для проверки нового патча нельзя.
+Clean 2.4.0 and 2.7.1 matched on hashes of all 96 inputs and on 95 cache hit lengths. Only 38 of 96 responses matched in full. By window, the counts were 20, 12 and 6. The reason for differences between releases remains unknown. Version 2.4.0 produced 28,868 output tokens and 2.7.1 produced 30,885. Times of 347.685 and 363.986 s respectively therefore describe different amounts of work. The old references cannot be used to verify the new patch.
 
-## Замеры без профилировщика
+## Measurements without a profiler
 
-| Вход | Токены ответа за 32 хода | native, с | fast, с | Рост скорости | Группы в VRAM из 40 960, native → fast |
+| Input | Response tokens over 32 turns | native, s | fast, s | Speed increase | Groups in VRAM out of 40,960, native → fast |
 |---:|---:|---:|---:|---:|---:|
-| 144 999 | 9 353 | [89,703](../results/qengine271/271-native-145k.jsonl) | [65,959](../results/qengine271/271-fast-145k.jsonl) | +36,00% | 38 919 → 40 960 |
-| 259 021 | 11 885 | [125,253](../results/qengine271/271-native-259k.jsonl) | [89,590](../results/qengine271/271-fast-259k.jsonl) | +39,81% | 35 117 → 40 041 |
-| 410 477 | 9 647 | [149,030](../results/qengine271/271-native-410k.jsonl) | [100,648](../results/qengine271/271-fast-410k.jsonl) | +48,07% | 30 079 → 35 538 |
-| 96 ходов | 30 885 | 363,986 | 256,197 | +42,07% | |
+| 144,999 | 9,353 | [89.703](../results/qengine271/271-native-145k.jsonl) | [65.959](../results/qengine271/271-fast-145k.jsonl) | +36.00% | 38,919 → 40,960 |
+| 259,021 | 11,885 | [125.253](../results/qengine271/271-native-259k.jsonl) | [89.590](../results/qengine271/271-fast-259k.jsonl) | +39.81% | 35,117 → 40,041 |
+| 410,477 | 9,647 | [149.030](../results/qengine271/271-native-410k.jsonl) | [100.648](../results/qengine271/271-fast-410k.jsonl) | +48.07% | 30,079 → 35,538 |
+| 96 turns | 30,885 | 363.986 | 256.197 | +42.07% | |
 
-Задания native по порядку окон aa9eba4ab4f3, 68dd48943e09, 4a5d5e5d7d59. Затем fast 38d10daec580, 50cde5206b51, 3c360af796cf. Размещение взято из строки expert budget каждого задания. На всех ходах fast совпали хеши входов, длины попаданий кеша и все выходные токены с эталоном v2.7.1. Время ожидания первого токена в сумме 139,553 → 100,779 с. Генерация оставшихся 30 789 токенов 224,433 → 155,418 с, или 137,19 → 198,10 ток/с. Экономия полного времени 107,788 с, −29,61%.
+The native jobs in window order were aa9eba4ab4f3, 68dd48943e09, 4a5d5e5d7d59. The fast jobs were 38d10daec580, 50cde5206b51, 3c360af796cf. Placement comes from the expert budget line of each job. On all turns, fast matched the v2.7.1 reference for input hashes, cache hit lengths and all output tokens. Total time to first token fell from 139.553 to 100.779 s. Generation of the remaining 30,789 tokens fell from 224.433 to 155.418 s, or 137.19 to 198.10 tokens/s. Total time saved was 107.788 s, −29.61%.
 
-## Контроль всей строки логитов
+## Full logit row verification
 
-Сравнение через qe_debug_logits в отдельном прогоне после штатного повторного вычисления кандидатов головы. Для каждого шага native записывает SHA-256 последовательности из 248 320 FP32, fast проверяет её. В обеих сборках дополнительно проверены ID относительно того же эталона. Все 30 885 строк совпали, всего 7 669 363 200 значений. Это проверка выхода на выбранных входах. Все внутренние буферы v2.7.1 отдельно не сверялись.
+The comparison uses qe_debug_logits in a separate run after the standard recomputation of head candidates. At each step, native records a SHA-256 hash of a sequence of 248,320 FP32 values and fast checks it. Both builds also checked IDs against the same reference. All 30,885 rows matched, totaling 7,669,363,200 values. This verifies output on the selected inputs. The internal buffers of 2.7.1 were not all checked separately.
 
-| Вход | Эталон | Проверка | Строк |
+| Input | Reference | Check | Rows |
 |---:|---|---|---:|
-| 144 999 | [f21fbea35938](../results/qengine271/271-native-145kaudit.jsonl) | [4c8b789e5f41](../results/qengine271/271-fast-145kaudit.jsonl) | 9 353 |
-| 259 021 | [0646e8ea7730](../results/qengine271/271-native-259kaudit.jsonl) | [141d5e3305cc](../results/qengine271/271-fast-259kaudit.jsonl) | 11 885 |
-| 410 477 | [985309795499](../results/qengine271/271-native-410kaudit.jsonl) | [63706abf1e37](../results/qengine271/271-fast-410kaudit.jsonl) | 9 647 |
+| 144,999 | [f21fbea35938](../results/qengine271/271-native-145kaudit.jsonl) | [4c8b789e5f41](../results/qengine271/271-fast-145kaudit.jsonl) | 9,353 |
+| 259,021 | [0646e8ea7730](../results/qengine271/271-native-259kaudit.jsonl) | [141d5e3305cc](../results/qengine271/271-fast-259kaudit.jsonl) | 11,885 |
+| 410,477 | [985309795499](../results/qengine271/271-native-410kaudit.jsonl) | [63706abf1e37](../results/qengine271/271-fast-410kaudit.jsonl) | 9,647 |
 
-## Отделение вычислений от размещения
+## Controlling for weight placement
 
-На 410 477 входных токенах [d1d790ceea8d](../results/qengine271/271-stock-410k.jsonl) запускает stock через ту же ускоренную библиотеку с той же настройкой памяти. Совпали все 9 647 ID и длины попаданий кеша. При 35 538 группах в VRAM у обоих вариантов переключение stock → fast дало 137,392 → 100,648 с, около +36,5% скорости. Переход native → stock дал 149,030 → 137,392 с, около +8,5%. Он включает пересборку и размещение. У native на 5 459 групп больше обслуживалось из RAM. Это разложение одного окна, складывать проценты или переносить их на другие окна нельзя.
+At 410,477 input tokens, [d1d790ceea8d](../results/qengine271/271-stock-410k.jsonl) runs stock through the same accelerated library with the same memory configuration. All 9,647 IDs and cache hit lengths matched. With 35,538 groups in VRAM for both variants, switching stock → fast reduced time from 137.392 to 100.648 s, about +36.5% in speed. Switching native → stock reduced time from 149.030 to 137.392 s, about +8.5%. It includes rebuilding and placement. Native served 5,459 more groups from RAM. This breakdown covers one window. The percentages cannot be added or transferred to other windows.

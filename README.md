@@ -1,55 +1,60 @@
-# QEngine на RTX 3090 · Qwen4-35B-A3B
+# Low-level GPU optimization for LLM inference
 
-Патчи CUDA для GA102 (sm_86), измерения на реальных историях OpenCode и проверка выходов модели. Сохранены исходные веса KF4 / DenseINT8, маршрутизация и выбранные моделью эксперты. Исследования на паузе. [План и приоритеты](ROADMAP.md).
+How much faster can an inference engine run on a given GPU **without changing the model’s computation**? This project traces real inference workloads down to CUDA kernels and machine instructions, tests changes against the original engine, and checks whether they save time across a full session.
 
-## Что использовать в Home Lab
+The first target is NVIDIA Ampere **SM 8.6**. The reference experiments use a GeForce RTX 3090 (GA102), QEngine and Qwen4-35B-A3B with KF4 and DenseINT8 weights. The kernels and measured gains are specific to that combination. The profiling and validation workflow can be applied to other engines and GPUs.
 
-В OpenCode выбрать модель **`local`** через основной GPU Broker. Последний настроенный профиль QEngine 2.7.1 — **fast K=1, одна RTX 3090 (GPU 1), до 8 динамических сессий, 229 376 токенов KV на всех**. K=1 позволяет предложить один черновой токен на сессию за шаг MTP. Слоты заполняются по мере поступления запросов.
+## Where speedups can come from
 
-Для обычной работы запускать скрипты не нужно. [switch_ab.sh](broker/switch_ab.sh) перезаписывает профиль и перезапускает основной брокер.
-
-## Что измерено
-
-| Сценарий на одной карте | Результат | Граница вывода |
+| Bottleneck | What we change | What could erase the gain |
 |---|---|---|
-| [OpenCode через брокер](docs/OPENCODE-MTP.md), K=1 | 2 / 4 / 8 сессий дали 369 / 419 / 441 ток/с суммарно на fast против 322 / 334 / 404 на native | Один прогон на сочетание. Средняя скорость за общий интервал генерации. Пик виджета может быть выше. Совпадение логитов этой серии не проверено |
-| [Один слот без MTP](docs/QENGINE-271.md), 96 ходов | 363,986 → 256,197 с, **+42,07% скорости** относительно native 2.7.1 | Включает изменение размещения весов. Совпали хеши всех 30 885 полных строк выходных логитов на выбранных входах |
-| [Одинаковое размещение](docs/QENGINE-271.md#отделение-вычислений-от-размещения), 410 477 входных токенов | stock → fast, +36,5% скорости | Одно окно, одна библиотека. Этот процент нельзя прибавлять к предыдущему или переносить на восемь сессий |
+| Reading weights for a few tokens | Change packed loads, register layout and how warps share inputs across rows. Keep the original weights and all routed experts. | Extra registers cause spills or leave too few active warps to hide latency. |
+| Long-context attention and prompt processing | Tile the index search, overlap data transfers with computation and change how blocks divide the reductions. | A deeper pipeline can consume enough shared memory to halve the blocks resident on an SM. A different reduction order can change logits. |
+| VRAM pressure | Reuse scratch buffers with disjoint lifetimes so more expert weights stay on the GPU. | Extra residency matters only when it avoids transfers on the critical path. |
+| Changing batch shapes | Measure the cost of prefill, decode and draft verification separately. Specialize kernels for the number of rows the GPU actually processes. | A fast single-row kernel may lose its advantage when multiple sessions verify several tokens at once. |
 
-## Как проверить результаты
+The current patches select some paths by shape. **Automatic tuning and switching among measured winners are planned work.** See the [roadmap](ROADMAP.md).
 
-Из корня репозитория можно пересчитать все 18 сочетаний сборки, K и числа сессий по сохранённым журналам. Нужны Python 3.11+ и Bash или Zsh. GPU и доступ к Home Lab не требуются.
+## How we test a change
+
+1. **Locate the cost.** Replay a fixed request history. Use Nsight Systems to separate kernel execution, host stalls and PCIe transfers. Use Nsight Compute to check memory traffic, warp stalls and occupancy.
+2. **Inspect the instructions.** Examine SASS with cuobjdump and nvdisasm. Use small CUDA programs with hardware timers to test instruction dependencies, register access and warp scheduling on the target GPU.
+3. **Check the output.** Compare token IDs, cache boundaries and, where available, hashes of every FP32 output logit row. A matching answer alone can hide numerical differences.
+4. **Measure again without the profiler.** Compare whole sessions against the same engine revision. Where possible, repeat at equal weight residency to separate kernel gains from memory placement.
+
+[Methods and tools](docs/METHOD.md) · [Experiments that failed](docs/archive/FINDINGS.md#failed-experiments) · [Detailed lab notebook](docs/archive/RESULTS.md)
+
+## What the first case study showed
+
+| Test on one RTX 3090 | Observed result | Scope |
+|---|---|---|
+| [96 turns, one session, no drafting](docs/QENGINE-271.md) | 363.986 → 256.197 seconds, **42.07% higher throughput** | Includes weight placement. All 30,885 full output row hashes matched the QEngine 2.7.1 reference. |
+| [Equal weight residency](docs/QENGINE-271.md#controlling-for-weight-placement) | 137.392 → 100.648 seconds, **36.5% higher throughput** | One 410,477-token window using the same library. This is a separate comparison. |
+| [Concurrent requests with one draft token per step](docs/OPENCODE-MTP.md) | At 2, 4 and 8 sessions, aggregate generation rose from 322, 334 and 404 to **369, 419 and 441 tokens/s**, respectively. | One trial per configuration. Requests overlapped for only part of each run. Full logit equivalence remains unverified for this workload. |
+
+The eight-session result shows why a single speedup figure is insufficient. Prompt processing can interrupt generation, the active batch shrinks as requests finish, and verification may exceed a specialized kernel’s row limit. The [next phase](ROADMAP.md) measures those costs separately.
+
+## Inspect the evidence
+
+Run this from the repository root with Python 3.11+ and Bash or Zsh. It reconstructs 18 comparisons from recorded client and engine logs without a GPU, model weights or a running server.
 
 ```bash
 python3 opencode/parallel_report.py results/opencode/parallel-{native,fast}{0,1,2}.jsonl
 ```
 
-Для новых запусков нужны отдельные исходники QEngine и веса модели. Точные повторы личных сессий требуют закрытых данных из `build/`. Их нет в Git. Токены позволяют восстановить переписку. [Условия лицензии QEngine](QEngine-LICENSE).
+Fresh runs require separate QEngine sources and model weights. Exact replay of the original private sessions also requires inputs excluded from Git. See the [build and replay notes](docs/QENGINE-271.md), [concurrency protocol](docs/OPENCODE-MTP.md) and [QEngine license](QEngine-LICENSE).
 
-## Структура проекта
+## Repository map
 
-Команды в документации выполняются из корня репозитория, если не указана другая точка запуска. Перед сборкой на Home Lab синхронизировать исходники одной ревизии целиком. Старые файлы в корне прежнего стенда могут скрывать ошибки путей.
-
-| Каталог | Ответственность |
+| Directory | Contents |
 |---|---|
-| [engine](engine) | Сборка и патчи по версиям QEngine. `build271.sh` для 2.7.1, `build.sh` для 2.4.0 |
-| [kernels](kernels) | CUDA-код по операциям. `prefill/` для обработки входа, `attention/` для внимания и индекса, `state/` для HC и GDN, `moe/` и `projection/` для проекций и головы |
-| [bench](bench) | Изолированные микротесты CUDA |
-| [replay](replay) | Подготовка историй, прямой запуск движка, проверка выходов и сравнение времени |
-| [broker](broker) | Образ сервера, инициализация ядер и переключение профиля Home Lab |
-| [opencode](opencode) | Клиенты OpenCode и пересчёт отчётов по журналам |
-| [tools/profile](tools/profile) и [tools/hardware](tools/hardware) | Разбор профилей и телеметрии, микроизмерения инструкций, работа с SASS |
-| [docs](docs) | Методика и отчёты 2.7.1. Уникальные материалы прежней серии лежат в [архиве](docs/archive) |
-| [results](results) | Обезличенные данные. Для текущей серии см. [OpenCode](results/opencode) и [replay 2.7.1](results/qengine271). Остальные наборы открывать по ссылкам из отчётов |
+| [engine](engine) | Version-specific QEngine patches, compatibility headers and build scripts |
+| [kernels](kernels) | CUDA implementations grouped by attention, prefill, projections, recurrent state and mixture of experts |
+| [bench](bench) | Isolated kernel benchmarks |
+| [tools/profile](tools/profile) and [tools/hardware](tools/hardware) | Trace analysis, performance counters, SASS inspection and hardware probes |
+| [replay](replay) | Workload preparation, direct engine execution and output comparison |
+| [broker](broker) and [opencode](opencode) | Server integration and concurrent client workloads |
+| [results](results) | Recorded measurements grouped by workload and subsystem |
+| [docs](docs) and [archive](docs/archive) | Methods, case studies and earlier experiments including [QEngine 2.4.0](docs/archive/QENGINE-240.md) |
 
-`build/` остаётся локальным каталогом для сборок, закрытых входов и временных файлов. Сохранять используемые эталоны до завершения сверки. Наборы в `results/` нужны, пока на них опираются опубликованные выводы.
-
-## Навигация
-
-[Короткая инструкция для агентов](AGENTS.md) указывает, что прочитать перед работой и как найти уже проверенные гипотезы.
-
-- [Методика и карта кода](docs/METHOD.md) — профилировщики, SASS, проверка точности, MTP и память.
-- [Сборка и replay 2.7.1](docs/QENGINE-271.md) и [серверный эксперимент с MTP](docs/OPENCODE-MTP.md) используют разные конфигурации.
-- [План дальнейшей работы](ROADMAP.md) — переключение ядер, pipeline parallelism, Muse Glimmer и NemoChonk Nano.
-- [Архив 2.4.0](docs/archive/QENGINE-240.md) — демо, сборка, подготовка закрытых окон и микроизмерения.
-- [Рейтинг изменений и неудачи 2.4.0](docs/archive/FINDINGS.md) и [лабораторный журнал](docs/archive/RESULTS.md) — источники, гипотезы, данные и идентификаторы запусков.
+Use [AGENTS.md](AGENTS.md) for task-specific reading paths. Local builds and private fixtures belong in the ignored `build/` directory.

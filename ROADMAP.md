@@ -1,62 +1,62 @@
-# План развития
+# Research roadmap
 
-**Статус — исследования на паузе.** Ниже приведён порядок будущих работ. Первой площадкой остаётся Qwen4-35B-A3B на QEngine 2.7.1. [Итоги измерений](README.md) отделены от предложений. P0 — условие для оценки всех последующих изменений.
+**Status — paused.** This document describes proposed work. [The project overview](README.md) summarizes completed measurements. The first test case is Qwen4-35B-A3B on QEngine 2.7.1.
 
-| Приоритет | Решение, которое нужно принять | Зависимость |
+| Priority | Decision | Prerequisite |
 |---|---|---|
-| P0 | Где теряется время при динамической нагрузке и как проверить эквивалентность? | Сохранённая [серия OpenCode](docs/OPENCODE-MTP.md) |
-| P1 | Какие ядра переключать на каждом шаге и при каких размерах? | Воспроизводимая база P0 |
-| P2 | Что выгоднее для конкретной задачи — одна карта, две копии модели, PP или TP? | P0 и проверенный однокарточный профиль P1 |
-| P3 | Что из процесса переносится на Muse Glimmer 1.5 и NemoChonk Nano? | Отлаженная проверка на Qwen4, для двух карт также P2 |
-| P4 | Какие повторяемые операции стоит автоматизировать? | Подтверждённый перенос хотя бы на вторую модель |
+| P0 | Where does time go under changing load, and how can we verify identical computation? | [Existing concurrency measurements](docs/OPENCODE-MTP.md) |
+| P1 | Which kernel should run for each observed shape? | Reproducible P0 baseline |
+| P2 | When should we use one GPU, two independent replicas, pipeline parallelism or tensor parallelism? | P0 and a validated single-GPU profile |
+| P3 | Which methods transfer to Muse Glimmer and NemoChonk Nano? | Validated workflow on Qwen4, plus P2 for dual-GPU tests |
+| P4 | Which parts of profile selection are worth automating? | Successful transfer to another model |
 
-## P0. Воспроизводимое сравнение на Qwen4
+## P0. Reproducible workload and correctness baseline
 
-1. Подготовить открытые задачи на коде с короткими и длинными входами. Зафиксировать токены, лимиты, порядок поступления и параметры KV. Закрытые окна OpenCode оставить для отдельной проверки реалистичности.
-2. Разделить три сценария. Сначала общий старт генерации после всех prefill, затем одновременная отправка через брокер, затем приход и уход сессий во время генерации. Измерить 1, 2, 4 и 8 сессий при K=0, 1, 2. Отдельно проверить повторное использование длинного префикса.
-3. На каждом шаге записать число активных сегментов, фактическое число строк, выбранный путь, время проверки и драфта, промахи экспертов и передачи PCIe. Сопоставить эти данные с очередью и prefill. Финальные времена снять без профилировщика, повторить с обратным порядком сборок.
-4. Сравнивать native и fast на одинаковом пути сервера, в том числе через принудительный step_batch. Отдельно проверить обычный клиентский путь. При фиксированных входах и порядке шагов сверять токены, принятые драфты, границы кеша и полные строки логитов. Если сервер сам меняет результат, локализовать расхождение до оценки патча.
+1. Prepare shareable coding tasks with short and long inputs. Freeze token IDs, output limits, arrival schedules, KV settings and engine revision. Reserve private OpenCode sessions for a separate realism check.
+2. Separate three scenarios. Start decode after all prompts have been processed, submit requests simultaneously through the broker, then test staggered arrivals and departures during generation. Cover 1, 2, 4 and 8 sessions with K=0, 1 and 2. Test long-prefix reuse separately.
+3. Record active segments, actual verification rows, selected path, draft and verification time, expert misses and PCIe transfers per step. Correlate these with queueing and prefill. Repeat final timings without profiling, reversing the order of the builds.
+4. Compare native and fast using the same server path, including a forced `step_batch` control. Test the default client path separately. For fixed inputs and step order, compare token IDs, accepted drafts, cache boundaries and complete logit rows. If the unmodified server changes its output between paths, isolate that difference before attributing it to a patch.
 
-**Критерий завершения.** Из сохранённых данных восстанавливаются время до первого токена, задержки между токенами, скорость каждой сессии и группы, полное время выполнения и разброс повторов. Можно отделить ожидание соседнего prefill от времени ядра. При несовпадении выходов вариант не считать эквивалентным. Если эффект теряется в разбросе, оставить базовую реализацию.
+**Done when** saved data can reconstruct time to first token, inter-token latency, throughput per session and per group, end-to-end duration and variation across repeats. Distinguish time waiting for another session’s prefill from kernel execution. A mismatch rules out a claim of equivalence. If the observed gain falls within run-to-run variation, retain the baseline.
 
-## P1. Выбор ядер во время работы
+## P1. Runtime kernel selection
 
-Начать с одной и двух интерактивных сессий. Сравнить текущие реализации с вариантами для 4 и 6 строк при MTP. Для 4 и 8 сессий ранжировать 12, 16 и 24 строки по суммарному времени реальных шагов из P0. Проверять также неполные батчи. Если основная потеря возникает до начала генерации, сначала проверить планирование prefill.
+Start with one and two interactive sessions. Compare current implementations against specializations for four and six verification rows with multi-token prediction (MTP). For four and eight sessions, rank 12, 16 and 24 rows by total time spent at each shape in P0. Include partial batches. Prioritize prefill scheduling if the main loss occurs before generation starts.
 
-* Выбирать реализацию отдельно для каждой операции по фактической форме входа, границам сегментов, состоянию и доступной памяти. Один и тот же размер матрицы может описывать независимые строки или цепочку зависимых обновлений.
-* Составить по измерениям небольшую таблицу выбора. Для неизвестной формы оставить штатный путь. Проверить ограничения буферов, порядок округления и соответствие захваченного CUDA Graph выбранному коду. Если при той же форме меняется реализация, разделить ключи графов либо перезахватить граф.
-* Сначала удерживать K постоянным. Выбор глубины драфта — отдельная гипотеза. Сравнить его с лучшим постоянным K по времени задания и задержкам сессий.
+- Select implementations per operation using actual row counts, segment boundaries, state layout and available memory. Matrices with the same dimensions may represent independent rows or dependent state updates.
+- Build a small dispatch table from measurements. Use the original implementation for unknown shapes. Check buffer bounds, rounding order and CUDA Graph reuse. If a shape can select different kernels, distinguish them in graph keys or recapture the graph.
+- Hold K constant initially. Treat adaptive draft depth as a separate hypothesis and compare it with the best fixed K on task duration and per-session latency.
 
-**Критерий завершения.** На переходах 1 → 2 → 4 → 8 → 1 без перезагрузки модели выбираются проверенные реализации. Выигрыш относительно текущего fast повторяется с учётом цены переключения, нет расхождений результатов и устойчивого ухудшения интерактивных задержек. Не расширять предел строк одним изменением условия в [патче](engine/patches/2.7.1/mtp271.patch).
+**Done when** the engine selects verified paths across 1 → 2 → 4 → 8 → 1 sessions without reloading the model. Gains over the existing fast build must survive switching overhead, with matching results and no repeatable regression in interactive latency. Raising the row limit in [the patch](engine/patches/2.7.1/mtp271.patch) alone is insufficient.
 
-## P2. Pipeline parallelism и память двух RTX 3090
+## P2. Pipeline parallelism and memory placement
 
-Сначала проверить штатные стадии QEngine в `src/models/qfn/step_rows.cuh`, передачу активаций и состояния MTP. Нынешние специализации содержат проверки одной карты. Проверять каждую на своей стадии до включения в многокарточном режиме.
+Check the existing QEngine stages in `src/models/qfn/step_rows.cuh`, activation transfers and MTP state handling first. Several specializations assume a single GPU. Validate each on its intended stage before enabling it across devices.
 
-| Режим | Что выяснить |
+| Configuration | Question |
 |---|---|
-| Одна карта | При каком общем объёме KV промахи экспертов и копирование начинают ограничивать задержку? Можно ли освободить вторую карту? |
-| Две независимые копии | Какова суммарная скорость на двух очередях и что происходит с длинными сессиями? |
-| Pipeline parallelism (PP) | Сколько времени простаивает каждая стадия при одном запросе и при нескольких? Помогает ли неравное распределение слоёв? |
-| Tensor parallelism (TP) | Какую долю шага занимают обмены и синхронизация? |
+| Single GPU | At what total KV size do expert misses and transfers limit latency? Can the other card remain available? |
+| Independent replicas | How much work can two queues finish? How do long sessions affect load balance? |
+| Pipeline parallelism (PP) | How long does each stage sit idle with one request or several? Does an uneven layer split help? |
+| Tensor parallelism (TP) | How much of a step goes to communication and synchronization? |
 
-Учитывать PCIe 3.0 ×4 и 4.0 ×16, реальный маршрут передачи между GPU, пик VRAM и запас под новые слоты. Сравнить на одинаковой нагрузке, которая помещается во все режимы. Отдельно измерить предел вместимости. Две независимые копии не складывают память для одной сессии.
+The original two RTX 3090s use PCIe 3.0 ×4 and 4.0 ×16. Measure the actual transfer route, peak VRAM and headroom for new slots. Compare the same workload within the capacity of every configuration, then measure maximum capacity separately. Independent replicas cannot pool memory for one request.
 
-**Критерий завершения.** Выбрать режим отдельно для минимальной задержки одного запроса, пропускной способности нескольких и максимального полезного контекста. Если PP не выигрывает по нужной метрике, сохранить более простой режим.
+**Done when** we can choose a configuration separately for single-request latency, concurrent throughput and maximum useful context. Prefer the simpler configuration if PP offers no benefit for the target metric.
 
-## P3. Другие модели
+## P3. Transfer to other models
 
-Сначала подтвердить точные идентификаторы весов, ревизии, формат и поддержку в имеющихся движках. Для каждой модели заново получить эталон и проверить численную эквивалентность в её собственном режиме.
+Confirm the exact weight identifiers, revisions, formats and support in existing engines first. Establish each model’s own baseline and verify numerical equivalence under its native execution path.
 
-1. **Meta Muse Glimmer 1.5** — рабочее название цели. Уточнить доступность варианта и механизма драфта. При поддержке DFlash раздельно измерить предложение, проверку, общий KV и параллельные запросы.
-2. **NemoChonk Nano 95B** — сравнить имеющиеся профили и форматы по вместимости, обменам между GPU и времени ответа. Сначала восстановить контроль одного потока с родным драфтом, затем проверять батчинг.
+1. **Meta Muse Glimmer 1.5** is a provisional target name. Confirm the available variant and drafting mechanism. If DFlash is supported, measure proposal, verification, shared KV and concurrent requests separately.
+2. **NemoChonk Nano 95B** needs a comparison of existing profiles and weight formats by capacity, device traffic and response time. Establish single-stream drafting before testing batching.
 
-**Критерий завершения.** Для каждой связки опубликованы в проекте собственные базовые измерения, проверка выходов и список применимых оптимизаций. Если узкое место другое, вернуться к профилю этой модели.
+**Done when** each combination has baseline measurements, output checks and a list of applicable optimizations. Profile the new model again if its bottleneck differs.
 
-## P4. Инструмент подбора профилей
+## P4. Profile selection tool
 
-Сначала выпускать проверенные профили для конкретных сочетаний GPU, движка и весов. После подтверждённого переноса автоматизировать только повторяющиеся части — определение оборудования, открытый тест, выбор совместимых реализаций, сверку выходов и отчёт. Проверить на независимой машине. Если ускорение не воспроизводится либо точность не подтверждена, сохранять исходный профиль.
+Start with validated profiles for specific GPU, engine and weight combinations. After confirming transfer, automate repeated steps such as hardware detection, a public benchmark, compatible kernel selection, output verification and reporting. Validate on an independent machine. Keep the original profile if performance gains cannot be reproduced or correctness is unverified.
 
-## Как фиксировать результаты
+## Recording results
 
-Для будущих коммитов использовать короткий заголовок с одним изменением. В теле указать гипотезу, базу сравнения, режим, результат с разбросом и границы проверки точности. Разделять изменения стенда и оптимизации, чтобы их можно было проверить независимо. Для отрицательного результата записать условие, при котором имеет смысл вернуться к нему. [Исторические варианты 2.4.0](docs/archive/FINDINGS.md) остаются справочным материалом.
+Use a short commit subject for one change. In the body, state the hypothesis, baseline, configuration, result, variation and scope of validation. Separate harness changes from optimizations so they can be checked independently. For negative results, record what evidence would justify revisiting them. Keep [earlier experiments](docs/archive/FINDINGS.md) available for comparison.
