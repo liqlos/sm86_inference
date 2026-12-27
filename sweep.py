@@ -13,7 +13,7 @@ from tokenizers import Tokenizer
 
 from decode import Engine, PROMPTS, decode, require
 
-MODES = dict(inp=8, out=28, hd=98, hu=24, mid=14, rt=30, rec=23, gu=24, dn=32, pf=4095, side=255, att=4, sh=9, layout=5, idx=23, scr=6, rows=5, pgu=27, ptest=1, patt=39, phd=2, pdn=2, pjobs=5, pidx=11, ix=17, ab=8, phu=10, ce=6)
+MODES = dict(inp=8, out=28, hd=118, hu=24, mid=14, rt=30, rec=23, gu=24, dn=32, pf=4095, side=255, att=4, sh=9, layout=5, idx=23, scr=6, rows=5, pgu=27, ptest=1, patt=39, phd=2, pdn=2, pjobs=5, pidx=11, ix=17, ab=8, phu=10, ce=6)
 
 
 def config(label, index, audit):
@@ -26,7 +26,7 @@ def config(label, index, audit):
             require(key in MODES and not values[key] and 0 < value <= MODES[key], term)
             require(key != "idx" or value not in (6, 7, 8), "reserved for prefill")
             require(not (key == "rt" and value == 3), term)
-            require(key != "hd" or value <= 46 or value >= 81, term)
+            require(key != "hd" or value <= 46 or 81 <= value <= 98 or value >= 110, term)
             require(key != "pgu" or value <= 9 or value == 27, term)
             require(key != "patt" or value <= 8 or value in (34, 35, 39), term)
             values[key] = value
@@ -120,6 +120,9 @@ def main():
     require(labels and labels[0] == "stock" and len(labels) == len(set(labels)), "start with stock, one entry per arm")
     warm = int(os.environ.get("WARM", 20))
     audit = int(os.environ.get("AUDIT", 0))
+    if audit:
+        # sm86_arm allocates a 384 MiB tensor trace after the weight budget is fixed.
+        os.environ.setdefault("FLASH_EC_MARGIN_MB", "640")
     steps = int(os.environ.get("STEPS", 2 if audit else 128))
     blocks = int(os.environ.get("BLOCKS", 1))
     batches = list(map(int, os.environ.get("BATCHES", "6").split(",")))

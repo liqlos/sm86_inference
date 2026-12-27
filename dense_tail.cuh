@@ -1,4 +1,4 @@
-template<int Tail, bool Stream, bool Early, bool LoadScale, int Fuse = 0>
+template<int Tail, bool Stream, bool Early, bool LoadScale, int Fuse = 0, int One = 0>
 static __global__ void __launch_bounds__(320, 2) sm86_dense_tail(const uint4* __restrict__ q, const bf16* __restrict__ s,
         float* __restrict__ y, int m, Sm86Residual res = {}) { QE_IDLE_PROBE_SITE;
     const int r = blockIdx.x, lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
@@ -8,9 +8,13 @@ static __global__ void __launch_bounds__(320, 2) sm86_dense_tail(const uint4* __
     const int start = second ? hi - Tail : lo, end = second ? hi : hi - Tail;
     const uint4* qp = q + r * 4096 + lane;
     const bf16* sp = s + r * 512 + g;
-    __shared__ float4 tail[5][Tail][32];
-    __shared__ float2 scales[5][Tail][32];
-    __shared__ float4 p[5][32];
+    constexpr bool slim = One & 2;
+    using Vec = std::conditional_t<slim, float2, float4>;
+    constexpr int width = slim ? 8 : 32;
+    const int off = slim ? g : lane;
+    __shared__ Vec tail[5][Tail][width];
+    __shared__ float2 scales[5][Tail][width];
+    __shared__ Vec p[5][width];
     constexpr int Max = (7 - Tail) > Tail ? 7 - Tail : Tail;
     uint4 weights[Early ? Max : 1][4];
     auto load = [&](int i) {
@@ -39,41 +43,51 @@ static __global__ void __launch_bounds__(320, 2) sm86_dense_tail(const uint4* __
 #pragma unroll
         for (int k = 0; k < 4; ++k) {
             const uint4 w = weights[Early ? i : 0][k];
-            const uint4 b = __ldg(packed_x + (j * 4 + k) * 32 + lane);
+            const uint4 b = __ldg(packed_x + (j * 4 + k) * 32 + ((One & 1) ? t : lane));
             multiply(c, w.x, w.y, b.x, b.y);
             multiply(c, w.z, w.w, b.z, b.w);
         }
         if (second && i < Tail) {
-            tail[id][i][lane] = make_float4(c[0], c[1], c[2], c[3]);
-            if (!LoadScale) scales[id][i][lane] = make_float2(s0, s8);
+            if constexpr (slim) {
+                if (!t) tail[id][i][off] = make_float2(c[0],c[2]);
+            } else tail[id][i][off] = make_float4(c[0],c[1],c[2],c[3]);
+            if (!LoadScale && (!slim || !t)) scales[id][i][off] = make_float2(s0,s8);
         } else {
 #pragma unroll
-            for (int d = 0; d < 4; ++d) a[d] = __fmaf_rn(c[d], d < 2 ? s0 : s8, a[d]);
+            for (int d = 0; d < 4; d += slim ? 2 : 1) a[d] = __fmaf_rn(c[d], d < 2 ? s0 : s8, a[d]);
         }
     }
     __syncthreads();
-    if (!second) {
+    if (!second && (!slim || !t)) {
 #pragma unroll
         for (int i = 0; i < Tail; ++i) {
-            const float4 c = tail[id][i][lane];
+            const Vec c = tail[id][i][off];
             const int j = hi - Tail + i;
-            const float s0 = LoadScale ? __bfloat162float(sp[j * 16]) : scales[id][i][lane].x;
-            const float s8 = LoadScale ? __bfloat162float(sp[j * 16 + 8]) : scales[id][i][lane].y;
-            a[0] = __fmaf_rn(c.x, s0, a[0]); a[1] = __fmaf_rn(c.y, s0, a[1]);
-            a[2] = __fmaf_rn(c.z, s8, a[2]); a[3] = __fmaf_rn(c.w, s8, a[3]);
+            const float s0 = LoadScale ? __bfloat162float(sp[j * 16]) : scales[id][i][off].x;
+            const float s8 = LoadScale ? __bfloat162float(sp[j * 16 + 8]) : scales[id][i][off].y;
+            a[0] = __fmaf_rn(c.x, s0, a[0]);
+            if constexpr (slim) a[2] = __fmaf_rn(c.y, s8, a[2]);
+            else {
+                a[1] = __fmaf_rn(c.y, s0, a[1]);
+                a[2] = __fmaf_rn(c.z, s8, a[2]);
+                a[3] = __fmaf_rn(c.w, s8, a[3]);
+            }
         }
-        p[id][lane] = make_float4(a[0], a[1], a[2], a[3]);
+        if constexpr (slim) p[id][off] = make_float2(a[0],a[2]);
+        else p[id][off] = make_float4(a[0],a[1],a[2],a[3]);
     }
     __syncthreads();
-    if (warp >= (Fuse == 1 ? 4 : 1)) return;
+    if (warp >= (Fuse == 1 ? 4 : 1) || (slim && t)) return;
     if constexpr (Fuse == 1) {
         const float4 c = p[0][lane];
         a[0] = c.x; a[1] = c.y; a[2] = c.z; a[3] = c.w;
     }
 #pragma unroll
     for (int i = 1; i < 5; ++i) {
-        const float4 c = p[i][lane];
-        a[0] += c.x; a[1] += c.y; a[2] += c.z; a[3] += c.w;
+        const Vec c = p[i][off];
+        a[0] += c.x;
+        if constexpr (slim) a[2] += c.y;
+        else { a[1] += c.y; a[2] += c.z; a[3] += c.w; }
     }
 #pragma unroll
     for (int i = 0; i < 4; ++i) {

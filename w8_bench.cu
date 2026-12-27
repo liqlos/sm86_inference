@@ -1,4 +1,8 @@
+#ifdef SM86_ONE_W8
+#include "w8.cu"
+#else
 #include "kernels/gemv.cuh"
+#endif
 #include <cuda_profiler_api.h>
 #include <array>
 #include <cstdio>
@@ -31,11 +35,16 @@ static void bench(int n, int k, int m, cudaStream_t stream) {
     CUDA_CHECK(cudaMalloc(&out, layers * ny * 4));
     CUDA_CHECK(cudaMalloc(&ref, layers * ny * 4));
     fill_data<<<layers * nk / (16 * 256), 256, 0, stream>>>(q, scales, x, layers * nk, layers * nx);
-    const bool split = getenv("SPLIT_W8") && n == 2048;
     const int arms = 8;
+#ifdef SM86_ONE_W8
+    const bool split = true;
+    const int modes[arms] = {0, n == 2048 ? 13 : 3, 101,102,103,104,105,106};
+#else
+    const bool split = getenv("SPLIT_W8") && n == 2048;
     const int old[arms] = {0, 1, 2, 3, 4, 9, 10, 11};
     const int newer[arms] = {0, 3, 12, 13, 14, 15, 16, 17};
     const int* modes = getenv("W8_TAIL") ? newer : old;
+#endif
     std::array<cudaGraphExec_t, arms> graphs;
     std::array<int, arms> order;
     std::vector<unsigned> gold(layers * ny), actual(layers * ny);
@@ -70,7 +79,11 @@ static void bench(int n, int k, int m, cudaStream_t stream) {
         for (int i = 0; i < 32; ++i) CUDA_CHECK(cudaGraphLaunch(graphs[0], stream));
         CUDA_CHECK(cudaStreamSynchronize(stream));
         CUDA_CHECK(cudaProfilerStart());
+#ifdef SM86_ONE_W8
+        for (int a : {1, 2, 3, 4}) CUDA_CHECK(cudaGraphLaunch(graphs[a], stream));
+#else
         for (int a : {0, 3}) CUDA_CHECK(cudaGraphLaunch(graphs[a], stream));
+#endif
         CUDA_CHECK(cudaStreamSynchronize(stream));
         CUDA_CHECK(cudaProfilerStop());
         return;
@@ -105,6 +118,11 @@ static void bench(int n, int k, int m, cudaStream_t stream) {
 int main() {
     cudaStream_t stream;
     CUDA_CHECK(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+#ifdef SM86_ONE_W8
+    bench(12288,2048,1,stream);
+    bench(9216,2048,1,stream);
+    bench(2048,4096,1,stream);
+#else
     if (getenv("MEASURE_W8")) {
         bench(12288, 2048, 6, stream);
         return 0;
@@ -117,5 +135,6 @@ int main() {
         }
         bench(2048, 4096, m, stream);
     }
+#endif
     CUDA_CHECK(cudaStreamDestroy(stream));
 }

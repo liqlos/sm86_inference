@@ -17,17 +17,27 @@ static __device__ __forceinline__ void hc_band_body(const uint4* __restrict__ q,
             else asm volatile("prefetch.global.L2 [%0];" :: "l"(up + line * 8));
         }
     };
-    if constexpr (Hint & 1) fetch();
+    if constexpr ((Hint & 7) & 1) fetch();
     uint4 weight[8];
     float s0[2], s8[2];
+    auto load = [&]<int Begin, int End>() {
 #pragma unroll
-    for (int k = 0; k < 8; ++k) weight[k] = __ldg(w + k * 32);
+        for (int k = Begin; k < End; ++k) {
+            if constexpr (Hint & 8)
+                asm volatile("ld.global.nc.L1::no_allocate.v4.u32 {%0,%1,%2,%3}, [%4];" :
+                    "=r"(weight[k].x),"=r"(weight[k].y),"=r"(weight[k].z),"=r"(weight[k].w) : "l"(w + k*32));
+            else weight[k] = __ldg(w + k*32);
+        }
+    };
+    constexpr int first = (Hint & 16) ? 0 : (Hint & 32) ? 4 : 8;
+    load.template operator()<0,first>();
 #pragma unroll
     for (int j = 0; j < 2; ++j) {
         s0[j] = __bfloat162float(s[j * 16]);
         s8[j] = __bfloat162float(s[j * 16 + 8]);
     }
-    if constexpr (Hint > 0 && !(Hint & 1)) fetch();
+    if constexpr ((Hint & 7) > 0 && !(Hint & 1)) fetch();
+    if constexpr (!(Hint & 64)) load.template operator()<first,8>();
     const float f = y ? (Joint ? __ldcg(inj + branch) : inj[branch]) : 0.f;
     __shared__ __align__(16) unsigned x[8][128];
     __shared__ float h[8][16];
@@ -42,6 +52,7 @@ static __device__ __forceinline__ void hc_band_body(const uint4* __restrict__ q,
     }
 #pragma unroll
     for (int k = 0; k < 2; ++k) {
+        if (k == 0 && (Hint & 64)) load.template operator()<first,8>();
         float4 v = xv[k];
         if (y) {
             v.x = __fmaf_rn(f, yv[k].x, v.x);
