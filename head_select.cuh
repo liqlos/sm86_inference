@@ -5,10 +5,11 @@ static __device__ __forceinline__ unsigned sm86_hkey(float f) {
     return (u & 0x80000000u) ? ~u : (u | 0x80000000u);
 }
 
-template<int N>
+template<int N, int Stripe = 256*N>
 static __global__ void sm86_h4_max(const float* __restrict__ logit, H4Ws ws) {
     const int t = threadIdx.x;
-    const int id = blockIdx.x * 256 * N + t * N;
+    static_assert(Stripe % N == 0 && (256*N) % Stripe == 0);
+    const int id = (t * N / Stripe * gridDim.x + blockIdx.x) * Stripe + t * N % Stripe;
     float best = -INFINITY;
     if (id < 248320) {
 #pragma unroll
@@ -30,7 +31,7 @@ static __global__ void sm86_h4_max(const float* __restrict__ logit, H4Ws ws) {
     }
 }
 
-template<int N>
+template<int N, bool Tight = false>
 static __global__ void sm86_h4_candidates(const float* __restrict__ logit, H4Ws ws) {
     const int t = threadIdx.x, lane = t & 31;
     const int id = blockIdx.x * N * 256 + t * N;
@@ -43,8 +44,22 @@ static __global__ void sm86_h4_candidates(const float* __restrict__ logit, H4Ws 
     unsigned best = 0;
 #pragma unroll
     for (int i = 0; i < 1024/N; i += 32) best = max(best, ws.hist[i + lane]);
-    best = max(best, __shfl_xor_sync(0xffffffffu, best, 16));
-    const unsigned floor = __reduce_min_sync(0xffffffffu, best);
+    unsigned floor;
+    if constexpr (Tight) {
+        // The sixteenth largest class maximum is a lower bound on the global sixteenth.
+#pragma unroll
+        for (int n = 2; n <= 32; n *= 2) {
+#pragma unroll
+            for (int k = n/2; k; k /= 2) {
+                const unsigned v = __shfl_xor_sync(0xffffffffu, best, k);
+                best = (!(lane & n) == !(lane & k)) ? min(best,v) : max(best,v);
+            }
+        }
+        floor = __shfl_sync(0xffffffffu, best, 16);
+    } else {
+        best = max(best, __shfl_xor_sync(0xffffffffu, best, 16));
+        floor = __reduce_min_sync(0xffffffffu, best);
+    }
 #pragma unroll
     for (int i = 0; i < N/4; ++i) {
         const float4 v = id < 248320 ? values[i] : make_float4(-INFINITY,-INFINITY,-INFINITY,-INFINITY);
@@ -164,13 +179,21 @@ static __global__ void sm86_h4_rank(const float* logit, H4Ws ws) {
 }
 
 static void sm86_h4_select(int mode, const float* logits, H4Ws ws, cudaStream_t stream) {
-    if (mode > 2) {
+    if (mode >= 5) {
+        if (mode <= 6) sm86_h4_max<4,128><<<256,256,0,stream>>>(logits, ws);
+        else if (mode <= 8) sm86_h4_max<4,32><<<256,256,0,stream>>>(logits, ws);
+        else if (mode <= 10) sm86_h4_max<4,4><<<256,256,0,stream>>>(logits, ws);
+        else sm86_h4_max<4><<<256,256,0,stream>>>(logits, ws);
+        if (mode == 5 || mode == 7 || mode == 9)
+            sm86_h4_candidates<4><<<256,256,0,stream>>>(logits, ws);
+        else sm86_h4_candidates<4,true><<<256,256,0,stream>>>(logits, ws);
+    } else if (mode > 2) {
         sm86_h4_max<8><<<128,256,0,stream>>>(logits, ws);
         sm86_h4_candidates<8><<<128,256,0,stream>>>(logits, ws);
     } else {
         sm86_h4_max<4><<<256,256,0,stream>>>(logits, ws);
         sm86_h4_candidates<4><<<256,256,0,stream>>>(logits, ws);
     }
-    if (mode & 1) sm86_h4_rank<false><<<1,256,0,stream>>>(logits, ws);
+    if (mode >= 5 || (mode & 1)) sm86_h4_rank<false><<<1,256,0,stream>>>(logits, ws);
     else sm86_h4_rank<true><<<1,256,0,stream>>>(logits, ws);
 }

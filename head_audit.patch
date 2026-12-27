@@ -1,6 +1,6 @@
 --- src/flash/flash_capi.cpp
 +++ src/flash/flash_capi.cpp
-@@ -6399,4 +6399,14 @@
+@@ -6399,4 +6399,20 @@
  int qe_vocab(void*) { return VOCAB; }
 -
 +
@@ -14,11 +14,26 @@
 +    return RW;
 +}
 +
++int sm86_h4_screen(void* p, int* ids, float* values) {
++    FE* e = (FE*)p;
++    if (e->ng != 1 || e->W[0]->vslice() != VOCAB) return -1;
++    return e->W[0]->copy_h4_screen(ids, values);
++}
++
  // activation steering of the next start (QE_STEER / QE_STEER_DIR): vector, scale, mode and layers. Sticky until the
  // next call; the server calls it before every start. A conversation keeps the key it started with (prefix reuse,
 --- src/flash/flash.h
 +++ src/flash/flash.h
-@@ -1329,5 +1329,5 @@
+@@ -1329,5 +1329,14 @@
++    int copy_h4_screen(int* ids, float* values) {
++        if (h4r_ != 16 || !h4ws_.cnt) return -1;
++        int count;
++        CUDA_CHECK(cudaSetDevice(dev_));
++        CUDA_CHECK(cudaMemcpy(&count, h4ws_.cnt, sizeof(count), cudaMemcpyDeviceToHost));
++        CUDA_CHECK(cudaMemcpy(ids, h4ws_.cand, 16 * sizeof(int), cudaMemcpyDeviceToHost));
++        CUDA_CHECK(cudaMemcpy(values, h4ws_.cq, 16 * sizeof(float), cudaMemcpyDeviceToHost));
++        return count;
++    }
      void copy_rsave(float* host, int m) {
          CUDA_CHECK(cudaSetDevice(dev_));
 -        CUDA_CHECK(cudaMemcpy(host, Rsave_, (size_t)m * RW * 4, cudaMemcpyDeviceToHost));

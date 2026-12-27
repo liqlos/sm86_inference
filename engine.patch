@@ -568,7 +568,7 @@
          ban_apply(m, nv, ban_rows_);
 -        h4_select(logits_, nv, m, R, h4ws_, st_);
 +        if ((arm.pf & 4096) && m == 1 && R == 16 && nv == 248320 && p_.ngpu == 1)
-+            sm86_h4_select(1, logits_, h4ws_, st_);
++            sm86_h4_select(10, logits_, h4ws_, st_);
 +        else
 +            h4_select(logits_, nv, m, R, h4ws_, st_);
          h4_rescore_bf16(h4host_, x_, H, m, R, h4ws_, st_);

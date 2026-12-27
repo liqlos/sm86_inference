@@ -72,12 +72,17 @@ def measure(engine, prompt, cap, stops, fixed, scores, profile, progress=None, h
     return output, cached, score_bytes, timing
 
 
-def head_reader(engine, file, saving, rows):
+def head_reader(engine, file, saving, rows, screen):
     read = engine.lib.sm86_last_row
     read.argtypes = [C.c_void_p] * 4
     mapping = np.empty(engine.vocab(), dtype=np.int32)
     logits = np.empty(engine.vocab(), dtype=np.float32)
     residual = np.empty(8192, dtype=np.float32)
+    if screen:
+        collect = engine.lib.sm86_h4_screen
+        collect.argtypes = [C.c_void_p] * 3
+        ids = np.empty(16, dtype=np.int32)
+        coarse = np.empty(16, dtype=np.float32)
 
     def check(row):
         if row >= rows:
@@ -98,6 +103,13 @@ def head_reader(engine, file, saving, rows):
                 require(len(ref) == data.nbytes, "truncated head reference")
                 diff = np.count_nonzero(data.view(np.uint32) != np.frombuffer(ref, np.uint32))
                 require(not diff, f"{name} row {row} differs in {diff} words")
+        if screen:
+            count = collect(engine.h, ids.ctypes.data, coarse.ctypes.data)
+            require(16 <= count <= len(logits) and 0 <= ids.min() and ids.max() < len(logits)
+                    and len(np.unique(ids)) == 16 and np.isfinite(coarse).all(), "invalid H4 screen")
+            screen.write(struct.pack("<i", count))
+            screen.write(ids)
+            screen.write(coarse)
     return check
 
 
@@ -130,6 +142,7 @@ def main():
     p.add_argument("--pair", action="store_true", help="stock, candidate, candidate, stock within the same load")
     p.add_argument("--fixed", action="store_true")
     p.add_argument("--scores", action="store_true")
+    p.add_argument("--screen", type=Path, help="private H4 count, local IDs and coarse scores alongside --head")
     p.add_argument("--head", type=int, default=0, metavar="ROWS", help="audit full greedy rows per turn with AUDIT_HEAD=1")
     p.add_argument("--vocab-digest", type=Path,
                    help="private prefix for every qe_debug_logits row, native writes and other arms verify")
@@ -142,6 +155,8 @@ def main():
     turns = args.turns or len(data["caps"])
     require(0 < turns <= len(data["caps"]) and args.blocks > 0, "invalid request")
     require(not args.record or args.arm == "native", "record with native engine")
+    if args.screen:
+        require(args.head and args.check and not args.pair and args.blocks == 1, "screen needs a single --head comparison")
     if args.head:
         require(args.head > 0 and (args.record or args.check) and not args.scores and not args.profile,
                 "head inspection needs a private reference and ordinary greedy decoding")
@@ -183,9 +198,11 @@ def main():
                 if args.vocab_digest:
                     headfile = Path(f"{args.vocab_digest}.{turn}.sha256")
                     saving = arm == "native"
-                with (headfile.open("xb" if saving else "rb") if headfile else nullcontext()) as file:
+                dump = Path(f"{args.screen}.{turn}.screen") if args.screen else None
+                with (headfile.open("xb" if saving else "rb") if headfile else nullcontext()) as file, \
+                        (dump.open("xb") if dump else nullcontext()) as screen:
                     head = vocab_reader(engine, file, saving) if args.vocab_digest else (
-                        head_reader(engine, file, saving, args.head) if file else None)
+                        head_reader(engine, file, saving, args.head, screen) if file else None)
                     output, cached, raw, timing = measure(engine, ids, cap, stops, args.fixed, args.scores,
                                                           args.profile if turn == args.profile_turn else None, head=head)
                     if file and not saving:

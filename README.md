@@ -105,6 +105,7 @@ build/warp_timing 31 build/warp-?.cubin
 | qsa_decode_bench, 17 SASS вариантов | 822 | 905 | 9e24bc8d9c1a |
 | qsa_decode_bench, пары E4M3 | 1334 | 1468 | 2fcea44bfbb1 |
 | qsa_decode_bench, пары E4M3 с NCU | 2414 | 2656 | 15fd96197122 |
+| head_bench, 870 фактических строк | 1168 | 1285 | 9e4234f19c6d |
 | head_bench с NCU | 430 | 473 | 8e65f3b086cb |
 | pp_driver, 16 cubin sm86_rowp_retain | 1366 | 1503 | d118e0f44221 |
 | pp_driver, sm86_rowp_retain с NCU | 2470 | 2717 | 3922f05f68a6 |

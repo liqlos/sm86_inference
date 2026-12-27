@@ -14,7 +14,7 @@
 
 [[noreturn]] void qe_fatal_check() { exit(1); }
 
-constexpr int V = 248320, R = 16, Cases = 20, Arrays = 24;
+constexpr int V = 248320, R = 16, Cases = 20;
 
 static unsigned mix(unsigned x) {
     x ^= x >> 16;
@@ -62,6 +62,13 @@ template<class T> static T* device(size_t n) {
 }
 
 int main(int argc, char** argv) {
+    const char* file = getenv("H4_HEAD");
+    const int Arrays = file ? atoi(getenv("H4_ROWS") ? getenv("H4_ROWS") : "0") : 24;
+    if (Arrays < 1 || Arrays > 4096) return 2;
+    FILE* head = file ? fopen(file, "rb") : nullptr;
+    FILE* screen = file && getenv("H4_SCREEN") ? fopen(getenv("H4_SCREEN"), "rb") : nullptr;
+    if (file && (!head || !screen)) return 2;
+    std::vector<int> counts(Arrays);
     std::vector<int> modes{0};
     for (int i = 1; i < argc; ++i) {
         int mode = atoi(argv[i]);
@@ -77,7 +84,7 @@ int main(int argc, char** argv) {
     float* logits = device<float>(size_t(V) * (Cases + Arrays));
     std::vector<float> host(V);
     for (int c = 0; c < Cases + Arrays; ++c) {
-        for (int i = 0; i < V; ++i) {
+        if (!file || c < Cases) for (int i = 0; i < V; ++i) {
             if (c < Cases) host[i] = value(c, i);
             else {
                 unsigned h = mix(unsigned(i) + unsigned(c) * 0x9e3779b9u);
@@ -87,7 +94,24 @@ int main(int argc, char** argv) {
                 host[i] = (z / 65536.f - 2.f) * 12.f;
             }
         }
+        if (file && c >= Cases) {
+            int row = c - Cases;
+            std::array<int, R> ids;
+            std::array<float, R> cq;
+            if (fread(host.data(), sizeof(float), V, head) != V ||
+                fseek(head, 4L * (row == 0 ? V : 8192), SEEK_CUR) ||
+                fread(&counts[row], 4, 1, screen) != 1 ||
+                fread(ids.data(), 4, R, screen) != R || fread(cq.data(), 4, R, screen) != R) return 2;
+            for (int j = 0; j < R; ++j) {
+                if (ids[j] < 0 || ids[j] >= V) return 2;
+                host[ids[j]] = cq[j];
+            }
+        }
         CUDA_CHECK(cudaMemcpy(logits + size_t(c) * V, host.data(), V * sizeof(float), cudaMemcpyHostToDevice));
+    }
+    if (head) {
+        fclose(head);
+        fclose(screen);
     }
     auto run = [&](int mode, int index) {
         const float* p = logits + size_t(index) * V;
@@ -99,7 +123,9 @@ int main(int argc, char** argv) {
         std::array<int, R> ref_id, got_id;
         std::array<unsigned, R> ref_bits, got_bits;
         int failures = 0;
-        for (int c = 0; c < Cases; ++c) {
+        std::vector<std::vector<int>> sizes(modes.size());
+        const int tests = Cases + (file ? Arrays : 0);
+        for (int c = 0; c < tests; ++c) {
             CUDA_CHECK(cudaMemsetAsync(base0, 0xa5, h4_ws_bytes(kH4MaxRows), stream));
             run(0, c);
             CUDA_CHECK(cudaStreamSynchronize(stream));
@@ -111,6 +137,12 @@ int main(int argc, char** argv) {
                 CUDA_CHECK(cudaStreamSynchronize(stream));
                 CUDA_CHECK(cudaMemcpy(got_id.data(), ws1.cand, R * sizeof(int), cudaMemcpyDeviceToHost));
                 CUDA_CHECK(cudaMemcpy(got_bits.data(), ws1.cq, R * sizeof(float), cudaMemcpyDeviceToHost));
+                if (c >= Cases) {
+                    int n;
+                    CUDA_CHECK(cudaMemcpy(&n, ws1.cnt, sizeof(n), cudaMemcpyDeviceToHost));
+                    if (modes[m] == 1 && counts[c - Cases] != n) ++failures;
+                    sizes[m].push_back(n);
+                }
                 for (int j = 0; j < R; ++j) {
                     if (ref_id[j] != got_id[j] || ref_bits[j] != got_bits[j]) {
                         if (failures++ < 12) fprintf(stderr, "HSEL_DIFF,case=%d,mode=%d,slot=%d\n", c, modes[m], j);
@@ -118,7 +150,13 @@ int main(int argc, char** argv) {
                 }
             }
         }
-        printf("HSEL_CHECK,%d,%zu,%d\n", Cases, modes.size() - 1, failures);
+        printf("HSEL_CHECK,%d,%zu,%d\n", tests, modes.size() - 1, failures);
+        for (size_t m = 1; m < modes.size() && file; ++m) {
+            auto& ns = sizes[m];
+            std::sort(ns.begin(), ns.end());
+            printf("HSEL_SIZE,%d,%d,%d,%d,%d,%d,%d\n", modes[m], Arrays, ns[Arrays/2], ns[9*Arrays/10],
+                   ns[99*Arrays/100], ns.back(), int(ns.end() - std::upper_bound(ns.begin(),ns.end(),256)));
+        }
         if (failures) return 1;
     }
     cudaEvent_t begin, end;
