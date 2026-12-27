@@ -7,6 +7,8 @@ namespace flash {
 #include "pp_score.cuh"
 #include "pp_score_frag.cuh"
 #include "pp_score_amp.cuh"
+#define SM86_SCORE_SWEEP
+#include "pp_score_stream.cuh"
 }
 using namespace flash;
 
@@ -58,6 +60,7 @@ int main(int argc, char** argv) {
             auto launch = [&](int mode, float* buf) {
                 if (!mode)
                     k_idx_score_mma<<<dim3((pitch + 127) / 128, (m + 31) / 32), 256, IT_SMEM>>>(keys, q, pos, p, pitch, m, buf, pos+1);
+                else if (mode >= 23) sm86_score_stream(mode,keys,q,pos,pitch,m,buf,pos+1,frag,nullptr);
                 else if (mode >= 14) sm86_score_amp(mode - 13,keys,q,pos,pitch,m,buf,pos+1,frag,nullptr);
                 else if (mode >= 3) sm86_score_frag(mode, keys,q,pos,pitch,m,buf,pos+1,frag,nullptr);
                 else sm86_pp_score(mode, keys, q, pos, p, pitch, m, buf, pos+1, nullptr);
