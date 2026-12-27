@@ -11,9 +11,9 @@ def read_run(path, block):
     rows = [r for r in rows if r["block"] == block]
     if len(rows) < 2 or [r["turn"] for r in rows] != list(range(len(rows))):
         raise ValueError(f"{path} needs a complete sequence of at least two turns")
-    if any(r["fixed"] or r["scores"] or r.get("head_rows") or r.get("profile") or "ptest" in r["arm"] for r in rows):
+    if any(r["fixed"] or r["scores"] or r.get("head_rows") or r.get("vocab_rows") or r.get("profile") or "ptest" in r["arm"] for r in rows):
         raise ValueError(f"{path} contains diagnostic timings")
-    settings = ("arm", "case", "gpu", "pool", "library", "graph_mb", "archive_gb", "plain", "idx_rows", "lend", "reuse", "big", "touch", "waves", "w8")
+    settings = ("arm", "case", "gpu", "pool", "library", "graph_mb", "archive_gb", "plain", "idx_rows", "lend", "reuse", "big", "touch", "waves", "w8", "stage_mb", "chunks")
     if any(r.get(k) != rows[0].get(k) for r in rows for k in settings):
         raise ValueError(f"{path} mixes experiments")
     return rows
@@ -38,7 +38,7 @@ def compare(native, run):
     if native[0]["arm"] == "stock":
         if not all(r["checked"] for r in native):
             raise ValueError("stock kernels have no token reference")
-        for key in ("library", "idx_rows", "graph_mb", "plain", "lend", "reuse", "big", "touch", "waves", "w8"):
+        for key in ("library", "idx_rows", "graph_mb", "plain", "lend", "reuse", "big", "touch", "waves", "w8", "stage_mb", "chunks"):
             if native[0].get(key) != run[0].get(key):
                 raise ValueError(f"stock comparison changed {key}")
     elif native[0]["arm"] != "native":

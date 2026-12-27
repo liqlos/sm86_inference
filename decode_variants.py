@@ -1,4 +1,4 @@
-"""Experiment on the specific GA102 decode cubin identified below."""
+"""Experiment on the specific GA102 decode kernel identified below."""
 from pathlib import Path
 from hashlib import sha256
 from sass_control import functions, slot, edit_slot, MARK
@@ -7,12 +7,13 @@ import json
 root = Path("build")
 binary = root / "qsa_decode_bench.sm_86.cubin"
 data = binary.read_bytes()
-if sha256(data).hexdigest() != "6bdc0d8562eca7093dcd697932f252117729f433a23007c3f51c0d32e0895ae4":
-    raise ValueError("Reinspect PCs and verify the exact cubin before patching")
 syms = functions(binary)
 symbol, = (n for n in syms if "sm86_qd_tilesILi3ELi5" in n)
-(root / "qd.symbol").write_text(symbol)
 fn = syms[symbol]
+code = data[fn[1]:fn[1]+fn[2]]
+if sha256(code).hexdigest() != "5738719b58411fd43e6b625ac49104badf0957907561822dac43830cdb6c333e":
+    raise ValueError("Reinspect PCs and verify the exact kernel before patching")
+(root / "qd.symbol").write_text(symbol)
 for mode, (name, pairs) in enumerate([
     ("original", []),
     ("indices", [(0x470,0xb80)]),

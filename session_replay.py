@@ -101,6 +101,23 @@ def head_reader(engine, file, saving, rows):
     return check
 
 
+def vocab_reader(engine, file, saving):
+    read = engine.lib.qe_debug_logits
+    read.argtypes = [C.c_void_p, C.c_void_p]
+    read.restype = C.c_int
+    logits = np.empty(engine.vocab(), dtype=np.float32)
+
+    def check(row):
+        require(read(engine.h, logits.ctypes.data) == len(logits), "incomplete vocabulary")
+        require(np.isfinite(logits).all() and np.ptp(logits) > 0, "invalid vocabulary row")
+        digest = hashlib.sha256(logits).digest()
+        if saving:
+            file.write(digest)
+        else:
+            require(file.read(len(digest)) == digest, f"vocabulary mismatch row {row}")
+    return check
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("trace", type=Path)
@@ -114,6 +131,8 @@ def main():
     p.add_argument("--fixed", action="store_true")
     p.add_argument("--scores", action="store_true")
     p.add_argument("--head", type=int, default=0, metavar="ROWS", help="audit full greedy rows per turn with AUDIT_HEAD=1")
+    p.add_argument("--vocab-digest", type=Path,
+                   help="private prefix for every qe_debug_logits row, native writes and other arms verify")
     p.add_argument("--profile", choices=("decode", "prefill", "both"))
     p.add_argument("--profile-turn", type=int, default=0)
     args = p.parse_args()
@@ -126,6 +145,9 @@ def main():
     if args.head:
         require(args.head > 0 and (args.record or args.check) and not args.scores and not args.profile,
                 "head inspection needs a private reference and ordinary greedy decoding")
+    if args.vocab_digest:
+        require((args.record or args.check) and not (args.head or args.scores or args.profile or args.pair)
+                and args.blocks == 1, "single pass with token reference required")
     if args.pair:
         require(args.arm not in ("native", "stock") and args.check and args.blocks == 1, "pair needs a candidate and reference")
     history = data.get("history")
@@ -158,12 +180,18 @@ def main():
                     require(gold[turn]["key"] == key and gold[turn]["fixed"] == args.fixed, f"turn {turn} different input")
                 saving = args.record and not block
                 headfile = Path(f"{args.check or args.record}.{turn}.head") if args.head else None
+                if args.vocab_digest:
+                    headfile = Path(f"{args.vocab_digest}.{turn}.sha256")
+                    saving = arm == "native"
                 with (headfile.open("xb" if saving else "rb") if headfile else nullcontext()) as file:
-                    head = head_reader(engine, file, saving, args.head) if file else None
+                    head = vocab_reader(engine, file, saving) if args.vocab_digest else (
+                        head_reader(engine, file, saving, args.head) if file else None)
                     output, cached, raw, timing = measure(engine, ids, cap, stops, args.fixed, args.scores,
                                                           args.profile if turn == args.profile_turn else None, head=head)
                     if file and not saving:
                         require(not file.read(1), "unread head reference")
+                if args.vocab_digest:
+                    timing.update(vocab_rows=len(output), vocabulary=engine.vocab(), vocab_verified=not saving)
                 if args.head:
                     timing.update(head_rows=min(len(output), args.head), vocabulary=engine.vocab())
                 require(0 <= cached <= len(ids) and (cached == 0 if not turn else history is not None or cached >= previous * .9),
@@ -202,7 +230,8 @@ def main():
                                idx_rows=os.getenv("FLASH_SM86_IDX_ROWS"), lend=os.getenv("FLASH_SM86_LEND"),
                                reuse=os.getenv("FLASH_SM86_REUSE"), big=os.getenv("FLASH_PFB_BIG"),
                                touch=os.getenv("FLASH_SM86_TOUCH"), waves=os.getenv("FLASH_SM86_WAVES"),
-                               w8=os.getenv("FLASH_SM86_W8"),
+                               w8=os.getenv("FLASH_SM86_W8"), stage_mb=os.getenv("FLASH_PF_STAGE_MB"),
+                               chunks=os.getenv("FLASH_SM86_ARCHIVE_CHUNKS"),
                                fixed=args.fixed, scores=len(raw) // 520, checked=bool(gold), prompt=len(ids), cached=cached,
                                new=len(ids)-cached, cap=cap, output=len(output), stop=output[-1] in stops, **timing)
                 print("SESSION", json.dumps(summary), flush=True)
