@@ -1,0 +1,9 @@
+FROM ghcr.io/bpx03/qengine:2.7.0
+WORKDIR /lab
+COPY build/native271/engine/server/ /lab/server/
+COPY build/native271/engine/VERSION /lab/
+COPY build/mtp271/libqflash_q35.so /lab/mtp271.so
+COPY build/native271/libqflash_q35.so broker/serve_ab.py replay/sweep.py replay/decode.py /lab/
+RUN sed -i 's/elif len(others) == 1 and not others\[0\].lpb:/elif len(others) == 1 and not others[0].lpb and not os.getenv("AB_ARM") and not os.getenv("AB_BATCH"):/' /lab/server/core/generator.py && grep -q AB_ARM /lab/server/core/generator.py
+ENV PYTHONPATH=/lab/server OPENBLAS_NUM_THREADS=1
+ENTRYPOINT ["/usr/bin/tini","-s","--","python3","-Bu","/lab/serve_ab.py","--host","0.0.0.0","--metrics-host","0.0.0.0","--devices","0","--vision","0","--temperature","0"]
