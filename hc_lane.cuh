@@ -18,9 +18,9 @@ static __device__ __forceinline__ void hc_lane_body(const uint4* __restrict__ q,
     __shared__ __align__(16) __half values[256];
     uint4 w[8];
     float scale[4][2];
-    auto weights = [&]() {
+    auto fetch = [&]<int Begin, int End>() {
 #pragma unroll
-        for (int k = 0; k < 8; ++k) {
+        for (int k = Begin; k < End; ++k) {
             const uint4* p = q + T * 256 + k * 32 + lane;
             if constexpr (Mode & 1)
                 asm volatile("ld.global.nc.L1::no_allocate.v4.u32 {%0,%1,%2,%3}, [%4];" :
@@ -28,11 +28,38 @@ static __device__ __forceinline__ void hc_lane_body(const uint4* __restrict__ q,
             else w[k] = __ldg(p);
         }
     };
+    constexpr int first = (Mode & 8) ? 4 : 8;
+    auto weights = [&]() { fetch.template operator()<0,first>(); };
     float rv[2], nv[2];
     if constexpr (Joint) {
         prepare(weights);
         if (block >= 64) return;
     } else if constexpr (!(Mode & 2)) weights();
+    auto params = [&]() {
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            scale[j][0] = __half2float(sc[T * 64 + j * 16 + g]);
+            scale[j][1] = __half2float(sc[T * 64 + j * 16 + 8 + g]);
+        }
+        if constexpr (Mode & 32) {
+            const int pos = br * H + T * 4;
+            const float4 v = __ldg(reinterpret_cast<const float4*>(R + pos));
+            const uint2 n = __ldg(reinterpret_cast<const uint2*>(norm + pos));
+            const bf16* b = reinterpret_cast<const bf16*>(&n);
+            rv[0] = g < 4 ? v.x : v.y;
+            rv[1] = g < 4 ? v.z : v.w;
+            nv[0] = 1.f + __bfloat162float(b[g/4]);
+            nv[1] = 1.f + __bfloat162float(b[g/4 + 2]);
+        } else {
+#pragma unroll
+            for (int i = 0; i < 2; ++i) {
+                const int d = br * H + d0 + 2*i;
+                rv[i] = Joint ? __ldcg(R + d) : R[d];
+                nv[i] = 1.f + __bfloat162float(norm[d]);
+            }
+        }
+    };
+    if constexpr (Mode & 16) params();
     const float inv = Joint ? __ldcg(rinv + br) : rinv[br];
 #pragma unroll
     for (int k = threadIdx.x; k < 256; k += 32 * Warps) {
@@ -42,22 +69,14 @@ static __device__ __forceinline__ void hc_lane_body(const uint4* __restrict__ q,
         if (!block && saved) saved[k] = v;
     }
     if constexpr (Mode & 2) weights();
+    if constexpr (!(Mode & 64)) fetch.template operator()<first,8>();
     if (tid < HC && inj) {
         const float z = hc_z<Joint>(rinv, LOWRANK + tid);
         inj[tid] = 2.f * (1.f / (1.f + __expf(-z)));
     }
     if (y && tid < H / 4) reinterpret_cast<float4*>(y)[tid] = make_float4(0,0,0,0);
-#pragma unroll
-    for (int j = 0; j < 4; ++j) {
-        scale[j][0] = __half2float(sc[T * 64 + j * 16 + g]);
-        scale[j][1] = __half2float(sc[T * 64 + j * 16 + 8 + g]);
-    }
-#pragma unroll
-    for (int i = 0; i < 2; ++i) {
-        const int d = br * H + d0 + 2*i;
-        rv[i] = Joint ? __ldcg(R + d) : R[d];
-        nv[i] = 1.f + __bfloat162float(norm[d]);
-    }
+    if constexpr (!(Mode & 16)) params();
+    if constexpr (Mode & 64) fetch.template operator()<first,8>();
     __syncthreads();
     if (tn >= Count) return;
     float acc[2] = {};
@@ -118,7 +137,7 @@ void sm86_lane_down(int mode, const HcW& w, const float* R, float* dst, const fl
     else if (mode == 115) run.template operator()<true,80>();
     else if (mode == 116) run.template operator()<true,88>();
     else if (mode == 117) run.template operator()<true,96>();
-    else if (mode == 118) run.template operator()<true,104>();
+    else if (mode >= 118) run.template operator()<true,104>();
     else if (mode == 82) run.template operator()<false,0>();
     else if (mode == 83) run.template operator()<true,1>();
     else if (mode == 84) run.template operator()<true,2>();
@@ -136,6 +155,17 @@ void sm86_lane_mix(int mode, const HcW& w, const float* R, bf16* x, __half* xh,
     else if (mode == 87) launch.template operator()<8,2>();
     else if (mode == 88) launch.template operator()<8,3>();
     else if (mode == 89) launch.template operator()<8,4>();
+    else if (mode == 119) launch.template operator()<8,13>();
+    else if (mode == 120) launch.template operator()<8,21>();
+    else if (mode == 121) launch.template operator()<8,29>();
+    else if (mode == 122) launch.template operator()<8,37>();
+    else if (mode == 123) launch.template operator()<8,45>();
+    else if (mode == 124) launch.template operator()<8,53>();
+    else if (mode == 125) launch.template operator()<8,61>();
+    else if (mode == 126) launch.template operator()<8,77>();
+    else if (mode == 127) launch.template operator()<8,93>();
+    else if (mode == 128) launch.template operator()<8,109>();
+    else if (mode == 129) launch.template operator()<8,125>();
     else if (mode == 90 || mode >= 110) launch.template operator()<8,5>();
     else if (mode == 91) launch.template operator()<8,6>();
     else if (mode == 92) launch.template operator()<8,7>();
