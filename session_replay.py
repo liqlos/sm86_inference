@@ -200,6 +200,8 @@ def main():
                                profile=args.profile, graph_mb=os.getenv("FLASH_GRAPH_MB"),
                                archive_gb=os.getenv("FLASH_KV_ARCHIVE_GB"), plain=os.getenv("FLASH_SM86_PLAIN"),
                                idx_rows=os.getenv("FLASH_SM86_IDX_ROWS"), lend=os.getenv("FLASH_SM86_LEND"),
+                               reuse=os.getenv("FLASH_SM86_REUSE"), big=os.getenv("FLASH_PFB_BIG"),
+                               touch=os.getenv("FLASH_SM86_TOUCH"),
                                fixed=args.fixed, scores=len(raw) // 520, checked=bool(gold), prompt=len(ids), cached=cached,
                                new=len(ids)-cached, cap=cap, output=len(output), stop=output[-1] in stops, **timing)
                 print("SESSION", json.dumps(summary), flush=True)

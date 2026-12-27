@@ -2,7 +2,7 @@
 // score row before using it. The final bitset keeps ties and original order.
 template<bool Prefill, int Unroll, bool Grid = false>
 static __global__ void __launch_bounds__(1024) sm86_sample_idx(const float* __restrict__ scores, int stride,
-        const int* __restrict__ pos, int* __restrict__ ids, int* __restrict__ counts, unsigned* seq) {
+        const int* __restrict__ pos, int* __restrict__ ids, int* __restrict__ counts, unsigned* seq) { QE_IDLE_PROBE_SITE;
     constexpr int N = 1024, Cap = 3584, Words = 4096;
     const int tid = threadIdx.x, row = blockIdx.x, warp = tid / 32, lane = tid % 32;
     const int n = ((Prefill ? *pos + row : pos[row]) + 1) / IDX_R;

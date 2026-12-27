@@ -18,7 +18,9 @@ static Arm arm{};
 
 static int sm86_idx_rows(const Plan& p, int normal) {
     static const int rows = env_int("FLASH_SM86_IDX_ROWS", 0);
-    CHECK(!rows || rows == 128 || rows == 256, "sm86 index rows must be 0, 128 or 256");
+    // Borrowing DECM rows for the final tail must leave a prefill-sized first chunk.
+    CHECK(!rows || (rows >= 3 * DECM && rows <= 512 && rows % DECM == 0),
+          "sm86 index rows must be 0 or a multiple of 32 in 96..512");
     return rows && p.ngpu == 1 ? std::min(rows, normal) : normal;
 }
 void sm86_lane_down(int, const HcW&, const float*, float*, const float*, const float*, float*, float*, cudaStream_t);

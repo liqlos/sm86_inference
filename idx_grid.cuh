@@ -8,7 +8,7 @@ static __device__ struct {
 
 template<int Items, int Policy>
 static __global__ void __launch_bounds__(512) sm86_idx_admit(const float* __restrict__ scores, int stride,
-        const int* __restrict__ pos) {
+        const int* __restrict__ pos) { QE_IDLE_PROBE_SITE;
     constexpr int N = 512;
     const int tid = threadIdx.x, lane = tid & 31, row = blockIdx.y;
     const int n = (pos[row] + 1) / IDX_R, base = blockIdx.x * N * Items;

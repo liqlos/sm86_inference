@@ -1,6 +1,6 @@
 template<bool Aligned, int Hint>
 static __global__ void __launch_bounds__(256,2) sm86_joined_hcd(const uint4* w, const bf16* scale,
-        const float* R, float* dst, const float* y, const float* inj, float* rinv, float* part, const uint4* up) {
+        const float* R, float* dst, const float* y, const float* inj, float* rinv, float* part, const uint4* up) { QE_IDLE_PROBE_SITE;
     if (blockIdx.x < 68) hc_band_body<Aligned,Hint>(w,scale,R,part,y,inj,up);
     else hc_grid_norm(blockIdx.x - 68,R,y,inj,rinv,dst);
 }
@@ -9,7 +9,7 @@ template<int Warps, int Mode>
 static __global__ void __launch_bounds__(Warps*32) sm86_lane_up(const uint4* __restrict__ q,
         const __half* __restrict__ sc, const bf16* __restrict__ norm, const float* __restrict__ R,
         bf16* __restrict__ x, __half* __restrict__ xh, float* __restrict__ y,
-        const float* __restrict__ rinv, __half* __restrict__ packed, float* inj, __half* saved) {
+        const float* __restrict__ rinv, __half* __restrict__ packed, float* inj, __half* saved) { QE_IDLE_PROBE_SITE;
     constexpr int Count = H / 4;
     const int tid = blockIdx.x * blockDim.x + threadIdx.x, tn = tid >> 5;
     const int lane = tid & 31, g = lane / 4, t = lane & 3, br = g & 3;

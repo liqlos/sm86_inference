@@ -6,6 +6,7 @@
 namespace flash {
 #include "pp_score.cuh"
 #include "pp_score_frag.cuh"
+#include "pp_score_amp.cuh"
 }
 using namespace flash;
 
@@ -50,13 +51,14 @@ int main(int argc, char** argv) {
     for (int e : {2105, 16385, 65534, 171742, 224585, 413717, 524288}) {
         if (prof && e != 224585) continue;
         const int pitch = ((e + 8191) / 8192) * 2048;
-        for (int m : {1, 31, 33, 63, 65, 127, 511, 512}) {
+        for (int m : {1, 31, 33, 63, 65, 127, 160, 256, 511, 512}) {
             if (prof && m != 512) continue;
             const int meta[2] = {e - m, (m & 1) * IDX_R * Shift};
             CUDA_CHECK(cudaMemcpy(pos, meta, sizeof(meta), cudaMemcpyHostToDevice));
             auto launch = [&](int mode, float* buf) {
                 if (!mode)
                     k_idx_score_mma<<<dim3((pitch + 127) / 128, (m + 31) / 32), 256, IT_SMEM>>>(keys, q, pos, p, pitch, m, buf, pos+1);
+                else if (mode >= 14) sm86_score_amp(mode - 13,keys,q,pos,pitch,m,buf,pos+1,frag,nullptr);
                 else if (mode >= 3) sm86_score_frag(mode, keys,q,pos,pitch,m,buf,pos+1,frag,nullptr);
                 else sm86_pp_score(mode, keys, q, pos, p, pitch, m, buf, pos+1, nullptr);
             };
@@ -72,7 +74,7 @@ int main(int argc, char** argv) {
                 int err;
                 CUDA_CHECK(cudaMemcpy(&err,bad,sizeof(err),cudaMemcpyDeviceToHost));
                 if (err) { printf("SCORE,FAIL,%d,%d,%d,%d\n",e,m,mode,err); return 1; }
-                if (m != 512 && m != 33) continue;
+                if (m != 512 && m != 256 && m != 160 && m != 33) continue;
                 if (prof) {
                     CUDA_CHECK(cudaProfilerStart());
                     launch(mode,out);

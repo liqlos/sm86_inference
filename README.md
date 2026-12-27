@@ -48,7 +48,7 @@ QE_LIB=build/v40.so ./run.sh replay build/session-245760.json --check build/refe
 
 ```bash
 python3 compare_replay.py docs/pcie0-413k-pair.jsonl docs/pcie0-413k-pair.jsonl --base-block 0 --block 1
-python3 compare_replay.py docs/replay-410k-native96.jsonl docs/replay-410k-v39-2.jsonl
+python3 compare_replay.py docs/history-410k-native.jsonl docs/history-410k-v40.jsonl
 ```
 
 ## Исследование управляющих полей sm_86
@@ -82,3 +82,4 @@ build/warp_timing 31 build/warp-?.cubin
 | pp_rows_bench, обход CTA с NCU | 772 | 850 | 04d159a317a1 |
 | moe_bench, KF4 LUT | 556 | 612 | 70db6f4ecd3f |
 | moe_bench, KF4 LUT с NCU | 624 | 687 | dde192c3d925 |
+| archive_bench, 1 ГиБ в RAM | 320 | 352 | ecfae9755399 |
