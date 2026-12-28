@@ -43,6 +43,7 @@ def measure(output, cases, audit_logits):
     stops = read_stops(model)
     engine = Engine(str(model), devices="0", max_t=kv["pool_tokens"])
     try:
+        ngram_pinned = engine.host_mem()["ngram_pinned"]
         read_experts = make_optional_readers(engine)["expert_cache_stats"]
         with output.open("x") as f:
             for case in cases:
@@ -79,6 +80,8 @@ def measure(output, cases, audit_logits):
                 prefill = sum(r["prefill_ms"] for r in trial["prefills"])
                 prompt = sum(r["prompt_tokens"] for r in requests)
                 cached = sum(r["cached_tokens"] for r in requests)
+                # Successful starts reset counters. All starts precede decode.
+                experts = read_experts()
                 record = dict(
                     case=case,
                     lib=sha,
@@ -94,8 +97,10 @@ def measure(output, cases, audit_logits):
                     steps=len(steps),
                     accepted=sum(r["accepted_drafts"] for r in requests),
                     proposed=sum(r["proposed_drafts"] for r in requests),
-                    # Successful starts reset the counters. All starts precede decode.
-                    misses=read_experts()["dec_miss"],
+                    misses=experts["dec_miss"],
+                    resident=experts["resident"],
+                    cold_groups=experts["ncold"],
+                    ngram_pinned=ngram_pinned,
                     inputs=[
                         manifest["tokens_file_sha256"],
                         run["sampling"],
@@ -121,17 +126,21 @@ def report(paths):
     ref = {}
     writer = csv.writer(sys.stdout, lineterminator="\n")
     checks = ["inputs", "outputs", "logits", "prefixes", "drafts", "shape"]
-    first = True
+    columns = None
     for path in paths:
+        cases = []
         for line in path.read_text().splitlines():
             row = json.loads(line)
             key = row["case"]
+            cases.append(key)
             if path == paths[0] and key not in ref:
                 ref[key] = row.copy()
                 same = [""] * len(checks)
             else:
                 if key not in ref:
                     raise ValueError(f"{key} missing in reference {paths[0]}")
+                if row.get("ngram_pinned") != ref[key].get("ngram_pinned"):
+                    raise ValueError(f"Different n-gram placement in {path}")
                 same = [
                     ""
                     if row[c] is None and ref[key][c] is None
@@ -140,10 +149,14 @@ def report(paths):
                 ]
             for c in checks:
                 del row[c]
-            if first:
-                writer.writerow(["run", *row, *["same_" + c for c in checks]])
-                first = False
-            writer.writerow([path.stem, *row.values(), *same])
+            if columns is None:
+                columns = list(row)
+                writer.writerow(["run", *columns, *["same_" + c for c in checks]])
+            if row.keys() != set(columns):
+                raise ValueError(f"Inconsistent fields in {path}")
+            writer.writerow([path.stem, *(row[c] for c in columns), *same])
+        if not cases or cases != list(ref):
+            raise ValueError(f"Incomplete or reordered cases in {path}")
 
 
 if __name__ == "__main__":

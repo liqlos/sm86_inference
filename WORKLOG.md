@@ -3,11 +3,39 @@
 ## Resume here
 
 - **Phase** — Prepare local QEngine 2.7.1 SM86 PRs, isolated A/B and issue drafts on main. Single-3090 Muse Glimmer baseline in parallel.
-- **Current action** — First pair under direct test 518a1231e97c (3/15 complete when sampled). PP exclusion 8bb74dd29c8c queued. CPU down 69876. Local changes in upstream README, replay/upstream.py, qwen4 microbench and traces.
-- **Next action** — Review final Qwen4 case medians and counters, complete both independent tests and PP guard. Keep drafts local.
+- **Current action** — Isolated pair ready locally. Native incremental build 93443 compiling gate, rebased suite 18662. Glimmer k_chunk profile 17735b334ff5. No published changes.
+- **Next action** — Validate all flags and output hashes after the rebase. Check the bank-conflict probe before drawing conclusions from the user-supplied repository. Keep issue first and both PRs separate.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Journal
+
+### 2026-12-28 17:33 UTC — [Issue and both PR drafts](engine/patches/2.7.1/upstream/README.md) reviewed against CONTRIBUTING and maintainer discussions. Verified all 36 speed cells against [135 direct cases](results/workloads/qwen4/upstream-moe.csv), 18 tests, Ruff, shell examples, local links, rejected mixed-mode report, accepted homogeneous control, and all 18 files in the local reproduction ZIP. The first 10 boots use the native log entry for placement. The last 5 also expose the native JSON flag directly. [PP exclusion](results/nsys/qwen4-upstream-pp.csv) is an output and launch control only.
+
+### 2026-12-28 17:31 UTC — Running CPU checks under 18662. The first two local PR descriptions now include the exact three-arm tables and 384-ID PP checks per patch. The issue presents active and default-capped cases separately. Keep the standalone down table until the tested rebase has its own comparisons.
+
+### 2026-12-28 17:31 UTC — Job 17735b334ff5 uses native Glimmer, 512-token code input and 88 k_chunk launches during admission. The two agents found no drop-in SM86 kernel. Verify the proposed diagnostic against actual counters before considering any shared-memory change.
+
+### 2026-12-28 17:30 UTC — All five replacement runs pinned 20.8 GB. 135 comparable cases, 215,040 output IDs across builds including controls. Gate at 8×K1 927.4 → 980.2 (+5.7%), down 927.4 → 947.3 (+2.1%). Gaps seen in mapped mode are outside the matched comparison. RitOnchain §4.1 motivates measuring bank conflicts. §5.3 suggests a different transfer-overlap idea, unproven on local PP.
+
+### 2026-12-28 17:29 UTC — User supplied [RitOnchain/llm-inference-engineering](https://github.com/RitOnchain/llm-inference-engineering/tree/1d53f19e1a6700920f2059179ac47144231d4347). Split review between rit_sm86 for code/kernel/quantization and pp_archive for PP/overlap/verification. Use gh for sources and original papers or documentation for mechanisms, require a specific measured bottleneck and a discriminating counter. Watch for SM90-only features, lossy operations, old negative results and untested extrapolation.
+
+### 2026-12-28 17:27 UTC — Started 93443, normal CMake/Ninja build with upstream's default CUDA launcher in a single clean incremental tree. Gate and down-after-gate diffs verified byte for byte before applying in sequence. Archive each Qwen4 binary with its original revision. If interrupted resume at the logged target and avoid reapplying an applied diff.
+
+### 2026-12-28 17:26 UTC — All 384 PP output IDs matched per enabled patch with 1,189 regular launches of each grouped kernel across both GPUs, zero new launches. PP is an exclusion check only. The separately configured e3a4ad0 library differs in two shared ops.cu sections at byte level. Their sources and flags match the original. None appear in either trace. All builds selected ccache, overriding the upstream reproducible launcher. CMakeLists.txt:40–44 describes variation in dn_core2. Explicitly isolate that compiler variable.
+
+### 2026-12-28 17:24 UTC — Queued replacement job 3b393a6ad107, same order down off, gate off, down on, gate on, stock. The runner stops on a page-cache boot. It leaves QEngine's native host-RAM check intact.
+
+### 2026-12-28 17:23 UTC — 518a1231e97c produced 135 cases and 215,040 IDs matching across every measurement. Gate-on dropped to 496.4 tok/s on the last 8×K1 trial. Home Lab moe3-gate1.log and moe3-stock.log show page-cache n-grams at 29.6 and 30.7 GB available versus pinned in all preceding 13 loads. capi_load.inc:653–669 confirms the fallback. Reject that whole rotation, not just the slow result. replay/upstream.py now records host_mem().ngram_pinned and rejects mixed comparisons.
+
+### 2026-12-28 17:20 UTC — Down passed 78 CTest cases and 24 Python scripts. Astra found no blocking issues in e3a4ad0 and recommended explicit fixed-gate controls for the second PR. [Down after gate](engine/patches/2.7.1/upstream/down-after-gate.patch) applied over gate from a pristine archive and reproduced the exact sources. The local attachment and table must distinguish this diff from standalone down.
+
+### 2026-12-28 17:18 UTC — Started Home Lab stack build 57965, nice 18, two compiler jobs. Build directory is build/upstream/stack-build. lab main, both standalone sources and the broker are unchanged.
+
+### 2026-12-28 17:17 UTC — Prepared perf/q35-down-after-gate as a child of c339bbe. Only dispatch and load-time guards are shared. Its down kernel source is identical to 9d23502. One issue and at most two PRs remain in scope for this pair. Saved both independent controls for reviewers.
+
+### 2026-12-28 17:17 UTC — All ten completed loads match on input, output, prefixes, draft counts and step sizes. Two rounds of 8×K1 give 924.8–927.4 stock, 975.0–980.7 gate, 944.9–948.0 down. Each standalone patch merits finishing. A shared eligibility check can avoid duplicating CUDA device queries when stacking.
+
+### 2026-12-28 17:15 UTC — Adopted the independent editorial review of titles and scope. Confirmed [#154](https://github.com/bpx03/QEngine/issues/154) trace and [#111](https://github.com/bpx03/QEngine/issues/111) narrow-scope precedent. No exact matches for either kernel or switch in upstream issue search. Example commands pass Bash syntax and relative-link checks, generate the actual t0 input, and reproduce the binary section counts. Tested the local ZIP in a temporary directory. Both patches applied, fixture verified, no absolute host paths. First seven loads matched on 100,352 output IDs including reference, with zero decode misses. The runner correctly rejected a partial eighth-case file on an earlier read.
 
 ### 2026-12-28 17:09 UTC — Glimmer single-card baseline complete. [Setup and numbers](README.md#muse-glimmer-15-30b-on-one-rtx-3090) checked against all 12 CSV medians and native 36-run file. The CLI-only diff applies to stock. Qwen4 cuobjdump 59889 completed. Matched unmodified tool compare_cubin.sections() by cubin and symbol, normalizing anonymous namespace tags and default template arguments only. Both candidates preserve all 1,240 code and 1,482 constant sections byte for byte. Asked for an independent editorial review.
 
