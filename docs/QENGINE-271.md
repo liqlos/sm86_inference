@@ -46,6 +46,19 @@ Clean 2.4.0 and 2.7.1 matched on hashes of all 96 inputs and on 95 cache hit len
 
 The native jobs in window order were aa9eba4ab4f3, 68dd48943e09, 4a5d5e5d7d59. The fast jobs were 38d10daec580, 50cde5206b51, 3c360af796cf. Placement comes from the expert budget line of each job. On all turns, fast matched the v2.7.1 reference for input hashes, cache hit lengths and all output tokens. Total time to first token fell from 139.553 to 100.779 s. Generation of the remaining 30,789 tokens fell from 224.433 to 155.418 s, or 137.19 to 198.10 tokens/s. Total time saved was 107.788 s, −29.61%.
 
+## Single-session regression check after the MTP changes
+
+Build with `engine/build271.sh mtp`, then point the fast library directory in the replay script at `mtp271`. Keep K=0 and the original private native references. Each column below is one run per window, in seconds.
+
+| Window | [Wide rows](../results/qengine271/mtp-rows-solo.csv) | [Same-day previous fast](../results/qengine271/mtp-control-259k.csv) | [Final guarded build](../results/qengine271/mtp-final-solo.csv) |
+|---|---:|---:|---:|
+| 145k | 66.771 | — | 66.748 |
+| 259k | 91.061 | 90.670 | 89.789 |
+| 410k | 101.309 | — | 99.997 |
+| All | 259.141 | — | 256.534 |
+
+Jobs in column order were 575001633430, e7a42ef455bc and 067d63f45e8e. The final library (`ee3a87898cc3`) matched all 30,885 output IDs and prompt and cache lengths over 96 turns. Elapsed time was 0.13% above the original fast result. Relative to the historical native run this is 29.52% less time or 41.89% higher throughput, including placement. Only the middle window had a same-day control. These checks do not resolve sub-percent differences. The full logit audit below covers the original fast library only.
+
 ## Full logit row verification
 
 The comparison uses qe_debug_logits in a separate run after the standard recomputation of head candidates. At each step, native records a SHA-256 hash of a sequence of 248,320 FP32 values and fast checks it. Both builds also checked IDs against the same reference. All 30,885 rows matched, totaling 7,669,363,200 values. This verifies output on the selected inputs. The internal buffers of 2.7.1 were not all checked separately.

@@ -3,11 +3,15 @@
 ## Resume here
 
 - **Phase** — P1 real-model MTP validation and profiling on main (QEngine 2.7.1, build ee3a87898cc3).
-- **Current action** — PP and router guards verified. GPU 1 K0 067d63f45e8e running on Home Lab, build/p1final-*.log. Uncommitted K0 CSVs.
-- **Next action** — Check 96 turns, export sanitized counts and timings and compare with original native and fast.
+- **Current action** — Complete. No pending experiment jobs or changes outside this checkpoint. Guarded K0 matched 96 turns in 256.534 s. K1/K2 verified directly. Broker unchanged.
+- **Next action** — Next experiment: measure the guarded build with overlapping long histories and prefix hits against the same QEngine release before server adoption.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows, inspect queue status and build/p1*.log and build/p1*.jsonl before retrying. Broker unchanged.
 
 ## Journal
+
+### 2026-12-28 13:57 UTC — Home Lab 067d63f45e8e exited 0. [Final K0 replay](docs/QENGINE-271.md#single-session-regression-check-after-the-mtp-changes) matched 30,885 output IDs and all cache and prompt lengths, +41.89% throughput vs historical native. No new full-logit audit. No service changes.
+
+### 2026-12-28 13:54 UTC — Final K0 job 067d63f45e8e checked 32 turns each in build/p1final-{146633,251567}.log, 66.748 and 89.789 s. Await 410k before computing totals.
 
 ### 2026-12-28 13:52 UTC — Router job 58332b4b659b rejected the fast profile with INT8 routing disabled and completed stock step_batch. [Compatibility](docs/P1-DISPATCH.md#compatibility) records the two runtime negatives and the positive replay. Keep other checkpoints and PP separate.
 
