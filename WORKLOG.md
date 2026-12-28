@@ -3,11 +3,17 @@
 ## Resume here
 
 - **Phase** — Investigate Qwen4 PP cache and idle gaps, narrow gains and NemoChonk communication, main, QEngine 2.7.1.
-- **Current action** — c46796a1beda complete. Direct PP cache results ready. e2d93f9e04c1 HTTP process A0 on Home Lab, build/long-ppbigforkhttp*.
-- **Next action** — Compare raw timing and slot usage for actual replies and fixed branches. Verify no active job before finishing.
+- **Current action** — e2d93f9e04c1 HTTP ABBA a0 and a1 done with fixed prompts. a1c2fc3f2ea2 queued. Native NemoChonk topology verified.
+- **Next action** — Collect remaining HTTP timings and compare identical workloads. Control the echo result with actual visible text.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/{cachepp,pipe,nemo}* before rerunning. Keep Qwen4 broker at 6 GB.
 
 ## Journal
+
+### 2026-12-28 15:51 UTC — Checked Mistral 5 v2.7.1 AGENTS and build/nemohostbase.log. Native TP with split KV and host cold experts. Added PCIe and simultaneous transfer probes to README. No new M5 jobs.
+
+### 2026-12-28 15:50 UTC — Queued visible reply control a1c2fc3f2ea2, native and candidate, 512 cap with EOS. No retry unless job output inspected.
+
+### 2026-12-28 15:50 UTC — a0 dropped reasoning-only turns as documented in server/core/generator.py. Different subsequent prompts invalidate echo as a matched output comparison. Separate API-level test requests visible text from the first wave.
 
 ### 2026-12-28 15:49 UTC — The tested ppguard.inc SHA256 starts 4086dbd5 and matches the patch applied to build/base271 with -p0. Default git apply stripped the required src component. replay/pp_cache.py matches live 0f687246. Direct controls and caveats in docs/P1-DISPATCH.md.
 

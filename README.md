@@ -47,7 +47,7 @@ On a single 3090, [QEngine](https://github.com/bpx03/QEngine#readme) reports 298
 
 ## NemoChonk Nano 95B on two RTX 3090s
 
-[Initial native measurements](results/workloads/nemochonk-271.csv) for OpenUncensored/NemoChonk-Nano-95B-A7B-Uncensored, MXFP4, stock QEngine 2.7.1 Mistral 5 engine built with `NG=2 ARCHS=86`. The engine splits work within layers and KV positions across GPUs. The Qwen4 pipeline and fast profile do not apply. Two unprofiled starts after warm-up, in forward and reverse order. The first stopped during the eight-session case when the host went offline. The second ran after reboot, up to four sessions. Ranges show the two observations, with one measurement for the long input.
+[Initial native measurements](results/workloads/nemochonk-271.csv) for OpenUncensored/NemoChonk-Nano-95B-A7B-Uncensored, MXFP4, stock QEngine 2.7.1 Mistral 5 engine built with `NG=2 ARCHS=86`. The engine uses [tensor parallelism](https://github.com/bpx03/QEngine/blob/v2.7.1/src/models/mistral5/AGENTS.md) within layers and splits KV positions across GPUs. The Qwen4 pipeline and fast profile do not apply. Two unprofiled starts after warm-up, in forward and reverse order. The first stopped during the eight-session case when the host went offline. The second ran after reboot, up to four sessions. Ranges show the two observations, with one measurement for the long input.
 
 | Sessions × input | Prefill tok/s | Decode tok/s | Decode tok/s divided by sessions |
 |---|---:|---:|---:|
@@ -58,7 +58,9 @@ On a single 3090, [QEngine](https://github.com/bpx03/QEngine#readme) reports 298
 
 Greedy code review, 256 generated tokens including the first, ignore EOS, K up to 5 and lookup enabled. After resetting prefixes, admit requests serially and call step_batch for all active slots. Divide total input tokens by admission time and the remaining 255 tokens per session by the time until the last slot finishes. The last column is a group average. No HTTP or broker queue is included. All 1,792 output IDs matched between the two short-input runs. Slot draft counters varied and can include earlier requests. No logit comparison.
 
-With `M5_KV=split M5_ROWS=16 M5_SLOTS=16 M5_GDP=int8 M5_COLD_KEEP_GB=2.5 QE_KV_ARCHIVE_GB=2` and a 524,288-token context, the two shared pools held 653,312 and 669,696 tokens. GPU 0 had 154 of 512 expert partitions per layer in RAM and GPU 1 had 183 then 177. The engine chose P2P for prompt transfers and pinned host memory for decode collectives.
+With `M5_KV=split M5_ROWS=16 M5_SLOTS=16 M5_GDP=int8 M5_COLD_KEEP_GB=2.5 QE_KV_ARCHIVE_GB=2` and a configured limit of 524,288 tokens, the shared pool held 653,312 then 669,696 tokens across slots. The longest measured prompt was 16,384 tokens. In nemohostbase the engine occupied 22.48 and 21.28 GiB on the GPUs plus 6.71 and 7.97 GiB of pinned RAM for cold expert partitions. GPU 0 had 154 of 512 partitions per layer in RAM and GPU 1 had 183 then 177.
+
+The same startup probe reported PCIe 3.0 ×4 and 4.0 ×16, with host-to-device copies at 2.8 and 26.2 GB/s respectively. Simultaneous pulls measured 2.7 GB/s into a card with P2P versus 2.2 via host memory. The engine chose copy-engine P2P for prompts and pinned memory for decode collectives because P2P stores severely slowed concurrent computation. These are transport probes, not decode timings.
 
 [Nsight Systems](results/nsys/nemochonk-271.csv), separate run with 96 output tokens. All 576 prefix IDs matched the unprofiled outputs. At 2,048 tokens, GPU 0 spent 2.26 s in k_pf_exp1 and k_pf_exp2 compared with 0.46 s on GPU 1. With four admissions GPU 0 had kernels or copies for 97% of admission, GPU 1 for 35%. During the four-session decode both cards had activity for 98% of the time. The fused k_stageb and k_stage kernels include communication and waiting. Use the engine’s M5_PROF stage timestamps before attributing their cost to arithmetic.
 
