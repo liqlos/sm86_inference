@@ -3,11 +3,27 @@
 ## Resume here
 
 - **Phase** — Qwen4 broker archive and Nsight Compute TP1/PP, main, QEngine 2.7.1.
-- **Current action** — f3d7c9fe5c2f exited 0, d914f5e88aed running PP on both cards.
-- **Next action** — Validate PP results, trace and schedule. Keep TP1 wide conversion experimental.
+- **Current action** — Complete. All queue jobs exited 0. Home Lab 735325d: Qwen4 archive 6 GB, live smoke passed. No experimental kernels deployed.
+- **Next action** — Start two-card NemoChonk baseline. Keep PP W8 opt-in pending persistent-schedule correctness and client gains.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/deep* before rerunning. Restore Qwen4 archive to 2 GB and reload if needed.
 
 ## Journal
+
+### 2026-12-28 14:46 UTC — f86b652c9fe9 finished. [PP replay](docs/P1-DISPATCH.md#two-stage-pp-input-experiment) matched 12288 IDs, draft counts, prefixes and steps with persistent scheduling off, no decode gain. Broker config check passed again. No jobs outstanding.
+
+### 2026-12-28 14:43 UTC — Stock PP repeat changed 10/24 messages, pack repeat 2/24. Both kept identical prefix lengths. Stock repeat ran slower despite unchanged 21/19 placement, no aggregate PP speed claim.
+
+### 2026-12-28 14:42 UTC — Queued ppbigfixeddeepstockround and ppbigfixeddeeppackround under the same K1 and 6 GB archive.
+
+### 2026-12-28 14:42 UTC — Pack repeat 2 differed from pack 1 at output indices 511 and 501 on last wave. Both had identical prefixes. Test FLASH_PPB_PERSIST=0 to isolate asynchronous lookahead.
+
+### 2026-12-28 14:40 UTC — Unprofiled PP HTTP pair took 9.164 s stock vs 9.202 s packed over two warm waves. Isolated GEMV gain survived in stage traces, not client wall time. Leave opt-in.
+
+### 2026-12-28 14:38 UTC — Trace confirmed 840 and 780 input packs on separate stages. Patch applied cleanly on v2.7.1. Raw cubin comparison keys differed by filenames, then all 83 text and 104 constants matched after stripping filename and anonymous namespace IDs. 18 tests passed.
+
+### 2026-12-28 14:36 UTC — Compare stock and opt-in PP separately from the TP1 profile. Test all active calls through the same QEngine release.
+
+### 2026-12-28 14:35 UTC — PP pair returned identical IDs and prefix lengths for 24 requests. Wave 1 session 6 accepted 222 vs 223 drafts. Returned step counts diverged at index 268. Repeat both variants.
 
 ### 2026-12-28 14:33 UTC — [TP1 ABBA](results/workloads/mtp-projections.csv) matched all four native references at +0.49% decode. [Kernel evidence](docs/P1-DISPATCH.md#gateup-and-int8-follow-up-on-sm86) includes negative results and prior art.
 
