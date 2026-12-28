@@ -3,8 +3,8 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Recover the full single-session gain in two reviewable changes. Third topic is grouped MoE. Only issue #226 is public.
-- **Current action** — Home Lab GPU 78363c1a7529, 382adbe59209, a0b7fad254a4. CPU 21217 38320 39120 38849.
-- **Next action** — Both independent reviewers checking A e86de6c, B 52f4950, C cefd11d and union 40845c6. Verify current builds, stage sizes and C paired data.
+- **Current action** — Home Lab GPU 78363c1a7529, 0eba10c2da8b, ffe873deffca. CPU 21217 59554 70412 72811 94847.
+- **Next action** — Watch C, exact2 and edges2. Add a native-cap C/integration pairing and start three 96-turn windows on the reviewed builds.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
@@ -14,13 +14,13 @@
 | Deliverable | Code and draft | Review and missing evidence |
 |---|---|---|
 | [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Confirmed the exact posted text. No further public actions authorized. |
-| A · One-session decode | Rebuild `test/q35-sm86-a-candidate` e86de6c. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Early public FP32 and six turns passed. Test packed routing. Keep native scalar HC and H4. Validate all 96 turns |
-| B · Context and prefill | `test/q35-sm86-context` 52f4950, rebuild after initial compile. Includes exact long-context selection for both phases | Early public FP32 and six turns passed. Selector passed 230 cases plus three sanitizers. Check 320/512 boundaries, residency, all 96 turns and 40845c6 integration |
+| A · One-session decode | `perf/q35-sm86-decode` fb6ab3a + 12fbdd7. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Early public FP32 and six turns passed. Test packed routing. Keep native scalar HC and H4. Validate all 96 turns |
+| B · Context and prefill | `perf/q35-sm86-context` 99a9598 + 162a535. Includes exact long-context selection for both phases | Early public FP32 and six turns passed. Selector passed 230 cases plus three sanitizers. Check 320/512 boundaries, residency, all 96 turns and f6a80f7 integration |
 | C · Grouped MoE at 9–16 rows | grouped-pr cefd11d, shared dispatch and independent switches | CPU 78 + 24, CLI, single-device dispatch complete. Verify timing under the default cap and PP exclusions. Review the title, text and routing caveat |
 
 ### Isolation inventory
 
-Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Tests on the clean 2.7.1 base precede any grouping. A CLI match can cover an inactive path. A positive result needs stock/off/on on the **same** GPU, stable head, placement and accepted outputs. Keep timings separate from NCU and Nsight Systems. Measure single-session and aggregate rates in tok/s. Use the current upstream CPU lane and PP exclusions. For each PR, Sol 6.2 and Terra 6.1 independently review the final diff, title, description and supporting measurements before publication. Both initial reviews are in progress.
+Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Tests on the clean 2.7.1 base precede any grouping. A CLI match can cover an inactive path. A positive result needs stock/off/on on the **same** GPU, stable head, placement and accepted outputs. Keep timings separate from NCU and Nsight Systems. Measure single-session and aggregate rates in tok/s. Use the current upstream CPU lane and PP exclusions. For each PR, Sol 6.2 and Terra 6.1 independently review the final diff, title, description and supporting measurements before publication. Both initial reviews found no outstanding correctness issue. The larger topics now have two separate commits each. Both reviewers still need to check final evidence and wording.
 
 | Topic | Branch and commit | Purpose | Last verified step |
 |---|---|---|---|
@@ -60,6 +60,32 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-28 20:32 UTC — B and combined CPU, Python and shared Flash-Next lane 94847.
+
+### 2026-12-28 20:32 UTC — B 162a535 and combined f6a80f7 source hashes and release IDs confirmed. C cefd11d reverified. Cancelled queued 382adbe59209 to use the same GPU time on full integration and C at native cap. Bundle restored into a fresh Git repository seeded only with 6c62e6df and passed git fsck. Three raw patches apply in every order.
+
+### 2026-12-28 20:32 UTC — CUDA Graph and eager runs of 29 public prompt cuts, stock, B and combined at eager2/graph2-*.jsonl. Compare every returned logit row. Job ffe873deffca.
+
+### 2026-12-28 20:32 UTC — Final A, B and integration source hashes and build IDs verified. Check the first 1,572 FP32 rows against the private 145k reference at exact2{l,r}-*.log. Job 0eba10c2da8b.
+
+### 2026-12-28 20:29 UTC — Started first-commit checks 59554 and 70412. A CTest, model-free Python and shared Flash-Next compilation 72811.
+
+### 2026-12-28 20:29 UTC — A 12fbdd7 verified from the clean series. Test the intermediate tips to isolate routing and memory. CPU work runs with low priority during the C GPU rotation.
+
+### 2026-12-28 20:28 UTC — Release builds B 63395, combined 36765, A 77949. Verify patch before retry if a build fails.
+
+### 2026-12-28 20:28 UTC — Clean A fb6ab3a + 12fbdd7, B 99a9598 + 162a535, C cefd11d. Integration f6a80f7. All six patch orders match tree 3865d526e9e2. Only the B flag description differs from the reviewed 40845c6 source.
+
+### 2026-12-28 20:27 UTC — Initial Sol 6.2 and Terra 6.1 reviews of all three diffs found no outstanding confirmed code defect. Terra flagged B scope and both noted draft/no-draft and index edge evidence. Separate arithmetic from memory in B and single-row routing from projections in A, without extra PRs. Follow up with both on actual submission trees and descriptions.
+
+### 2026-12-28 20:24 UTC — Home Lab a0b7fad254a4 matched all 7,744 IDs. 410k B1 moved 30,564 to 35,507 groups into VRAM with either transfer stage. Keep native stage. GPU0 f284ad174272 matched seven router cases, separate memcheck, synccheck, racecheck and NCU. A e86de6c rebuilt and source verified.
+
+### 2026-12-28 20:23 UTC — Run split, merged and packed on GPU0 with seven routing cases and Nsight Compute. Job f284ad174272.
+
+### 2026-12-28 20:23 UTC — Router probe CPU build 75104 started.
+
+### 2026-12-28 20:23 UTC — d3c19f8 captures selector evidence. Corrected the synthetic router control to use the actual native split path, exact input pointer type and null shared table.
 
 ### 2026-12-28 20:22 UTC — User requested two different non-Astra reviewers per PR. Sol 6.2 and Terra 6.1 have each started all three. Follow up for final title, text and measured results once ready.
 

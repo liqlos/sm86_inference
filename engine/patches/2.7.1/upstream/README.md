@@ -1,87 +1,85 @@
 # Qwen4 kernel proposals for QEngine 2.7.1
 
-[Issue #226](https://github.com/bpx03/QEngine/issues/226) is open. These are local drafts for [6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). No pull request has been opened. The [contribution guide](https://github.com/bpx03/QEngine/blob/6c62e6df/CONTRIBUTING.md) asks for a discussion first and a small, opt-in change with stock, disabled and enabled results from the same session.
+[Issue #226](https://github.com/bpx03/QEngine/issues/226) covers three independent, default-off changes to [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). These are local drafts. Each patch applies to the clean release. All six orders produce the same integrated tree `3865d526e9e2` at `f6a80f7`.
 
-| Topic | Apply one patch to clean 2.7.1 | Local commit | Review scope |
+| Proposal | Patch | Commits in review order | Activation |
 |---|---|---|---|
-| A · Single-row decode | [attention.patch](attention.patch) | `ce6c8db` | Parallel work on one attention row |
-| B · Prompt processing | [prefill.patch](prefill.patch) | `4d589ca` | Delay FP8 expansion inside the existing two-row kernel |
-| C · Grouped decode | [grouped.patch](grouped.patch) | `cefd11d` | One dispatch change with independent gate/up and down switches |
+| A · Single-row decode | [decode.patch](decode.patch) | `fb6ab3a` projections and attention → `12fbdd7` routing and experts | `FLASH_Q35_SM86_DECODE=1` |
+| B · Long context | [context.patch](context.patch) | `99a9598` prefill kernels → `162a535` workspace and block selection | `FLASH_Q35_SM86_CONTEXT=1` |
+| C · Grouped MoE | [grouped.patch](grouped.patch) | `cefd11d` gate/up and down with independent controls | `FLASH_MOE_GU_16=1 FLASH_MOE_DN_COMPACT=1` |
 
-The letters identify topics. Submit only changes supported by the measured workload and the maintainer's response. The [96-turn comparison](../../../../docs/QENGINE-271.md#measurements-without-a-profiler) includes several other changes and different expert residency. Its 42% aggregate gain cannot be assigned to these patches. Keep the independent controls for reproduction until the corresponding change is superseded.
+The [original 96-turn run](../../../../docs/QENGINE-271.md#measurements-without-a-profiler) reached 198 decode and 9,083 prefill tok/s on a single RTX 3090. That lab build included changes to memory placement. A and B target this workload. C only runs at 9–16 rows and contributed zero to the one-row result. Compare each candidate with its own interleaved stock and flag-off runs. Adding isolated gains overstates their combined effect.
 
 ## A · Single-row decode
 
-### qfn: parallelize single-row Qwen4 attention on SM86
+### perf(qfn): share packed inputs across Qwen4 single-row decode on SM86
 
-Related to #226. A single decode row with two KV heads and eight splits launches only 16 thread blocks on a GPU with 82 SMs. The new kernel assigns the four original warp partitions of each split to separate blocks. Five warps per block work on key tiles. The merge follows the original accumulation order. The model reads the same keys and values.
+**What and why** · Related to #226. A single Qwen4 decode row leaves most SMs idle in attention and repeatedly converts the same activations for dense projections. Reuse the packed HC output for DeltaNet, QKV and routing. Run the four attention partitions as independent blocks, then merge them in the original order. The second commit overlaps the shared expert with routing.
 
-Set `FLASH_QSA_SM86_COHORT=1` to opt in. The default is off. The worker requires one full SM86 rank, a trunk attention layer, one row, eight splits and resident FP8 KV. It keeps the regular path for PP, sharded TP, context parallelism, streamed or 4-bit KV, forced KV1, disabled merge-and-combine, prefill and the MTP layer.
+**Type** · Speed
 
-[CUDA events](../../../../results/microbench/qwen4-qsa.csv) at position 410,479 with 512 selected blocks gave 31.49 → 10.85 µs for attention including the merge. [Nsight Compute](../../../../results/ncu/qwen4-upstream-single.csv) measured 255 → 160 registers per thread in the tile kernel. The median share of active warp cycles stalled on a long scoreboard fell from 42.6% to 20.0%. DRAM reads stayed near 2.2 MB. Splitting the work lets more SMs handle a single row.
+**Model** · Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207
 
-**Model and hardware** · Speed change for `bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207` on one RTX 3090 (PCIe 4.0 ×16), Linux driver 615.71.09, CUDA 13.3.73.
+**Flag** · `FLASH_Q35_SM86_DECODE=1`, default off. Requires one complete SM86 rank, FP8 KV, FP16 recurrent state and eight decode splits. Joined HC runs on a single K=0 batch row. Other kernels can run when a draft-capable engine has one target row.
 
-**Tests and output** · The deterministic K=2 CLI matched all 601 stock IDs with the flag off and on. The 63 native cases matched stock outputs and draft counts. Separate K=0 checks matched all 1,536 full FP32 logit rows per setting. MTP logits were unavailable. All 78 CPU tests and 24 model-free Python checks passed. Flash-Next was compile-tested only. Windows was untested. Updated `docs/advanced.md` and the QFN source map.
+On RTX 3090, Nsight Compute measured 168 → 64 registers per HC down thread. At position 410,479, attention with 512 selected blocks took 31.49 → 10.85 µs including the merge in an isolated CUDA-event probe.
 
-**Speed** on QEngine `6c62e6df` → `ce6c8db`. Medians of three alternating runs. Decode is total tok/s excluding the first token per conversation. Single-row attention improved decode by 4.1% on the 10K input without drafts. With one draft the worker verifies multiple rows and there was no measurable gain.
+**Hardware** · RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `12fbdd7`.
 
-| Point | Cards | Before | After, flag off | After, flag on | Runs |
-|---|---|---:|---:|---:|---:|
-| 1 conversation, K=0 | 1×3090 | 180.3 | 180.4 | 186.0 | 3 each |
-| 1 conversation, K=0, 10K prompt | 1×3090 | 168.5 | 168.7 | 175.4 | 3 each |
-| 1 conversation, K=1 | 1×3090 | 279.4 | 280.0 | 280.1 | 3 each |
-| 4 conversations, K=1 | 1×3090 | 679.4 | 681.6 | 682.5 | 3 each |
-| 8 conversations, K=1 | 1×3090 | 932.7 | 930.6 | 933.1 | 3 each |
-| 10,238-token prefill, K=1 (s) | 1×3090 | 1.017 | 1.016 | 1.016 | 3 each |
+**Docs** · `docs/advanced.md` and `src/models/qfn/AGENTS.md`.
 
-## B · Prompt processing
+## B · Long context
 
-### qfn: stage FP8 keys and values in Qwen4 prefill on SM86
+### perf(qfn): reduce Qwen4 long-context memory traffic on SM86
 
-Related to #226. The current two-row attention kernel expands K/V to FP16 before writing shared memory. This specialization stages the FP8 values directly and expands them while forming the MMA operands. It keeps the same scales, selected blocks and per-output reduction order. The launch still reserves the original amount of dynamic shared memory.
+**What and why** · Related to #226. Long prompts repeatedly read the same KV tiles and scan large score buffers. The first commit stages paired FP8 tiles, reuses index query fragments and fuses expert quantization. The second bounds the index workspace and selects blocks for both prefill and one-row decode. A sampled cutoff reduces the search space. The full row is counted, the exact threshold is refined, all ties are kept in order and out-of-range counts trigger a full scan.
 
-Set `FLASH_QSA_RAW_KV=1` to opt in, with the native `FLASH_QSA_ROWP` path enabled. The default is off. Only Qwen4 on a complete single SM86 rank with resident FP8 KV qualifies. PP, sharded TP and context-parallel workers use the original kernel.
+**Type** · Speed
 
-[CUDA events](../../../../results/microbench/qwen4-rowp.csv) for 128 rows gave 386.68 → 369.15 µs. At 512 rows the difference shrank to 1,541.70 → 1,526.40 µs. Five rows regressed from 252.16 to 263.81 µs. At 512 rows [Nsight Compute](../../../../results/ncu/qwen4-upstream-single.csv) showed 36.78M → 19.04M shared store wavefronts, unchanged register use (255 per thread) and about 894 MB of DRAM reads in both cases. The reduction in shared memory traffic translates to little time saved at this size.
+**Model** · Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207
 
-**Model and hardware** · Speed change for `bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207` on one RTX 3090 (PCIe 3.0 ×4), Linux driver 615.71.09, CUDA 13.3.73.
+**Flag** · `FLASH_Q35_SM86_CONTEXT=1`, default off. One full SM86 rank, up to 524,288 positions. Reduced scratch requires a single slot with drafting disabled at load. The long selector targets index capacity of 32,769–131,072 blocks. Decode can use it independently of scratch reuse.
 
-**Tests and output** · The deterministic K=2 CLI matched all 601 stock IDs with the flag off and on. The 63 native cases matched stock outputs and draft counts. Separate K=0 checks matched all 1,536 full FP32 logit rows per setting. MTP logits were unavailable. All 78 CPU tests and 24 model-free Python checks passed. Flash-Next was compile-tested only. Windows was untested. Updated `docs/advanced.md`.
+Nsight Compute measured 656 → 134 MB of DRAM reads for a 320-row selector launch at 410k. Reusing scratch also leaves room for more of the original experts on the GPU. All selected experts are evaluated.
 
-**Speed** on QEngine `6c62e6df` → `4d589ca`. Medians of three alternating runs. Decode is total tok/s excluding the first token per conversation. The 10K prompt took 1.3% less time than stock. Two disabled runs also took longer on short admissions. The gap to the disabled median overstates the change.
+**Hardware** · RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `162a535`.
 
-| Point | Cards | Before | After, flag off | After, flag on | Runs |
-|---|---|---:|---:|---:|---:|
-| 1 conversation, K=0 | 1×3090 | 179.5 | 179.7 | 179.7 | 3 each |
-| 1 conversation, K=0, 10K prompt | 1×3090 | 167.8 | 168.0 | 167.9 | 3 each |
-| 1 conversation, K=1 | 1×3090 | 278.6 | 278.9 | 278.5 | 3 each |
-| 4 conversations, K=1 | 1×3090 | 667.9 | 668.9 | 669.5 | 3 each |
-| 8 conversations, K=1 | 1×3090 | 914.7 | 912.7 | 914.9 | 3 each |
-| 10,238-token prefill, K=1 (s) | 1×3090 | 1.131 | 1.192 | 1.117 | 3 each |
+**Docs** · `docs/advanced.md` and `src/models/qfn/AGENTS.md`.
 
-## C · Grouped decode
+## C · Grouped MoE
 
-### qfn: reduce unused tile work in Qwen4 grouped MoE on SM86
+### perf(qfn): trim unused Qwen4 MoE tiles at 9–16 decode rows on SM86
 
-Related to #226. Each expert receives at most one entry per row. The existing gate/up loop skips inactive MMA tiles but reserves accumulators for four. For 9–16 rows, two eight-row tiles suffice. A down job with fewer than eight entries can load the first valid activation again for unused columns, as later tiles already do. The native router, job list, active columns, strides, accumulation order, workspace and launch count stay the same.
+**What and why** · Related to #226. Each expert has at most one entry per row. Two eight-row gate/up tiles therefore cover every job at 9–16 rows. The down projection can load the first valid activation for discarded MMA columns. Independent flags let users keep the native down kernel when routes concentrate on a few experts.
 
-* `FLASH_MOE_GU_16=1` specializes the existing gate/up kernel. Nsight Compute measured 157 → 111 registers per thread and 72.8% → 88.6% of peak DRAM throughput in a synthetic 16-row probe.
-* `FLASH_MOE_DN_COMPACT=1` changes the first down tile in multi-warp floating-point mode. L1 global-load sectors fell from 9.02M to 3.39M per launch. The switch is independent because concentrating routes on ten experts made down slower, 20.22 → 21.89 µs.
+**Type** · Speed
 
-Both default to off. Only grouped trunk decode on a single SM86 card with Qwen4 KF4 routed experts and INT8 shared-expert records at load time qualifies. PP, sharded TP, context parallelism, prefill and the MTP layer keep the original kernels. Four sessions with one MTP draft each have only eight rows, below the threshold.
+**Model** · Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207
 
-## Public MTP controls
+**Flags** · Both default to off. Only grouped trunk decode on one SM86 rank qualifies. Prefill, the MTP layer, PP, sharded TP and context parallelism keep their native kernels.
+
+* `FLASH_MOE_GU_16=1` reduced registers per gate/up thread from 157 to 111 in a 16-row Nsight Compute probe.
+* `FLASH_MOE_DN_COMPACT=1` reduced L1 global-load sectors from 9.02M to 3.39M in the multi-warp floating-point down kernel. A concentrated ten-expert synthetic case slowed down.
+
+**Hardware** · RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `cefd11d`.
+
+**Docs** · `docs/advanced.md`.
+
+## Early attention-only controls
+
+The following A and B results isolate [single-row attention](attention.patch) at `ce6c8db` and [raw FP8 staging](prefill.patch) at `4d589ca`. They predate the full proposals. Apply each control by itself to the clean release.
+
+### Public MTP controls
 
 The [deterministic check](../../../../results/workloads/qwen4/upstream-cli.csv) includes the CLI binary hash and build ID for each candidate. Each 600-token request finished on a K=2 step with 601 IDs. The CLI control alone cannot establish that a batched kernel was reached.
 
-For each table I ran three rotations of stock/off/on, on/stock/off and off/on/stock. Each result is the median of three fresh processes on the same GPU. Decode is aggregate tok/s after the first token of each session. Prefill time includes the first token. The [A](../../../../results/workloads/qwen4/upstream-qsa-mtp.csv) and [B](../../../../results/workloads/qwen4/upstream-prefill-mtp.csv) comparisons each cover 63 cases with 73,728 generated IDs including references. Each case matched stock on inputs, output IDs, prefix lengths, accepted and proposed drafts, and step sizes. These runs did not read logits.
+For each table I ran three rotations of stock/off/on, on/stock/off and off/on/stock. Each result is the median of three fresh processes on the same GPU. Decode is aggregate tok/s after the first token of each session. Prefill time includes the first token. The [A control](../../../../results/workloads/qwen4/upstream-qsa-mtp.csv) and [B control](../../../../results/workloads/qwen4/upstream-prefill-mtp.csv) comparisons each cover 63 cases with 73,728 generated IDs including references. Each case matched stock on inputs, output IDs, prefix lengths, accepted and proposed drafts, and step sizes. These runs did not read logits.
 
 Two independent Qwen4 workers shared the pinned INT8 n-gram table. They waited for each other after loading the model and before closing it. GPU 1 (A, PCIe 4.0 ×16) held 37,569 routed groups on the device. GPU 0 (B, PCIe 3.0 ×4) held 39,208. No decode misses were recorded. Compare within each card. The three B prefill times with the flag disabled were 1.136, 1.192 and 1.193 s. In the last two runs the 766-token solo K=0 input also took 126 and 132 ms instead of 103 ms. All runs are included.
 
 Use the grouped reproduction loop below with the corresponding library and switch. The exact case order for both A and B was `solo-1-1 batch-4-1 batch-8-1 long-1-1 batch-1-1 solo-1-0 long-1-0`. These comparisons use eight slots even in a single conversation. The one-slot replay uses a different memory budget.
 
-## Attention probes
+### Attention probes
 
 Build [qsa](../../../../bench/qwen4_qsa_bench.cu) with patch A and [rowp](../../../../bench/qwen4_rowp_bench.cu) with patch B in separate trees. Set `QE` to the source root with its CMake build under `build`. Run from the replay root. For B use `probe=rowp`, `arm=raw`, `point=7` and `check=5`.
 
@@ -110,7 +108,7 @@ Both probes use six stock/candidate/candidate/stock rounds and report the upper 
 * A matched BF16 outputs and split maxima for six positions. Four more graph replays varied the position and base offset and checked the native batched merge and combine path.
 * B matched FP32 partials for eight shapes with 1–512 rows. Its BF16 check uses the same single-split test combine on both sides. Model replay checks the full prefill path, including the production combine.
 
-## Reproduce the one-slot comparison
+### Reproduce the one-slot comparison
 
 The first [A](../../../../results/workloads/qwen4/upstream-qsa.csv) and [B](../../../../results/workloads/qwen4/upstream-prefill.csv) rotations checked 27,648 generated IDs including references. Input identities, output IDs, step sizes and prefix lengths agreed in all 72 cases. Each comparison stayed on its own RTX 3090. GPU 1 held 39,195 expert groups on device for A and GPU 0 held 40,895 for B. Both workers used the same pinned INT8 n-gram table through QEngine's replica API. There were no decode misses. The `resident` field counts cached cold groups, not the full device budget.
 

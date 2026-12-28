@@ -1,0 +1,5 @@
+run,gpu,build,flags,arm,resident,turns,new_tokens,output_checked,prefill_ms,decode_ms,total_ms,prefill_tps,decode_tps
+stage410r-stock,1,stock,,stock,30564,3,411979,1936,58558.98,15891.166,74450.174,7035.283,121.64
+stage410r-b4,1,prompt-stack,FLASH_Q35_SM86_PREFILL=1 FLASH_PF_STAGE_MB=4,b4,35507,3,411979,1936,53141.142,15016.523,68157.702,7752.543,128.725
+stage410r-b,1,prompt-stack,FLASH_Q35_SM86_PREFILL=1,b,35507,3,411979,1936,53614.892,15817.935,69432.87,7684.04,122.203
+stage410r-stock4,1,stock,FLASH_PF_STAGE_MB=4,stock4,30564,3,411979,1936,62096.879,17398.836,79495.762,6634.456,111.099

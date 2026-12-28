@@ -1,0 +1,10 @@
+probe,arm,rep,kernel,gpu__time_duration.sum,launch__registers_per_thread,launch__grid_size,launch__block_size,launch__occupancy_limit_registers,sm__warps_active.avg.pct_of_peak_sustained_active,smsp__warps_eligible.avg.per_cycle_active,smsp__issue_active.avg.pct_of_peak_sustained_active,smsp__warp_issue_stalled_long_scoreboard_per_warp_active.pct,smsp__warp_issue_stalled_short_scoreboard_per_warp_active.pct,dram__bytes_read.sum,dram__throughput.avg.pct_of_peak_sustained_elapsed,lts__t_sectors_op_read.sum,l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum,smsp__inst_executed.sum,l1tex__data_bank_conflicts_pipe_lsu_mem_shared_op_ld.sum,l1tex__data_bank_conflicts_pipe_lsu_mem_shared_op_st.sum,l1tex__data_pipe_lsu_wavefronts_mem_shared_op_ld.sum,l1tex__data_pipe_lsu_wavefronts_mem_shared_op_st.sum
+router,stock,1,"void k_route_f<0, 0>",9056.0,40.0,20.0,512.0,3.0,32.64,0.55,27.05,8.41,2.54,43520.0,0.56,29121.0,23909.0,80780.0,0.0,2.0,2163.0,1733.0
+router,stock,2,"void k_route_f<0, 0>",9056.0,40.0,20.0,512.0,3.0,32.66,0.55,27.09,8.35,2.53,43904.0,0.59,29121.0,23909.0,80780.0,0.0,2.0,2163.0,1733.0
+router,stock,3,"void k_route_f<0, 0>",9024.0,40.0,20.0,512.0,3.0,32.66,0.55,27.1,8.33,2.54,44416.0,0.61,29126.0,23909.0,80780.0,0.0,2.0,2163.0,1733.0
+router,merged,1,"void k_route_f<1, 0>",8544.0,40.0,17.0,512.0,3.0,32.66,0.59,27.07,10.48,2.87,43520.0,0.59,29535.0,22855.0,79319.0,0.0,2.0,2387.0,1980.0
+router,merged,2,"void k_route_f<1, 0>",8576.0,40.0,17.0,512.0,3.0,32.66,0.59,27.07,10.43,2.88,43776.0,0.57,29609.0,22855.0,79319.0,0.0,2.0,2387.0,1977.0
+router,merged,3,"void k_route_f<1, 0>",8544.0,40.0,17.0,512.0,3.0,32.67,0.59,27.11,10.42,2.87,46464.0,0.61,29617.0,22855.0,79319.0,0.0,2.0,2387.0,1978.0
+router,packed,1,"void k_route_f<1, 1>",8480.0,40.0,17.0,512.0,3.0,32.69,0.34,20.67,17.2,2.57,55424.0,0.74,31502.0,20679.0,56125.0,0.0,2.0,2387.0,1980.0
+router,packed,2,"void k_route_f<1, 1>",8544.0,40.0,17.0,512.0,3.0,32.68,0.34,20.8,17.17,2.59,52480.0,0.69,31504.0,20679.0,56125.0,0.0,2.0,2387.0,1977.0
+router,packed,3,"void k_route_f<1, 1>",8352.0,40.0,17.0,512.0,3.0,32.7,0.34,20.67,17.11,2.57,52224.0,0.7,31506.0,20679.0,56125.0,0.0,2.0,2387.0,1977.0
