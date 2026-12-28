@@ -42,7 +42,7 @@ The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed
 
 **Flag** · `FLASH_Q35_SM86_CONTEXT=1`, default off. One full SM86 rank, up to 524,288 positions. Scratch reuse and page preparation require one slot with drafting disabled at load (`FLASH_MTP_K=0 FLASH_DFLASH=0`, also `--k 0` for the CLI). Only the C API writes the archive. The long selector targets index capacity of 32,769–131,072 blocks. Decode can use it independently of scratch reuse.
 
-Nsight Compute measured 656 → 134 MB of DRAM reads for a 320-row selector launch at 410k. Reusing scratch also leaves room for more of the original experts on the GPU. All selected experts are evaluated.
+Nsight Compute measured 657 → 134 MB of DRAM reads for a 320-row selector launch at 410k. Reusing scratch also leaves room for more of the original experts on the GPU. All selected experts are evaluated.
 
 **Hardware** · GeForce RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `4979e81`.
 
@@ -109,6 +109,57 @@ cases=(cut{2047,2048,2049,2051,2052,2367,2368,2369,2370,2399,2400,2401,2402,2559
 ```
 
 All 29 cases matched for stock, B and the integration under [eager execution](../../../../results/workloads/qwen4/upstream-cuts-eager.csv) and [CUDA Graphs](../../../../results/workloads/qwen4/upstream-cuts-graph.csv). Output and logit digests also matched across modes. These cuts exercise the transition at 512 selected blocks and prefill tails around 320- and 512-row boundaries. On the first six private turns [A](../../../../results/workloads/qwen4/upstream-review-logits-l.csv), [B](../../../../results/workloads/qwen4/upstream-review-logits-r.csv) and their integration matched all 1,572 full FP32 vocabulary rows. Ignore timings with logit readback.
+
+### Check the single-row and selection kernels
+
+On the [final A source](../../../../results/ncu/qwen4-upstream-review-decode.csv), the native and packed router kernels took 9.024 and 7.328 µs. The [final B selector](../../../../results/ncu/qwen4-upstream-review-context.csv) reduced DRAM reads from 656.9 to 133.7 MB for 320 rows at 410k. These are medians of three captures per case on one RTX 3090. The [launch order probe](../../../../results/microbench/qwen4-route-graph.csv) shows a separate effect. With the final router it took 6.35 µs per warm pair when the shared projection was submitted first and 6.16 µs with the router first. The larger order-only delta in the earlier control used a slower router.
+
+Use `QE` for a QEngine checkout with A and B applied and a CMake build at `$QE/build`. For individual proposals, build [joined HC](../../../../bench/qwen4_joined_bench.cu) and [routing](../../../../bench/qwen4_route_bench.cu) with A, and the [selector](../../../../bench/qwen4_index_bench.cu) with B. Compile on Linux with CUDA 13.3 for the same target as the model. Run from the replay root.
+
+```bash
+set -euo pipefail
+mkdir -p build
+for probe in joined route index; do
+    nvcc -arch=sm_86 -std=c++20 --use_fast_math --expt-relaxed-constexpr -O3 -DNDEBUG \
+        -DQE_Q35=1 -DQE_CUDA_ARCHS='"86"' -I"$QE/src" -I"$QE/build/gen" -lineinfo -Xptxas=-v \
+        "bench/qwen4_${probe}_bench.cu" -o "build/$probe"
+done
+build/joined --iters 24
+build/joined --iters 24 --no-y
+build/route --iters 500
+build/route --pair --iters 80
+build/index
+for tool in memcheck synccheck racecheck; do
+    for probe in route index; do
+        compute-sanitizer --tool "$tool" --error-exitcode 9 "build/$probe" --sanity
+    done
+    for state in pending fresh; do
+        extra=()
+        if [[ $state == fresh ]]; then extra=(--no-y); fi
+        compute-sanitizer --tool "$tool" --error-exitcode 9 build/joined "${extra[@]}" \
+            --layers 2 --iters 1 --profile joined
+    done
+done
+```
+
+Use separate Nsight Compute runs for the counters. One row in the selector probe uses the segmented and grid variants. The 320-row comparison uses stock and sample. The CUDA graph in `route --pair` measures two launch orders outside the profiler. CUDA schedules independent graph nodes, so the actual overlap can vary.
+
+```bash
+metrics=$(head -1 results/ncu/qwen4-upstream-overlap.csv | cut -d, -f5-)
+out=$(mktemp -d)
+for rep in 1 2 3; do
+    for item in joined:stock joined:joined joined:fresh route:stock route:merged route:packed \
+                index:segmented index:grid index:stock index:sample; do
+        probe=${item%:*}
+        mode=${item#*:}
+        args=(--profile "$mode")
+        if [[ $mode == fresh ]]; then args=(--profile joined --no-y); fi
+        ncu --profile-from-start off --kernel-name-base demangled --cache-control none --clock-control none \
+            --print-units base --metrics "$metrics" --page raw --csv --log-file "$out/$probe-$mode-$rep.csv" \
+            "build/$probe" "${args[@]}"
+    done
+done
+```
 
 ## Timings under host contention
 
@@ -295,6 +346,12 @@ python3 replay/upstream.py report "${files[@]}"
 Prefill counts uncached input over the sum of serial admission times through first token. Direct TTFT is the median request latency from simultaneous arrival, including time behind other admissions. Decode counts output after the first token of each session over the shared generation interval. No broker queue or HTTP latency enters these rates. The comparison checks prompt identity, output ID hashes, prefix lengths, accepted and proposed drafts, and each step's active sessions and token count. Use `run --audit-logits` separately on solo K=0 cases. The debug API returns the last head row only.
 
 ## Device code check
+
+In the [runtime controls](../../../../results/workloads/qwen4/upstream-fallback.csv), KV4 kept both A and B off in the integration. FP32 recurrent state and four attention splits each kept A off. All 2,304 K=0 output IDs and full FP32 rows matched stock. With C requested and `FLASH_MOE_DN_FX=1`, all 4,096 IDs at 8×K1 matched, including the step shapes and draft counts. The fixed-point down path leaves the gate/up choice independent. These runs changed runtime settings on RTX 3090, using the same weight format throughout.
+
+The [SM86 code section comparison](../../../../results/microbench/qwen4-sm86-sections.csv) checks 1,240 original executable sections and 1,482 constant sections against each candidate. Normalize compiler-generated IDs and the native template names, then compare the bytes in each cubin. A, B and the integration match 1,239 of the original code sections, and C matches 1,238. The differences are in untouched DeltaNet variants. The native router code in A matches, with an eight-byte increase in its parameter block for the additional pointer. For the index preparation in A, the previous run-time choice increased the native kernel from 10,752 to 14,080 bytes. The compile-time split restores its original bytes. These checks complement flag-off measurements.
+
+### Earlier single-flag controls
 
 Compare the SM86 cubins in the exact Qwen4 libraries used for speed testing. Both patches retained all 1,240 baseline code sections (36,366,720 bytes) and 1,482 constant sections (804,154 bytes). Each added one kernel and its constant section. The following command uses [compare_cubin.py](../../../../tools/hardware/compare_cubin.py) with CUDA's `cuobjdump` and GNU `readelf` on PATH. It normalizes only compiler-generated anonymous namespace tags and the two new default template arguments **in symbol names**. Section contents are compared without modification. This does not check host dispatch code.
 

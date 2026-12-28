@@ -48,3 +48,10 @@ job,build,verified_shapes,kernel,order,graphs_per_sample,launches_per_graph,invo
 85c8373d39fc,63f53cc,33,router-first,5,80,80,3200,pair,5.459
 85c8373d39fc,63f53cc,33,router-first,6,80,80,3200,pair,5.458
 85c8373d39fc,63f53cc,33,shared-first,7,80,80,3200,pair,5.628
+b2f34eb87162,de316cc,33,stock,1,0,0,500,route,8.282
+b2f34eb87162,de316cc,33,merged,2,0,0,500,route,7.324
+b2f34eb87162,de316cc,33,packed,3,0,0,500,route,6.593
+b2f34eb87162,de316cc,33,shared-first,4,80,80,3200,pair,6.353
+b2f34eb87162,de316cc,33,router-first,5,80,80,3200,pair,6.168
+b2f34eb87162,de316cc,33,router-first,6,80,80,3200,pair,6.161
+b2f34eb87162,de316cc,33,shared-first,7,80,80,3200,pair,6.345

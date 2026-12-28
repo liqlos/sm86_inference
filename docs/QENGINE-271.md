@@ -161,6 +161,15 @@ In the [lab control](../results/workloads/qwen4/upstream-archive.csv) the only c
 
 The last B commit reuses the n-gram pool to touch large writable destinations on Linux before a full copy into pageable RAM. Pinned buffers and reads are unchanged. With `FLASH_ARCHIVE_CHECK=1 FLASH_ARCHIVE_PINNED=0`, four loads checked 6,288 complete logit rows in total without an archive diagnostic or prefix mismatch. These are correctness runs. The [ordinary B comparison](../results/workloads/qwen4/upstream-order.csv) (sp6, GPU 0, `basep` → `bp`) reduced median first archive sync from 919 to 681 ms and the second request's time to first token from 1,036 to 799 ms. Six-turn engine time moved from 26.02 to 25.47 s. This path uses the C API and its cost depends on available host memory and CPU load.
 
+The [410k trial](../results/workloads/qwen4/upstream-archive410.csv) ran three rotations on each GPU with one process per card, a shared INT8 n-gram table and a 6 GB archive per process. Setting `FLASH_PREFIX_GB=0` disabled the separate system-prefix reserve, preserving ordinary conversation reuse without the memory pressure that broke the pilot. Each of the twelve loads matched its 2,428 output IDs and six cache-hit lengths. The second request had 866 new tokens. Values are medians before and after the Linux change alone.
+
+| RTX 3090 | First archive sync (ms) | Second TTFT (ms) | Six-turn prefill (tok/s) | Decode (tok/s) | Engine time (s) |
+|---|---:|---:|---:|---:|---:|
+| GPU 0 · PCIe 3.0 ×4 | 2,270 → 1,858 | 2,706 → 2,305 | 8,562 → 8,637 | 140.68 → 140.78 | 65.54 → 65.13 |
+| GPU 1 · PCIe 4.0 ×16 | 2,195 → 732 | 2,379 → 914 | 9,251 → 9,564 | 148.78 → 148.77 | 61.05 → 59.55 |
+
+Faster first admission after reuse matters most on GPU 1. Group placement and the state of the background pinning pool also varied between cards, so the difference cannot be assigned to PCIe alone.
+
 ### Hardware coverage
 
 All three [opt-in proposals](../engine/patches/2.7.1/upstream/README.md) check the device's CUDA compute capability at load. [SM86](https://developer.nvidia.com/cuda-gpus) includes several Ampere GPUs. We measured output and throughput only on two GeForce RTX 3090 cards, each with 24 GiB. A different SM count, cache size, memory bandwidth or expert residency can change the result. Check stock, flag off and flag on using the same checkpoint and request shapes before drawing conclusions on another model of GPU.

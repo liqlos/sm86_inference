@@ -3,8 +3,9 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Recover the full single-session gain in two reviewable changes. Third topic is grouped MoE. Only issue #226 is public.
-- **Current action** — Home Lab GPU bp410 df2a587aa458. CPU 31282 63320 24377.
-- **Next action** — Verify live bp410 first, then the exact new builds. Monitor memory pressure with the system-prefix budget at zero during this paired comparison.
+- **Current action** — Home Lab GPU fppfull 4e27c8834803, ftpfull 175000e47ac6, fpublicbits b29487e3d743, vfinal145 9cdddc123443, vfinal259 e87ed6e62277, vfinal410 7bd75f912075, fqwd3 4eed8e101f37, fck 6b7213ac809b, fcxcheck b3c9d160c346, fsfull cb9f8dd4bad7. CPU 55698.
+- **Next action** — Collect the two public K=0 output checks and three private full-vocabulary windows. Leave GPU timing until CPU checks finish.
+- **Local evidence** — All guard tests passed. Recording profiler, archive and fallback CSVs, docs/QENGINE-271.md and the upstream draft README with this log. Check git status before staging. Open Glimmer files are outside this phase.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
@@ -60,6 +61,56 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-28 21:58 UTC — Verified the 85-file reproduction ZIP from a fresh extraction. Public fixture and 410,477-token digest, imports, internal links and patch application passed. Saved NCU profiles, SM86 binary comparisons, 410k archive timings and runtime controls together. No change to the public issue or QEngine branches.
+
+### 2026-12-28 21:57 UTC — Guard control 5ddbd42aa370 finished on both Home Lab GPUs. The release integration avoided A and B under KV4, A under FP32 state or four decode splits. All 6,400 output IDs, examined FP32 rows, cache prefixes, draft counts and step shapes matched stock including the C fixed-down run. See results/workloads/qwen4/upstream-fallback.csv. The other GPU checks are still pending.
+
+### 2026-12-28 21:54 UTC — Trace all three candidates separately and jointly on GPU 1 with stock and disabled controls. Check kernel counts in 8 request shapes. Home Lab build/upstream/fsfull*. Job cb9f8dd4bad7.
+
+### 2026-12-28 21:54 UTC — Negative control K=0 runner with a 10,238-token prompt. Seven builds or switch states on GPU 1. Home Lab build/upstream/fcxcheck*. Job b3c9d160c346.
+
+### 2026-12-28 21:54 UTC — Contributing guide K=2 runner comparison with deterministic decoding, 600 requested output tokens and 766 input IDs. Nine builds or switch states. Home Lab build/upstream/fck*. Job 6b7213ac809b.
+
+### 2026-12-28 21:54 UTC — Run upstream tests/test_mm_tables.py d3 on stock and all four candidate builds, including both TP rank and CP worker per card. Home Lab build/upstream/fqwd3*. Job 4eed8e101f37.
+
+### 2026-12-28 21:53 UTC — Probes b2f34eb87162 and c08b94c4a833 on the final A/B sources passed 33 router, 230 selector and both 48-layer HC checks. All twelve sanitizer logs clean. Three captures per case in results/ncu/qwen4-upstream-review-{decode,context}.csv. Median router 9.024 to 7.328 us, 320-row selector read 656.9 vs 133.7 MB. The final router changed the warm input ordering delta to 6.35 vs 6.16 us per pair.
+
+### 2026-12-28 21:52 UTC — bp410 df2a587aa458 passed all 29,136 output IDs and cached lengths. On GPU 1 page preparation cut the first archive sync 2195 to 732 ms, first follow-up TTFT 2379 to 914 ms, six-turn prefill 9251 to 9564 tok/s. On GPU 0 overall prefill rose 0.87%. No detectable decode improvement. See results/workloads/qwen4/upstream-archive410.csv.
+
+### 2026-12-28 21:51 UTC — Ten of twelve 410k loads reached all six turns without a cache-length failure. The last pair is in progress. The reproducibility archive and draft text have uncommitted measurement updates. Preserve the unrelated Glimmer files.
+
+### 2026-12-28 21:50 UTC — Compiled and source-checked de316cc, 4979e81, 2e59141 and 9a8c192. The exact ELF comparison is in results/microbench/qwen4-sm86-sections.csv. A and the integration restored the native index preparation and router code. One or two untouched DeltaNet sections still differ. Added reproduction commands to the existing patch README. All 11 shell snippets parse. Local test suite 18/18 and mock 410,477-token input passed.
+
+### 2026-12-28 21:49 UTC — Check all 410k FP32 rows. Pair stock on GPU 1 with B on GPU 0, then integrated with A, to avoid simultaneous large expert spill. 6 GB archive, separate system-prefix budget zero as in both shorter windows. 32 turns per load at 410k, vfinal410{l,r}-*.log. Job 7bd75f912075.
+
+### 2026-12-28 21:48 UTC — Full FP32 logit verification on named clean tips against private stock hashes. GPU 0 A and B, GPU 1 stock and combined, separate from timings. 32 turns per load at 259k, vfinal259{l,r}-*.log. Job e87ed6e62277.
+
+### 2026-12-28 21:48 UTC — Full FP32 logit verification on named clean tips against private stock hashes. GPU 0 A and B, GPU 1 stock and combined, separate from timings. 32 turns per load at 145k, vfinal145{l,r}-*.log. Job 9cdddc123443.
+
+### 2026-12-28 21:48 UTC — FP32 and ID comparison across four public cases on GPU 0 for A, GPU 1 for B, with both integrated controls on both. Match all logits and prefill prefixes. Home Lab build/upstream/fpublicbits*. Job b29487e3d743.
+
+### 2026-12-28 21:48 UTC — Profile sharded TP on both 3090s against stock. Match eight request shapes and check both ranks for inactive SM86 specializations. Home Lab build/upstream/ftpfull*. Job 175000e47ac6.
+
+### 2026-12-28 21:48 UTC — Profile forced two-stage PP on both 3090s in Nsight Systems. Compare clean to all flags on. Count actual kernels and compare deterministic outputs for eight batch shapes. Home Lab build/upstream/fppfull*. Job 4e27c8834803.
+
+### 2026-12-28 21:47 UTC — CPU session 55698 for pr-decode pr-grouped pr-context pr-integrated started. The running broker profile stays unchanged.
+
+### 2026-12-28 21:47 UTC — Starting Home Lab build/upstream/cpu.sh for pr-decode pr-grouped pr-context pr-integrated. Per-target .cpu.log, .python.log and .flash.log files record the official CTest exclusions, model-free Python suite and non-Qwen build.
+
+### 2026-12-28 21:46 UTC — Test unsupported settings against stock on the same hardware and weights. K0 FP32 logits at KV4, FP32 state or four splits, plus 8-session K1 fixed-point MoE down ID checks in build/upstream/guardbits*. Job 5ddbd42aa370.
+
+### 2026-12-28 21:46 UTC — Recheck the submitted B selector source against 230 cases and three sanitizers. Capture segmented, grid, stock and sample three times each under build/upstream/{pr-test-index*,prncub-*}. Job c08b94c4a833.
+
+### 2026-12-28 21:46 UTC — Recheck HC and router from the exact A branch, both injection states and two launch orders. Compute Sanitizer and three Nsight Compute captures per probe under build/upstream/{pr-test-*,prncua-*}. Job b2f34eb87162.
+
+### 2026-12-28 21:45 UTC — Launched clean-source probe compilation in session 88536. The final candidate files are under Home Lab build/upstream/pr-test-*. No GPU commands outside gpuq.
+
+### 2026-12-28 21:45 UTC — pr-grouped at 2e59141 and both new binaries verified. Two earlier probe source names existed on Home Lab so the transfer used separate pr-test-*.cu names. All three input hashes match the local bench files. The old builds are controls only.
+
+### 2026-12-28 21:43 UTC — Started pr-context at 4979e81d3e on Home Lab, session 98232. No changes to the active libraries.
+
+### 2026-12-28 21:43 UTC — The first 410k pair completed six turns on each card without eviction from memory pressure. Both used a 6 GB archive plus zero system-prefix reserve. The pr-decode binaries match de316cc and the library SHA-256 starts 9d96c2f687c1.
 
 ### 2026-12-28 21:43 UTC — Generated the local reproduction ZIP from an allowlist. Verified its public prompt fixture, standalone imports, links and application of all candidate and control patches after extraction. The user-approved scope clarification is present in #226, the three proposed descriptions and every setting row. Git bundle verification passed in a repository containing only the release.
 
