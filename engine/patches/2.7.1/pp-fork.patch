@@ -1,0 +1,32 @@
+--- src/models/qfn/capi_prefill.inc
++++ src/models/qfn/capi_prefill.inc
+@@ -364,7 +364,28 @@
+     } else if (s.c && s.c->slot >= 0) {  // a checkpoint of a resident sequence: its KV rows copied D2D into a new slot
+         const int x = s.c->slot;
+         const double t0 = FE::now_ms();
+-        y = acquire_slot(e, n, {x});
++        // A burst of forks can evict the next request's parent. Prefer the
++        // existing same-slot path if we can preserve this parent in full.
++        bool in_place = false;
++#ifdef QE_Q35
++        static const bool fork_pp = env_int("QE_Q35_PP_FORK", 0) == 1;
++        if (fork_pp && e->ppb && e->ng == 2 && e->ppb->nstage() == 2 && !e->dk && !e->resume_mode &&
++            !e->W[0]->dfl_on() && e->free_slot() < 0 && !qe_hostmem::deficit() && !qe_memp::holding()) {
++            const Slot& q = e->sl[x];
++            if (!q.active && !q.dirty && !q.fault && !s.c->parked && !e->arch_skip(q) &&
++                n <= (int)q.hist.size() && slotp::inherit_turns(s.L, hint, q.hist.size(), 1)) {
++                if (!q.synced) {
++                    size_t need = 0, card = 0;
++                    e->write_need(x, need, card);
++                    const bool fits = slotp::copy_fits(e->aused(), FE::copy_have(*s.c), need, e->incoming_bytes(n), e->eff_budget());
++                    if (slotp::reuse_precheck(fits, (long long)card, e->write_cap()) == slotp::Why::NONE)
++                        e->sync(x, 1 << 30, true, FE::ROOM_NONE);
++                }
++                in_place = q.synced && e->end_is_now(x) && s.c->kv_n == (int)q.hist.size();
++            }
++        }
++#endif
++        y = in_place ? -1 : acquire_slot(e, n, {x});
+         pf.ms_pool = FE::now_ms() - t0;  // (may evict + archive another slot)
+         L = s.L;
+         src = y < 0 ? "same slot" : "other slot";

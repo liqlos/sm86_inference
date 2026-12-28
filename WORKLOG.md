@@ -3,11 +3,21 @@
 ## Resume here
 
 - **Phase** — Investigate Qwen4 PP cache and idle gaps, narrow gains and NemoChonk communication, main, QEngine 2.7.1.
-- **Current action** — 7079c606cd22 verified, 2.23% outside graphs and other recorded work during full cached drain 1. c46796a1beda testing candidate now.
-- **Next action** — Verify matched replay, then use build/guardhttp.sh on both cards with persistent PP. Pending cache patch and replay.
+- **Current action** — c46796a1beda complete. Direct PP cache results ready. e2d93f9e04c1 HTTP process A0 on Home Lab, build/long-ppbigforkhttp*.
+- **Next action** — Compare raw timing and slot usage for actual replies and fixed branches. Verify no active job before finishing.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/{cachepp,pipe,nemo}* before rerunning. Keep Qwen4 broker at 6 GB.
 
 ## Journal
+
+### 2026-12-28 15:49 UTC — The tested ppguard.inc SHA256 starts 4086dbd5 and matches the patch applied to build/base271 with -p0. Default git apply stripped the required src component. replay/pp_cache.py matches live 0f687246. Direct controls and caveats in docs/P1-DISPATCH.md.
+
+### 2026-12-28 15:48 UTC — All 49,152 IDs, cache lengths, step shapes and draft deltas agreed across twelve matched waves. Four immediate fork admissions averaged 718 → 531 ms, 751 → 781 group tok/s. The fixed control forces bounded PP rounds.
+
+### 2026-12-28 15:47 UTC — The existing HTTP fixture intentionally replaces assistant replies. Include actual prior messages after the fixed-input measurements to see which path a real continuation hits. Do not compare divergent inputs as equivalent.
+
+### 2026-12-28 15:47 UTC — Queued e2d93f9e04c1, no live profile changes. Keep raw responses private.
+
+### 2026-12-28 15:46 UTC — Matched native and guard return on all eight outputs and draft deltas. Both independently matched the identical three unbranched answers. Run ABBA with persistent scheduling and a fresh process per arm, no broker changes.
 
 ### 2026-12-28 15:46 UTC — Preserved graph control under results/nsys and build/long-ppbiggraphtrace.nsys-rep. Unlike node mode, graph envelopes hide internal gaps. Ruff and 18 tests passed.
 
