@@ -72,6 +72,12 @@ Both probes use six stock/candidate/candidate/stock rounds and report the upper 
 
 ## Reproduce the one-slot comparison
 
+The first [A](../../../../results/workloads/qwen4/upstream-qsa.csv) and [B](../../../../results/workloads/qwen4/upstream-prefill.csv) rotations checked 27,648 generated IDs including references. Input identities, output IDs, step sizes and prefix lengths agreed in all 72 cases. Each comparison stayed on its own RTX 3090. GPU 1 held 39,195 expert groups on device for A and GPU 0 held 40,895 for B. Both workers used the same pinned INT8 n-gram table through QEngine's replica API. There were no decode misses. The `resident` field counts cached cold groups, not the full device budget.
+
+These first timings include interference from model loading on the other GPU. For example, stock `long-1-0` for B returned 80.9, 165.6 and 160.1 tok/s. In the A batch-one runs the median step changed from 5.900 to 5.898 to 5.675 ms (stock, off, on). The throughput ratio between the slowest stock run and the fastest candidate would overstate the effect.
+
+Separate [A](../../../../results/workloads/qwen4/upstream-qsa-logits.csv) and [B](../../../../results/workloads/qwen4/upstream-prefill-logits.csv) audits compared every FP32 vocabulary row returned by `qe_debug_logits`, including the first. All 1,536 row hashes per arm matched stock for both flag states on both branches. Ignore the timing columns of the audit files.
+
 Use the build and environment below with `BASE` and `PATCHED` pointing to the stock and candidate Qwen4 libraries. Start with `FLAG=FLASH_QSA_SM86_COHORT` for A. For B set `FLAG=FLASH_QSA_RAW_KV` and use a fresh output directory. Both use the same 766- and 10,238-token public inputs. The first two cases use the 96-turn replay's `step_batch([slot])` call. The last two use `step`. The public inputs test a different history from the private replay. Use a fresh process per arm. Measure speed without the logit reader.
 
 ```bash
