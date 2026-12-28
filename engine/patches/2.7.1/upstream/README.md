@@ -1,12 +1,12 @@
 # Qwen4 kernel proposals for QEngine 2.7.1
 
-[Issue #226](https://github.com/bpx03/QEngine/issues/226) covers three independent, default-off changes to [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). These are local drafts. Each patch applies to the clean release. All six orders produce the same integrated tree `1c1366ea121a` at `c36d663`.
+[Issue #226](https://github.com/bpx03/QEngine/issues/226) covers three independent, default-off changes to [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). These are local drafts. Each patch applies to the clean release. All six orders produce the same integrated tree `fec38018d2ed` at `9a8c192`.
 
 | Proposal | Patch | Commits in review order | Activation |
 |---|---|---|---|
-| A · Single-row decode | [decode.patch](decode.patch) | `fb6ab3a` projections and attention → `8c01abb` routing and experts | `FLASH_Q35_SM86_DECODE=1` |
-| B · Long context | [context.patch](context.patch) | `99a9598` prefill kernels → `162a535` workspace and block selection | `FLASH_Q35_SM86_CONTEXT=1` |
-| C · Grouped MoE | [grouped.patch](grouped.patch) | `cefd11d` gate/up and down with independent controls | `FLASH_MOE_GU_16=1 FLASH_MOE_DN_COMPACT=1` |
+| A · Single-row decode | [decode.patch](decode.patch) | `909f6e2` projections and attention → `de316cc` routing and experts | `FLASH_Q35_SM86_DECODE=1` |
+| B · Long context | [context.patch](context.patch) | `99a9598` prefill kernels → `162a535` workspace and block selection → `4979e81` Linux archive writes | `FLASH_Q35_SM86_CONTEXT=1` |
+| C · Grouped MoE | [grouped.patch](grouped.patch) | `2e59141` gate/up and down with independent controls | `FLASH_MOE_GU_16=1 FLASH_MOE_DN_COMPACT=1` |
 
 The [original 96-turn run](../../../../docs/QENGINE-271.md#measurements-without-a-profiler) reached 198 decode and 9,083 prefill tok/s on a single RTX 3090. That lab build included changes to memory placement. A and B target this workload. C only runs at 9–16 rows and contributed zero to the one-row result. Compare each candidate with its own interleaved stock and flag-off runs. Adding isolated gains overstates their combined effect.
 
@@ -14,17 +14,19 @@ The [original 96-turn run](../../../../docs/QENGINE-271.md#measurements-without-
 
 ### perf(qfn): share packed inputs across Qwen4 single-row decode on SM86
 
-**What and why** · Related to #226. A single Qwen4 decode row leaves most SMs idle in attention and repeatedly converts the same activations for dense projections. Reuse the packed HC output for DeltaNet, QKV and routing. Run the four attention partitions as independent blocks, then merge them in the original order. The second commit overlaps the shared expert with routing.
+**What and why** · Related to #226. A single Qwen4 decode row leaves most SMs idle in attention and repeatedly converts the same activations for dense projections. Reuse the packed HC output for DeltaNet, QKV and routing. Run the four attention partitions as independent blocks, then merge them in the original order. The second commit submits the router first so the GPU can overlap the shared expert with it. The original election handles ties.
 
 **Type** · Speed
 
-**Model** · Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207
+**Model** · `bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207`
 
 **Flag** · `FLASH_Q35_SM86_DECODE=1`, default off. Requires one complete SM86 rank, FP8 KV, FP16 recurrent state and eight decode splits. Joined HC runs on a single K=0 batch row. Other kernels can run when a draft-capable engine has one target row.
 
-On RTX 3090, Nsight Compute measured 168 → 64 registers per HC down thread. At position 410,479, attention with 512 selected blocks took 31.49 → 10.85 µs including the merge in an isolated CUDA-event probe.
+On RTX 3090, Nsight Compute measured 168 → 64 registers per HC down thread and 9.02 → 7.33 µs for the router. At position 410,479, attention with 512 selected blocks took 31.49 → 10.85 µs including the merge in an isolated CUDA-event probe.
 
-**Hardware** · RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `8c01abb`.
+**Hardware** · GeForce RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `de316cc`.
+
+The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed only on RTX 3090. Both still need validation on other SM86 cards.
 
 **Docs** · `docs/advanced.md` and `src/models/qfn/AGENTS.md`.
 
@@ -32,17 +34,19 @@ On RTX 3090, Nsight Compute measured 168 → 64 registers per HC down thread. At
 
 ### perf(qfn): reduce Qwen4 long-context memory traffic on SM86
 
-**What and why** · Related to #226. Long prompts repeatedly read the same KV tiles and scan large score buffers. The first commit stages paired FP8 tiles, reuses index query fragments and fuses expert quantization. The second bounds the index workspace and selects blocks for both prefill and one-row decode. A sampled cutoff reduces the search space. The full row is counted, the exact threshold is refined, all ties are kept in order and out-of-range counts trigger a full scan.
+**What and why** · Related to #226. Long prompts repeatedly read the same KV tiles and scan large score buffers. The first commit stages paired FP8 tiles, reuses index query fragments and fuses expert quantization. The second bounds the index workspace and selects blocks for both prefill and one-row decode. A sampled cutoff reduces the search space. The full row is counted, the exact threshold is refined, all ties are kept in order and out-of-range counts trigger a full scan. A separate final commit uses the existing n-gram pool on Linux to prefault large pageable archive writes before the first cached follow-up.
 
 **Type** · Speed
 
-**Model** · Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207
+**Model** · `bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207`
 
-**Flag** · `FLASH_Q35_SM86_CONTEXT=1`, default off. One full SM86 rank, up to 524,288 positions. Reduced scratch requires a single slot with drafting disabled at load. The long selector targets index capacity of 32,769–131,072 blocks. Decode can use it independently of scratch reuse.
+**Flag** · `FLASH_Q35_SM86_CONTEXT=1`, default off. One full SM86 rank, up to 524,288 positions. Scratch reuse and page preparation require one slot with drafting disabled at load (`FLASH_MTP_K=0 FLASH_DFLASH=0`, also `--k 0` for the CLI). Only the C API writes the archive. The long selector targets index capacity of 32,769–131,072 blocks. Decode can use it independently of scratch reuse.
 
 Nsight Compute measured 656 → 134 MB of DRAM reads for a 320-row selector launch at 410k. Reusing scratch also leaves room for more of the original experts on the GPU. All selected experts are evaluated.
 
-**Hardware** · RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `162a535`.
+**Hardware** · GeForce RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `4979e81`.
+
+The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed only on RTX 3090. Both still need validation on other SM86 cards.
 
 **Docs** · `docs/advanced.md` and `src/models/qfn/AGENTS.md`.
 
@@ -54,14 +58,16 @@ Nsight Compute measured 656 → 134 MB of DRAM reads for a 320-row selector laun
 
 **Type** · Speed
 
-**Model** · Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207
+**Model** · `bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207`
 
 **Flags** · Both default to off. Only grouped trunk decode on one SM86 rank qualifies. Prefill, the MTP layer, PP, sharded TP and context parallelism keep their native kernels.
 
 * `FLASH_MOE_GU_16=1` reduced registers per gate/up thread from 157 to 111 in a 16-row Nsight Compute probe.
 * `FLASH_MOE_DN_COMPACT=1` reduced L1 global-load sectors from 9.02M to 3.39M in the multi-warp floating-point down kernel. A concentrated ten-expert synthetic case slowed down.
 
-**Hardware** · RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `cefd11d`.
+**Hardware** · GeForce RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `2e59141`.
+
+The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed only on RTX 3090. Both still need validation on other SM86 cards.
 
 **Docs** · `docs/advanced.md`.
 

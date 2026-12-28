@@ -1,10 +1,10 @@
 diff --git a/docs/advanced.md b/docs/advanced.md
-index 2382d73..f3a1e4f 100644
+index 2382d73..b7d8f23 100644
 --- a/docs/advanced.md
 +++ b/docs/advanced.md
 @@ -735,2 +735,3 @@ row below or the [model page](models/qwen4-35b-a3b.md) says otherwise.
  | `FLASH_QSA_ROWT` / `FLASH_QSA_ROWT_TP` | 1 / 1 | prefill: the sparse-attention rows of a long prompt run in a tensor-core form that packs the 8 query heads of each key head into one tile (`_TP`: also on 2 cards). Faster prefill; the results differ only by rounding. I checked this row, `FLASH_QSA_ROWP` and `FLASH_PFSEL_MAX` together on December 10, 2026 against a BF16 reference at 10K-64K tokens (1 and 2 cards, A-KF and A-INT6): no difference beyond the rounding noise of the exact path. 0 = the per-row kernel |
-+| `FLASH_Q35_SM86_CONTEXT` | `0` | Qwen4 KF4 with INT8 projections and shared experts on one SM86 card, up to 524288 positions. Tiles prefill projections, pairs FP8 attention rows and fuses MoE work. With one slot, `FLASH_MTP_K=0` and `FLASH_DFLASH=0` (CLI also `--k 0`), skips draft-only weights and reuses scratch for a larger expert cache. For index capacity 32769–131072 blocks, accelerates block selection in this prefill path and in single-row decode with the default segmented indexer. |
++| `FLASH_Q35_SM86_CONTEXT` | `0` | Qwen4 KF4 with INT8 projections and shared experts on one GPU with compute capability 8.6, up to 524288 positions. Tiles prefill projections, pairs FP8 attention rows and fuses MoE work. With one slot, `FLASH_MTP_K=0` and `FLASH_DFLASH=0` (CLI also `--k 0`), skips draft-only weights and reuses scratch for a larger expert cache. In that mode the Linux C API also uses the n-gram pool to prefault pageable archive writes of 16 MiB or more. For index capacity 32769–131072 blocks, accelerates block selection in this prefill path and in single-row decode with the default segmented indexer. Tested only on RTX 3090. Check output and speed on other SM86 cards. |
  | `FLASH_QSA_ROWP` | 1 | with `FLASH_QSA_ROWT`: two prompt rows at a time over their shared selected blocks. 0 = one row at a time |
 diff --git a/src/models/qfn/AGENTS.md b/src/models/qfn/AGENTS.md
 index 9674758..0828402 100644
@@ -18,6 +18,25 @@ index 9674758..0828402 100644
 +| `moe_prefill_rows.cuh` | SM86 prefill gate/up and activation quantization |
 +| `prefill_rows_tile.cuh` | SM86 tiled W8 row GEMM (included by `engine.cu`) |
  | `moe_prefill_quant.cuh` | MoE prefill W4A8 GEMMs: `k_moe_gu_q`, `k_act_to_q`, `k_moe_dn_q`, `k_moe_dn_q2` (included by `prefill_quant.cuh`) |
+diff --git a/src/models/qfn/capi_kv.inc b/src/models/qfn/capi_kv.inc
+index 923846d..4722ae4 100644
+--- a/src/models/qfn/capi_kv.inc
++++ b/src/models/qfn/capi_kv.inc
+@@ -677,2 +677,14 @@
+             CHECK(got == want, "flash archive: blob size mismatch (%zu vs %zu)", got, want);  // (before any copy)
++#if defined(QE_Q35) && defined(__linux__)
++            // Fault in fresh pageable destinations in parallel before the driver writes them serially.
++            if (to_host && !b.pinned[r] && want >= (size_t(16) << 20) && W[r]->sm86_single_context()) {
++                const size_t span = (want < (size_t(256) << 20) ? size_t(2) : size_t(64)) << 20;
++                constexpr int nt = 6;
++                flash_ng::NgPool::get().run(nt, [&](int k) {
++                    for (size_t base = k * span; base < want; base += nt * span)
++                        for (size_t i = base; i < std::min(want, base + span); i += 4096)
++                            b.p[r][i] = 0;
++                });
++            }
++#endif
+             size_t off = 0;
 diff --git a/src/models/qfn/capi_load.inc b/src/models/qfn/capi_load.inc
 index 452866b..0cbda56 100644
 --- a/src/models/qfn/capi_load.inc
@@ -47,7 +66,7 @@ index b4e0f07..6a71cf0 100644
 +#endif
  #include "load.cuh"
 diff --git a/src/models/qfn/engine.h b/src/models/qfn/engine.h
-index 888cc1d..325a78a 100644
+index 888cc1d..c0701f7 100644
 --- a/src/models/qfn/engine.h
 +++ b/src/models/qfn/engine.h
 @@ -708,3 +708,3 @@ public:
@@ -55,13 +74,17 @@ index 888cc1d..325a78a 100644
 -    void load(const SafeTensors& st, const HostTables& ht, const SafeTensors* mtp = nullptr);
 +    void load(const SafeTensors& st, const HostTables& ht, const SafeTensors* mtp = nullptr, bool no_drafts = false);
      void alloc_state();             // KV pool for max_ctx, DeltaNet states, buffers
-@@ -1882,2 +1882,5 @@ private:
+@@ -1218,2 +1218,3 @@ public:
+     int num_slots() const { return (int)slots_.size(); }
++    bool sm86_single_context() const { return sm86_scratch_ && sm86_context(); }
+     int periods() const { return rows_ / p_.own; }
+@@ -1882,2 +1883,5 @@ private:
  #endif
 +    int idx_rows_ = kIdxRows;
 +    int attn_pitch_ = PFM;
 +    bool inline_idx_ = false;
      int lend_rows_ = 0;
-@@ -1899,2 +1902,19 @@ private:
+@@ -1899,2 +1903,19 @@ private:
      }
 +    bool sm86_context_ = false;
 +    bool sm86_scratch_ = false;

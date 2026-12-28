@@ -3,20 +3,20 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Recover the full single-session gain in two reviewable changes. Third topic is grouped MoE. Only issue #226 is public.
-- **Current action** — Home Lab GPU stdcap e419061d66c7, cmpc 7ff08dee7c5c, order6 d06b0ef649d8, vpages 102b62ed08ef, sp6 d5290fc544e5, bp410 df2a587aa458. CPU 15584.
-- **Next action** — Finish vpages archive restore checks. Compare order6 and sp6 against the first clean integration and the existing B. Check decode-final build 15584.
+- **Current action** — Home Lab GPU bp410 df2a587aa458. CPU 31282 63320 24377.
+- **Next action** — Verify live bp410 first, then the exact new builds. Monitor memory pressure with the system-prefix budget at zero during this paired comparison.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
 
-**One upstream discussion, three proposed changes.** A and B target the main 96-turn speedup. Smaller isolates are controls. Each final diff must earn its own result on clean QEngine before submission. No pushes or PRs authorized. Target [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). The [96-turn result](docs/QENGINE-271.md#single-session-regression-check-after-the-mtp-changes) belongs to the lab build. It includes more resident experts. Do not attribute it to any one row.
+**One upstream discussion, three proposed changes.** A and B target the main 96-turn speedup. Smaller isolates are controls. Sol 6.2 and Terra 6.1 each review the actual diff, title, body and evidence for every proposal, including later changes. Each final diff must earn its own result on clean QEngine before submission. No pushes or PRs authorized. Target [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). The [96-turn result](docs/QENGINE-271.md#single-session-regression-check-after-the-mtp-changes) belongs to the lab build. It includes more resident experts. Do not attribute it to any one row.
 
 | Deliverable | Code and draft | Review and missing evidence |
 |---|---|---|
-| [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Confirmed the exact posted text. No further public actions authorized. |
-| A · One-session decode | `perf/q35-single-row` fb6ab3a + 8c01abb. One guarded switch for HC, INT8 projections, GDN, QSA and experts | New routing order and static HC specialization checked in c36d663. Rebuild this exact head and rerun CPU, CLI, logits and 96 turns |
-| B · Context and prefill | `perf/q35-sm86-context` 99a9598 + 162a535. Includes exact long-context selection for both phases | CPU 78 + 24 and CLI passed. 1,572 FP32 rows, 29 boundary inputs in both graph modes, 230 selector cases and three sanitizers passed. Check archive cost and all 96 turns |
-| C · Grouped MoE at 9–16 rows | grouped-pr cefd11d, shared dispatch and independent switches | CPU 78 + 24, CLI, single-device dispatch complete. Verify timing under the default cap and PP exclusions. Review the title, text and routing caveat |
+| [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Owner-requested GPU coverage added, live body verified. Reviewed drafts still stay local. |
+| A · One-session decode | `perf/qwen4-sm86-decode` 909f6e2 + de316cc. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Sol and Terra reviewed the scheduling and native path changes. Verify the labelled build on CPU, CLI, public and 96-turn inputs |
+| B · Context and prefill | `perf/qwen4-sm86-context` 99a9598 + 162a535 + 4979e81. Last commit covers Linux archive page faults | Selector passed 230 cases and three sanitizers. Archive checksum and full rows on six turns passed. Check 410k cost, final CPU, CLI and 96 turns |
+| C · Grouped MoE at 9–16 rows | `perf/qwen4-sm86-grouped` 2e59141. Same code as cefd11d with the hardware note | CPU 78 + 24, CLI, single-device dispatch complete. Verify timing under the default cap and PP exclusions. Review the title, text and routing caveat |
 
 ### Isolation inventory
 
@@ -60,6 +60,56 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-28 21:43 UTC — Generated the local reproduction ZIP from an allowlist. Verified its public prompt fixture, standalone imports, links and application of all candidate and control patches after extraction. The user-approved scope clarification is present in #226, the three proposed descriptions and every setting row. Git bundle verification passed in a repository containing only the release.
+
+### 2026-12-28 21:42 UTC — sp6 d5290fc544e5 passed all prefix and token checks. On GPU 1 static HC with the revised router moved median decode 200.62 to 203.71 tok/s over order alone. On GPU 0 isolated B moved first sync 919.0 to 680.7 ms and second TTFT 1,036 to 799 ms. Six-turn prefill rose 4.2%, total time fell 2.1%. Both comparisons used three rotations. See results/workloads/qwen4/upstream-order.csv. First A commit 909f6e2 source and binaries verified.
+
+### 2026-12-28 21:41 UTC — Started pr-integrated at 9a8c192714 on Home Lab, session 24377. No changes to the active libraries.
+
+### 2026-12-28 21:41 UTC — Coverage labels and code are now frozen in the four local branches pending the 410k check and final reviews. The isolated first-commit comparison builds from 909f6e2 and 99a9598 independently of the new docs.
+
+### 2026-12-28 21:41 UTC — Cancelled only the pending cmpc 7ff08dee7c5c and stdcap e419061d66c7 controls before launch. They used cefd11d and f6a80f7. Use the same input scripts and order on exact hardware-labelled builds to avoid duplicate runs. Compiles remain in build/upstream with dedicated output names.
+
+### 2026-12-28 21:40 UTC — Started pr-grouped at 2e59141bbd on Home Lab, session 63320. No changes to the active libraries.
+
+### 2026-12-28 21:40 UTC — The exported A, B and C patches apply in every order and match 9a8c192 tree fec38018d2ed. Verified the local bundle from a bare repository containing only the base with fsck, ref IDs and patch trees. The three draft bodies now explicitly describe CC 8.6 eligibility and testing only on RTX 3090. Previous A 8c01abb also built the shared Flash-Next targets.
+
+### 2026-12-28 21:39 UTC — Started pr-decode at de316cc0bb on Home Lab, session 31282. No changes to the active libraries.
+
+### 2026-12-28 21:39 UTC — Added the CC 8.6 activation and tested-only-on-RTX-3090 note in all four setting rows. A, B and C have the same non-document sources as f18e412, ffe6226 and cefd11d. Integration 9a8c1927 matches 834f9eb outside docs/advanced.md. Previous A candidate passed 78 CPU and 24 Python tests, shared Flash-Next build still pending.
+
+### 2026-12-28 21:38 UTC — Confirmed edit of bpx03/QEngine#226 at 21:38:06 UTC. Removing only the added GPU coverage paragraph reproduces the previous body byte for byte. Title, state and comment count are unchanged. No PR or branch published.
+
+### 2026-12-28 21:38 UTC — The owner requested explicit SM86 vs RTX 3090 coverage. Re-read the original public issue owned by liqlos, still open with zero comments. QEngine uses cudaGetDeviceProperties in all three proposals. NVIDIA lists other CC 8.6 GPUs at https://developer.nvidia.com/cuda-gpus. The intended issue change concerns only validation scope.
+
+### 2026-12-28 21:37 UTC — Started split-core at 909f6e2e38 on Home Lab, session 22666. No changes to the active libraries.
+
+### 2026-12-28 21:37 UTC — SM86 comparison on f18e412 verified native k_idx_prep_b .text restored, leaving 1,239/1,240 stock code sections identical after symbol normalization. The one different section is the untouched dn_core2_seg_kernel<8>. Home Lab nvidia-smi confirms both cards RTX 3090 24 GiB, PCI device 0x220410DE, CC 8.6. QEngine reads product names in load_probe.cu and compares model/SM count/VRAM during PP calibration. A, B and C opt in by architecture, model layout and workload. State hardware limits in each draft.
+
+### 2026-12-28 21:35 UTC — order6 d06b0ef649d8 completed. The 18 loads matched 28,296 IDs and prefix lengths. Submission order alone moved median six-turn GPU 1 decode from 187.00 to 200.12 tok/s and GPU 0 from 186.14 to 198.85. The dynamic pending branch lost 1% against order alone. See build/upstream/order6{l,r}.csv. sp6 started.
+
+### 2026-12-28 21:34 UTC — Started model-split at 834f9eb84d on Home Lab, session 21363. No changes to the active libraries.
+
+### 2026-12-28 21:34 UTC — Both Sol 6.2 and Terra 6.1 reviewed the compile-time split and preserved stream/event order. The current local A experiment is 909f6e2 then f18e412. Model-split has only the split delta against the verified e80f140. Build to build/upstream/model-split on Home Lab, inspect model-split.build.log before retrying.
+
+### 2026-12-28 21:32 UTC — Started decode-split at f18e4126ac on Home Lab, session 96191. No changes to the active libraries.
+
+### 2026-12-28 21:32 UTC — The ELF comparison found the native router instructions intact, while k_idx_prep_b grew from 10,752 to 14,080 bytes even with the flag off. Its block-count branch also compiled into Flash-Next. Test a compile-time split so other modes keep the release loop. Two untouched DeltaNet kernels can vary with the build, so no blanket binary identity claim.
+
+### 2026-12-28 21:29 UTC — Started model-final at e80f14070f on Home Lab, session 2535. No changes to the active libraries.
+
+### 2026-12-28 21:29 UTC — Home Lab context-final at ffe6226 compiled successfully. Verified the changed source bytes, build identifier and SHA-256 of the shared library plus CLI. The last B commit remains conditional on timings.
+
+### 2026-12-28 21:26 UTC — Started context-final at ffe6226afd on Home Lab, session 17134. No changes to the active libraries.
+
+### 2026-12-28 21:26 UTC — The clean B tip differs from 68ab242 only by its advanced.md explanation. The three changes applied onto A in model-final e80f140 without conflicts. Against c36d663 the only changes are the optional archive commit. Keep ffe6226 out of the patch export until sp6 and bp410 confirm it.
+
+### 2026-12-28 21:26 UTC — vpages 102b62ed08ef verified 6,288 full FP32 rows on 4 loads, all output IDs and prefixes. Archive checks enabled with pageable destinations, no checksum or non-finite diagnostics. See results/workloads/qwen4/upstream-archive.csv. Stock and each flag still require final-head comparisons.
+
+### 2026-12-28 21:24 UTC — Launched the stock QEngine CPU protocol for A. Results go to build/upstream/decode-final.{cpu,python,flash}.log, session 25780.
+
+### 2026-12-28 21:24 UTC — A qflash_q35 and flash_run_q35 completed from 8c01abb. Verified build IDs and changed source bytes against the local tree. Start the upstream CPU suite with three low-priority workers.
 
 ### 2026-12-28 21:23 UTC — Verified 6/6 patch orders with A 8c01abb against c36d663 tree 1c1366ea121a. Recorded static HC probes, Nsight traces and the two-window pilot in docs/QENGINE-271.md. touch6 passed 18,864 IDs. On GPU 1 the lab-only page-preparation toggle changed second-request TTFT from a median of 933 to 357 ms. Check the portable B path separately.
 
