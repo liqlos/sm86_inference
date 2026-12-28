@@ -2,6 +2,19 @@
 
 The table describes the previous fast build. The [current MTP patch](#dependent-rows-and-916-rows) extends its coverage. The offline Python dispatch table is a proposal and does not control QEngine.
 
+## Compatibility
+
+The tested checkpoint is `bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207` on one RTX 3090 with QEngine [6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). The Q35 build fixes width 2048, 40 trunk layers, 256 experts and top-8 routing. The [expert kernels](../kernels/moe/moe_rows.cuh) expect four 128-channel groups per expert. KF4 unpacking, scales and shared INT8 records depend on the exact format. GDN and attention depend on different constraints, including projection layout, state precision, split order and KV format.
+
+The [2.7.1 patch](../engine/patches/2.7.1/qfn271.patch) checks the finalized plan and every loaded trunk layer in `Worker::set_serving`. A [nonzero selector](../kernels/lab.cuh) returns an error before activation for a split model, non-S16 state, missing KF4 or shared weights, or missing INT8 router, GDN or attention projections. Selection uses the in-memory layout, including weights converted at load. The guard does not identify a particular checkpoint by name. Other checkpoints with the same layout still require independent validation. Existing operation-specific checks still apply.
+
+In [QEngine's PP driver](https://github.com/bpx03/QEngine/blob/v2.7.1/src/models/qfn/exchange_pp.cpp#L917), each stage calls `batch_launch`. Its [Plan](https://github.com/bpx03/QEngine/blob/v2.7.1/src/models/qfn/engine.h#L373-L382) can have `ngpu == 1` even when the model spans multiple cards. The single-card path requires one stage owning the complete layer range. Its process-wide arm and scratch buffers are unsuitable for simultaneous stages. Use the native library for PP. An explicit incompatible fast request fails instead of silently recording stock throughput as fast. The [PP roadmap](../ROADMAP.md#p2-pipeline-parallelism-and-memory-placement) covers the stage-local port.
+
+Runtime checks on build `ee3a87898cc3`:
+
+- [One GPU](../results/workloads/mtp-guard.csv), d173dea521e4. All 26 requests across K=1/2 and 1/4/8 sessions matched native token IDs, draft counters and cache lengths. K=1 at eight sessions reached 1066.52 tok/s in this single check.
+- Two RTX 3090s with `FLASH_PAR=pp` (190c4127cf37) and one GPU with the INT8 router disabled (58332b4b659b). Each rejected the nonzero profile with −1. Explicit stock selection and a subsequent `step_batch` succeeded in the same process. These checks cover rejection and recovery only. The router test used the same checkpoint. No other quantization was benchmarked.
+
 ## Previous fast build on QEngine 2.7.1
 
 From `build/271/src/models/qfn/step_rows.cuh`, [qfn271.patch](../engine/patches/2.7.1/qfn271.patch), and [mtp271.patch](../engine/patches/2.7.1/mtp271.patch):

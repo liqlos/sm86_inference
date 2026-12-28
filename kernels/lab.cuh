@@ -15,13 +15,20 @@ struct Arm {
 };
 
 static Arm arm{};
+static const char* sm86_blocked = nullptr;
+
+static bool sm86_single_gpu(const Plan& p) {
+    // Each pipeline stage can have a tensor-parallel width of one.
+    return p.ngpu == 1 && !p.pp() && p.first() && p.last();
+}
 
 static int sm86_idx_rows(const Plan& p, int normal) {
+    if (!sm86_single_gpu(p)) return normal;
     static const int rows = env_int("FLASH_SM86_IDX_ROWS", 0);
     // Borrowing DECM rows for the final tail must leave a prefill-sized first chunk.
     CHECK(!rows || (rows >= 3 * DECM && rows <= 512 && rows % DECM == 0),
           "sm86 index rows must be 0 or a multiple of 32 in 96..512");
-    return rows && p.ngpu == 1 ? std::min(rows, normal) : normal;
+    return rows ? std::min(rows, normal) : normal;
 }
 void sm86_lane_down(int, const HcW&, const float*, float*, const float*, const float*, float*, float*, cudaStream_t);
 void sm86_lane_mix(int, const HcW&, const float*, bf16*, __half*, float*, const float*, cudaStream_t, __half*, float*, __half*);
@@ -104,6 +111,11 @@ static std::vector<std::pair<const char*, size_t>> trace_fields;
 static size_t trace_size = 0;
 
 extern "C" int sm86_arm(const Arm* a) {
+    if (sm86_blocked) {
+        if (!a->id) return 0;
+        fprintf(stderr, "[sm86] profile rejected: %s\n", sm86_blocked);
+        return -1;
+    }
 #ifdef SM86_KV_PAIRS
     if (a->id && (a->patt != 66 || a->att != 5 || !(a->side & 4))) return -1;
 #else

@@ -2,12 +2,22 @@
 
 ## Resume here
 
-- **Phase** — P1 real-model MTP validation and profiling on main (kernels c0f342b).
-- **Current action** — Qwen4 2.7.1 guard build Home Lab build/p1guard.log in progress, GPU 1 control e7a42ef455bc running.
-- **Next action** — Check actual guarded profile and rejection of PP and non-INT8 router. Uncommitted compatibility patch and solo measurements.
+- **Phase** — P1 real-model MTP validation and profiling on main (QEngine 2.7.1, build ee3a87898cc3).
+- **Current action** — PP and router guards verified. GPU 1 K0 067d63f45e8e running on Home Lab, build/p1final-*.log. Uncommitted K0 CSVs.
+- **Next action** — Check 96 turns, export sanitized counts and timings and compare with original native and fast.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows, inspect queue status and build/p1*.log and build/p1*.jsonl before retrying. Broker unchanged.
 
 ## Journal
+
+### 2026-12-28 13:52 UTC — Router job 58332b4b659b rejected the fast profile with INT8 routing disabled and completed stock step_batch. [Compatibility](docs/P1-DISPATCH.md#compatibility) records the two runtime negatives and the positive replay. Keep other checkpoints and PP separate.
+
+### 2026-12-28 13:50 UTC — Two GPUs, FLASH_PAR=pp, one shared 229376 context. Nonzero arm returned −1 with topology message, stock then completed a batched step. [Guarded single-GPU K1/K2](results/workloads/mtp-guard.csv) matched all native references. 18 tests passed after updating offline evidence labels.
+
+### 2026-12-28 13:48 UTC — A clean build changed one stock CUDA section, so repeat K0 on the exact guarded binary rather than extrapolating the earlier 96 turns. Existing private reference files are read only.
+
+### 2026-12-28 13:47 UTC — Same-day fast e7a42ef455bc 90.670 vs 91.061 s at 259k. Host check build/p1hostcheck.log passed for actual Plan/Layer types with synthetic layouts (TP1, PP, TP2, alternate formats and missing weights). Comparing clean guard build vs bf4be1d8 after normalizing anonymous-namespace IDs found only dn_core2_seg_kernel<8> changed, in unchanged stock ops.cu.
+
+### 2026-12-28 13:46 UTC — 18 tests passed. Added model-specific PP and transfer roadmap based on pinned QEngine 2.7.1 sources. Glimmer 1.5 30B INT4 has its own dense engine; installed NemoChonk MXFP4 routes 10 of 512 experts.
 
 ### 2026-12-28 13:45 UTC — Job 864de8f5fa34 succeeded, [second ABBA](results/workloads/mtp-active.csv) confirms +1.85% K1 N8, no measurable change at N1/N4. [Warm control](results/workloads/mtp-warm.csv) did not reproduce cold TTFT difference. Adopt inactive-column reuse.
 

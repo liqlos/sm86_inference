@@ -31,7 +31,9 @@ Start with one and two interactive sessions. Compare current implementations aga
 
 ## P2. Pipeline parallelism and memory placement
 
-Check the existing QEngine stages in `src/models/qfn/step_rows.cuh`, activation transfers and MTP state handling first. Several specializations assume a single GPU. Validate each on its intended stage before enabling it across devices.
+The [current Qwen4 profile](docs/P1-DISPATCH.md#compatibility) excludes PP. A PP stage can report `ngpu == 1` while owning only a subset of layers. A two-card run of that profile tests rejection only.
+
+For a future port, profile stock PP with the same K and inputs first. Trace per-stage work, idle gaps, copies and expert misses. Proceed only if a reusable kernel is on the critical path. Start with stage-local expert jobs, keeping the original group lists and summation order. Validate the residual at each stage boundary, state commits, final-stage MTP and CUDA Graph reuse before comparing against stock PP and the single-card winner. Keep the global selector and device scratch out of concurrent stages until ownership is explicit.
 
 | Configuration | Question |
 |---|---|
@@ -48,8 +50,10 @@ The original two RTX 3090s use PCIe 3.0 ×4 and 4.0 ×16. Measure the actual tra
 
 Confirm the exact weight identifiers, revisions, formats and support in existing engines first. Establish each model’s own baseline and verify numerical equivalence under its native execution path.
 
-1. **Meta Muse Glimmer 1.5** is a provisional target name. Confirm the available variant and drafting mechanism. If DFlash is supported, measure proposal, verification, shared KV and concurrent requests separately.
-2. **NemoChonk Nano 95B** needs a comparison of existing profiles and weight formats by capacity, device traffic and response time. Establish single-stream drafting before testing batching.
+1. **[NemoChonk Nano 95B / Mistral 5 Nano](https://github.com/bpx03/QEngine/blob/v2.7.1/docs/models/mistral-5-nano.md)**. Start with the installed OpenUncensored QEngine checkpoint on two 3090s. Its MXFP4 routed experts, width 3072 and top-10 routing need the Mistral engine. Measure single-stream MTP first, then 2/4/8 sessions, expert traffic from RAM and inter-card transfers. Keep the Strata IQ3_XXS build as a separate experiment. A change in quantization cannot establish an equivalent-output speedup.
+2. **[Muse Glimmer 1.5 30B](https://github.com/bpx03/QEngine/blob/v2.7.1/docs/models/muse-glimmer-1.5.md)**. Obtain the matching `meta-models/Muse-Glimmer-1.5-30B-INT4` and `-assistant` revisions listed by QEngine. This dense 52-layer model has no routed experts. Profile its own INT4 projections, local/global attention and DFlash-2 proposal/verification separately, first on one card, then on two. Compare 1/4/8 sessions and prefix reuse within each fixed configuration.
+
+For each model or new quant, freeze the checkpoint and engine revision. Use Nsight Systems to rank operations, then Nsight Compute to test a specific bottleneck. Require matching outputs and repeated unprofiled gains against that same format, including a single-session regression check. Keep experimental changes isolated from the broker defaults.
 
 **Done when** each combination has baseline measurements, output checks and a list of applicable optimizations. Profile the new model again if its bottleneck differs.
 

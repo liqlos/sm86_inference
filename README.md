@@ -4,6 +4,8 @@ How much faster can an inference engine run on a given GPU **without changing th
 
 The first target is NVIDIA Ampere **SM 8.6**. The reference experiments use a GeForce RTX 3090 (GA102), QEngine and Qwen4-35B-A3B with KF4 and DenseINT8 weights. The kernels and measured gains are specific to that combination. The profiling and validation workflow can be applied to other engines and GPUs.
 
+**Supported fast profile:** [QEngine v2.7.1](https://github.com/bpx03/QEngine/releases/tag/v2.7.1), `bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207`, one RTX 3090. Use stock QEngine for pipeline parallelism, multi-GPU tensor parallelism and unverified quantizations. The [compatibility checks](docs/P1-DISPATCH.md#compatibility) reject incompatible fast selections. Matching tensor layouts alone do not establish a speedup on another checkpoint.
+
 ## Where speedups can come from
 
 | Bottleneck | What we change | What could erase the gain |
@@ -31,8 +33,9 @@ The current patches select some paths by shape. **Automatic tuning and switching
 | [96 turns, one session, no drafting](docs/QENGINE-271.md) | 363.986 → 256.197 seconds, **42.07% higher throughput** | Includes weight placement. All 30,885 full output row hashes matched the QEngine 2.7.1 reference. |
 | [Equal weight residency](docs/QENGINE-271.md#controlling-for-weight-placement) | 137.392 → 100.648 seconds, **36.5% higher throughput** | One 410,477-token window using the same library. This is a separate comparison. |
 | [Concurrent requests with one draft token per step](docs/OPENCODE-MTP.md) | At 2, 4 and 8 sessions, aggregate generation rose from 322, 334 and 404 to **369, 419 and 441 tokens/s**, respectively. | One trial per configuration. Requests overlapped for only part of each run. Full logit equivalence remains unverified for this workload. |
+| [Eight synchronized sessions, K=1](docs/P1-DISPATCH.md#what-explains-the-speedup) | **918 → 1050 tok/s** for the wider decode path. A separate comparison measured **1049 → 1068 tok/s** after reducing activation reads. | Two ABBA series against the preceding fast build. Direct decode after short prompts, excluding prefill and broker queues. |
 
-The eight-session result shows why a single speedup figure is insufficient. Prompt processing can interrupt generation, the active batch shrinks as requests finish, and verification may exceed a specialized kernel’s row limit. The [next phase](ROADMAP.md) measures those costs separately.
+The concurrent workloads have different timing boundaries. Prompt processing can interrupt generation, the active batch shrinks as requests finish, and verification may exceed a specialized kernel’s row limit. The [roadmap](ROADMAP.md) tracks these costs separately.
 
 ## Inspect the evidence
 

@@ -148,7 +148,7 @@
      hcp_ = (float*)dalloc((size_t)DECM * HC * HCD_GPS * HCD_ROWS * 4);  // decode HC down split by groups
      rinv_pf_ = (float*)dalloc((size_t)pfbn_ * HC * 4);
 -    logits_ = (float*)dalloc((size_t)MAXM * (p_.voc1 - p_.voc0) * 4);
-+    const int reuse = p_.ngpu == 1 && !p_.pp() && !kvs_ && env_int("FLASH_MTP_K", 3) == 0 &&
++    const int reuse = sm86_single_gpu(p_) && !kvs_ && env_int("FLASH_MTP_K", 3) == 0 &&
 +                      env_int("FLASH_DFLASH", 1) == 0 && env_int("FLASH_MAX_SEQS", 0) == 1
 +                    ? env_int("FLASH_SM86_REUSE", 0) : 0;
 +    const int idx_rows = sm86_idx_rows(p_, kIdxRows);
@@ -174,7 +174,7 @@
      if (!comm_.p2p && p_.ngpu > 1 && p_.rank == 0)
          fprintf(stderr, "[flash] no peer access: attention exchanges through pinned host memory (slower than P2P)\n");
 -    xrecv_ = (float*)palloc((size_t)XSLOT * p_.ngpu * XROWS * xper(p_) * 4);
-+    const bool local_recv = p_.ngpu == 1 && xper(p_) >= std::max(qper(p_), IDX_TOPB);
++    const bool local_recv = sm86_single_gpu(p_) && xper(p_) >= std::max(qper(p_), IDX_TOPB);
 +    const size_t peer_words = (size_t)XSLOT * p_.ngpu * XROWS * xper(p_);
 +    const bool share_peer = (reuse & 1) && local_recv && peer_words <= (size_t)pfb_.rows * projw_;
 +    xrecv_ = share_peer ? pfb_.proj : (float*)palloc(peer_words * 4);
@@ -206,7 +206,7 @@
 +    iscore_ = share_head ? logits_ : (float*)dalloc(score_bytes);  // ([q4pf-pfm-lend] qsa sub-chunks of kIdxRows rows; [q35-rev-m1] context blocks)
 +    sm86_inline_sel_ = (reuse & 4) && !lend_index && lbc_ > 32768 && lbc_ <= 131072;
 +    isel_ = (int*)dalloc((size_t)(sm86_inline_sel_ ? MAXM : idx_rows) * lbc_ * 4);
-+    if (p_.ngpu == 1 && lend_rows_ && lend_index) {
++    if (sm86_single_gpu(p_) && lend_rows_ && lend_index) {
 +        const int keep = std::max(MAXM, DECM);
 +        for (char* p : {(char*)iscore_, (char*)isel_}) {
 +            size_t offset = (size_t)keep * lbc_ * 4;
@@ -227,7 +227,7 @@
          }
      }
 -    if (mst && p_.last()) {  // MTP block: one QSA layer + MoE + hyper-connections, its own head mixer; embed / lm_head shared
-+    const int plain = p_.ngpu == 1 && env_int("FLASH_MTP_K", 3) == 0 && env_int("FLASH_DFLASH", 1) == 0
++    const int plain = sm86_single_gpu(p_) && env_int("FLASH_MTP_K", 3) == 0 && env_int("FLASH_DFLASH", 1) == 0
 +                    ? env_int("FLASH_SM86_PLAIN", 0) : 0;
 +    if (plain) fprintf(stderr, "[sm86] plain TP1. No draft block%s.\n", plain >= 2 ? " or draft-only head" : "");
 +    if (!plain && mst && p_.last()) {  // MTP block: one QSA layer + MoE + hyper-connections, its own head mixer; embed / lm_head shared
@@ -243,6 +243,29 @@
              std::vector<int> mine;
              for (size_t i = p_.rank; i < draft_ids_.size(); i += p_.ngpu) mine.push_back(draft_ids_[i]);
              const int nd = ((int)mine.size() + 15) / 16 * 16;
+--- src/models/qfn/memory.cuh
++++ src/models/qfn/memory.cuh
+@@ -89,3 +89,20 @@
++static const char* sm86_profile_error(const Plan& p, const std::vector<Layer>& layers) {
++    if (!sm86_single_gpu(p)) return "requires one GPU without PP or TP sharding";
++    if (state16_mode() != 1) return "requires FLASH_STATE16=1";
++    for (const Layer& L : layers) {
++        if (L.wf != 5 || !L.shr || !L.router8.q)
++            return "requires Qwen4 KF4 experts, INT8 router and shared groups";
++        for (const auto* group : L.sh8)
++            if (!group) return "requires all INT8 shared groups";
++        if (L.full ? (!L.qkv.q || !L.o.q) : (!L.dn_in8.q || !L.dn_out8.q))
++            return "requires INT8 attention and GDN projections";
++    }
++    return nullptr;
++}
++
+ void Worker::set_serving() {
++    // qe_create calls this serially after plans and weights are final.
++    arm = {};
++    sm86_blocked = sm86_profile_error(p_, L_);
+     vready_ = true;
+     bool anyres = false;  // ([small-vram] review L8: no resident routed group at all, e.g. an 8 GB card: nothing to move)
 --- src/models/qfn/prefill_batch.cuh
 +++ src/models/qfn/prefill_batch.cuh
 @@ -1291,6 +1291,27 @@
@@ -435,7 +458,7 @@
 -        const int mr = std::min(sub, m - t0);
 +    const int capacity = sel_on_ ? sm86_idx_rows(p_, sub) : sub;
 +    static const bool waves = env_int("FLASH_SM86_WAVES", 0) != 0;
-+    const bool continuous = waves && pf_ && sel_on_ && !kvs_ && p_.ngpu == 1 && sub == kIdxRows;
++    const bool continuous = waves && pf_ && sel_on_ && !kvs_ && sm86_single_gpu(p_) && sub == kIdxRows;
 +    const int prefix = m % sub <= DECM ? m - m % sub : m;
 +    for (int t0 = 0, mr = 0; t0 < m; t0 += mr) {
 +        // Boundaries stay even and aligned to the position table. Keep the
@@ -744,7 +767,7 @@
 -            if (nt == 1) k_moe_dn<1, false, false, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);
 +            if (nt == 1) {
 +                static const int mode = env_int("SM86_DOWN", 0);
-+                const int dn = WF == 5 && p_.ngpu == 1 && !pf_ && &L != &mtp_ ? (measuring ? arm.dn : mode) : 0;
++                const int dn = WF == 5 && sm86_single_gpu(p_) && !pf_ && &L != &mtp_ ? (measuring ? arm.dn : mode) : 0;
 +                if (dn <= 0)
 +                    k_moe_dn<1, false, false, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);
 +                if (dn >= 5) {

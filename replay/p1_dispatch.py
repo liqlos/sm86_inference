@@ -200,19 +200,19 @@ def default_verified_table() -> list[OpCandidate]:
 
 
 def pending_candidates() -> list[OpCandidate]:
-    """Paths compiled into mtp271.patch that have not run on a GPU yet."""
-    compiled = "compiled only, no GPU run"
+    """Keep direct-engine candidates pending until matching server-path validation."""
+    evidence = "Qwen4 KF4 DenseINT8 TP1 direct replay: docs/P1-DISPATCH.md"
     return [
-        OpCandidate(op="gdn_conv", impl="sm86_conv_rows", min_m=2, max_m=16, evidence=compiled),
+        OpCandidate(op="gdn_conv", impl="sm86_conv_rows", min_m=2, max_m=16, evidence=evidence),
         OpCandidate(
-            op="gdn_rec", impl="sm86_rec_rows", min_m=2, max_m=16, require_abn=1, evidence=compiled
+            op="gdn_rec", impl="sm86_rec_rows", min_m=2, max_m=16, require_abn=1, evidence=evidence
         ),
-        OpCandidate(op="qsa_attn", impl="sm86_k_qsa_pipe", min_m=9, max_m=16, evidence=compiled),
+        OpCandidate(op="qsa_attn", impl="sm86_k_qsa_pipe", min_m=9, max_m=16, evidence=evidence),
         OpCandidate(
-            op="moe_gate", impl="sm86_gate_rows", min_m=9, max_m=16, require_shared_expert=True, evidence=compiled
+            op="moe_gate", impl="sm86_gate_rows", min_m=9, max_m=16, require_shared_expert=True, evidence=evidence
         ),
         OpCandidate(
-            op="moe_down", impl="sm86_down_rows", min_m=9, max_m=16, require_shared_expert=True, evidence=compiled
+            op="moe_down", impl="sm86_down_rows", min_m=9, max_m=16, require_shared_expert=True, evidence=evidence
         ),
     ]
 
