@@ -2,12 +2,50 @@
 
 ## Resume here
 
-- **Phase** — Qwen4 review and end-to-end PP, then NemoChonk baseline, main, QEngine 2.7.1.
-- **Current action** — No active jobs or pending test changes. Qwen PP and partial NemoChonk baselines complete. Broker idle, local resolves to Qwen4 QEngine, 6 GB archive verified.
-- **Next action** — Do not repeat eight-session M5 until host stability is understood. Profile M5 fused stages internally. For PP compare exact reply continuations with forks and time archive writes separately.
-- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/{cold,pipe,nemo}* before rerunning. Keep Qwen4 broker at 6 GB.
+- **Phase** — Investigate Qwen4 PP cache and idle gaps, narrow gains and NemoChonk communication, main, QEngine 2.7.1.
+- **Current action** — Stock PP graph trace 7079c606cd22 running. Matched guard c46796a1beda queued using replay/pp_cache.py (0f687246). Pending PP patch and replay.
+- **Next action** — Inspect graph-level capture and control. Verify per-slot delta comparisons against matched return histories.
+- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/{cachepp,pipe,nemo}* before rerunning. Keep Qwen4 broker at 6 GB.
 
 ## Journal
+
+### 2026-12-28 15:42 UTC — 6adc15ef35c5 finished. Raw node-trace stage and gap unions reconcile on all six intervals. Corrected results and local chart to exclude unobserved tail. Replay checks and offline units pass.
+
+### 2026-12-28 15:41 UTC — Guard c57a8eae compiled (65345). Built and ran the 2.7.1 kv_evict, kv_place and qfn_pp_plan units. All binaries passed. The last skipped a source-relative release list check outside the full source tree.
+
+### 2026-12-28 15:40 UTC — Initial source1 probe returned to every original parent with a full prefix, but only 3/8 replies matched an unbranched live continuation. Need matched native return control. No deployment.
+
+### 2026-12-28 15:40 UTC — 96768fe97a3a completed. Optional PP branch worked in initial probe. Compare per-request qe_draft_stats deltas as the server does. Reusing a slot retains cumulative counters. Keep the native request write cap and pressure policy on optional sync.
+
+### 2026-12-28 15:38 UTC — Queued stock PP graph trace. No power or production settings changed.
+
+### 2026-12-28 15:38 UTC — Native QEngine capi_step.inc already allows four steps ahead. Check graph launch CPU overhead before assuming gaps can be reclaimed. Source method comparison: SGLang v0.4 scheduler and PagedAttention.
+
+### 2026-12-28 15:37 UTC — Queued optional same-slot cache probe with two immediate fork series plus a return to original outputs, idle archiving and a live-end control.
+
+### 2026-12-28 15:37 UTC — 84738 succeeded. Roomier stock 16-slot control at 229376 still evicts five parents on the first follow-up. No runtime defaults changed.
+
+### 2026-12-28 15:37 UTC — 64a8fd2335f6 completed with 16 effective slots and 524288 pool. The changed precision makes its timing ineligible. Confirmed native source SHA unchanged by out-of-tree patch.
+
+### 2026-12-28 15:37 UTC — 524288 switches RoPE precision and changed all initial replies, exclude that run from matched claims. Source slot can be kept when an idle parent fits an exact full archive copy without evictions. Reuse native same-slot branch and require a complete parent.
+
+### 2026-12-28 15:35 UTC — Native pipeline clamps 24 requested slots to 16. Use actual counts in evidence and compare a matched 16-slot, 229376-token control.
+
+### 2026-12-28 15:35 UTC — 83479 produced trace with 334.51 ms unobserved tail excluded. Observed drains have 13.0 and 13.2% gap. Cached step gaps overlap host graph launches heavily. Eight-slot idle archive shifts work out of admission. All control replay checks passed.
+
+### 2026-12-28 15:33 UTC — Both use the same fixed-round PP engine and workloads. Extra slots and pool are experimental only. Repeated fork cases isolate run-to-run fluctuation.
+
+### 2026-12-28 15:33 UTC — Native first wave complete, stock archive restores confirmed. Source uses both stages in parallel, with synchronous waits before admission. Try capacity before changing CUDA.
+
+### 2026-12-28 15:32 UTC — Resubmitted corrected runner after offline fixture check. Search primary sources on async scheduling and shared KV pages, test against the observed idle windows.
+
+### 2026-12-28 15:32 UTC — 5f1e4586f0bd failed sorting the affinity after slicing the row. Corrected sort by token vector and verified all sixteen extensions are exactly 29 tokens.
+
+### 2026-12-28 15:31 UTC — Submitted native fixed-round control on 8 slots, 229376 pool, K1, 6 GB, direct with or without idle saves. Compare forks separately from continuations using actual generated IDs plus the same 29-token suffix.
+
+### 2026-12-28 15:31 UTC — Worker analysis found last 334.5 ms of wave 2 unobserved despite NVTX calls. FLASH_START_SLOW_MS breaks out pool, restore, live-end saves. Built-in archive_more can prepay work in idle chunks.
+
+### 2026-12-28 15:29 UTC — Source map: native qfn cache and server code, stock Nsight SQLite and matched IDs for PP, recorded TP1 arms, M5 split code and traffic. Search primary scheduling papers for overlap techniques only after localizing gaps. Require wall time and output evidence.
 
 ### 2026-12-28 15:20 UTC — 2006382e328b succeeded. Nsight Systems confirms 5040 and 4560 custom gate and down calls and 240 native MTP pairs. All checks passed. Keep the unpromoted generator and runners under ignored build/ppmoe on both hosts for replication. No experimental PP or M5 settings deployed. 18 tests and Ruff passed.
 

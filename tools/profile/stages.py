@@ -17,12 +17,59 @@ def coverage(intervals):
     return total
 
 
-def report(db, ranges):
-    writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(
-        "phase span_ms gpu0_ms gpu1_ms both_ms neither_ms copy_only_ms device operation calls sum_ms bytes".split()
+def gaps(intervals, start, end):
+    for a, b in sorted(intervals):
+        if a > start:
+            yield start, a
+        start = max(start, b)
+    if start < end:
+        yield start, end
+
+
+def gap_report(db, phase, start, end, idle, events, writer):
+    # A runtime call can overlap GPU work or another CPU thread. Count the
+    # intersection with the device gaps only, once per kind of API.
+    def overlap(spans):
+        return coverage(spans) + coverage(idle) - coverage(spans + idle)
+
+    steps = [(a, b) for label, a, b in events if label.startswith("step_batch-")]
+    begins = [(a, b) for label, a, b in events if label == "start_begin"]
+    runtime = list(
+        db.execute(
+            """SELECT s.value, r.start, r.end FROM CUPTI_ACTIVITY_KIND_RUNTIME r
+           JOIN StringIds s ON s.id=r.nameId
+           WHERE r.start < ? AND r.end > ? AND
+           (s.value LIKE 'cudaGraphLaunch%' OR s.value LIKE 'cudaMemcpyAsync%')""",
+            (end, start),
+        )
     )
+    durations = [
+        end - start,
+        coverage(idle),
+        overlap(steps),
+        overlap(begins),
+        coverage([(a, b) for a, b in idle if b - a >= 100000]),
+    ]
+    for prefix in ("cudaGraphLaunch", "cudaMemcpyAsync"):
+        durations.append(
+            overlap([(a, b) for name, a, b in runtime if name.startswith(prefix)])
+        )
+    writer.writerow([phase, *[round(t / 1e6, 4) for t in durations]])
+
+
+def report(db, ranges, events, show_gaps):
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    if show_gaps:
+        writer.writerow(
+            "phase span_ms neither_ms in_step_ms in_start_ms gaps_ge_100us_ms graph_launch_ms memcpy_async_ms".split()
+        )
+    else:
+        writer.writerow(
+            "phase span_ms gpu0_ms gpu1_ms both_ms neither_ms copy_only_ms device operation calls sum_ms bytes".split()
+        )
     for phase, start, end in ranges:
+        if show_gaps and not phase.startswith("wave-"):
+            continue
         intervals = [[], []]
         kernels = []
         costs, sizes, counts = Counter(), Counter(), Counter()
@@ -43,6 +90,10 @@ def report(db, ranges):
                     kernels.append((lo, hi))
                 else:
                     sizes[dev, op] += size
+        if show_gaps:
+            idle = list(gaps(intervals[0] + intervals[1], start, end))
+            gap_report(db, phase, start, end, idle, events, writer)
+            continue
         union = coverage(intervals[0] + intervals[1])
         g0, g1 = map(coverage, intervals)
         span = end - start
@@ -65,6 +116,16 @@ def report(db, ranges):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trace", type=Path)
+    parser.add_argument(
+        "--gaps",
+        action="store_true",
+        help="Report intersections of two-GPU gaps and PP host ranges",
+    )
+    parser.add_argument(
+        "--clip-tail",
+        action="store_true",
+        help="End the final PP wave at the last recorded kernel or copy for an incomplete CUDA capture",
+    )
     args = parser.parse_args()
     db = sqlite3.connect(args.trace.resolve().as_uri() + "?mode=ro", uri=True)
     events = list(
@@ -89,7 +150,15 @@ def main():
             )
     if not ranges:
         raise ValueError("Missing workload NVTX ranges")
-    report(db, ranges)
+    if args.clip_tail:
+        cutoff = db.execute("""SELECT max(t) FROM (
+            SELECT max(end) AS t FROM CUPTI_ACTIVITY_KIND_KERNEL
+            UNION ALL SELECT max(end) FROM CUPTI_ACTIVITY_KIND_MEMCPY)""").fetchone()[0]
+        label, start, end = ranges[-1]
+        if not label.endswith("-drain") or cutoff <= start:
+            raise ValueError("Expected capture to end in the last PP drain")
+        ranges[-1] = label, start, min(end, cutoff)
+    report(db, ranges, events, args.gaps)
 
 
 if __name__ == "__main__":
