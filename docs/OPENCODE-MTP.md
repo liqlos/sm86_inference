@@ -93,7 +93,7 @@ On fast, K=1 gave the best aggregate results tested. With two requests, the diff
 
 **Confirmed in code**
 
-In QEngine 2.7.1 src/models/qfn/step_rows.cuh, segment rows are summed before batch_body and trunk_b. In the measured build, [our patch](../engine/patches/2.7.1/mtp271.patch) enabled the specialized trunk_b branch only for m ≤ 8. A later revision [extends it](P1-DISPATCH.md#dependent-rows-and-916-rows-pending-gpu-checks) and has not been measured. Four full K=1 segments give 8 rows, while K=2 gives 12. Eight full segments give 8/16/24 rows for K=0/1/2. At 24 rows the attention path also changes (>16). Multiple rows per segment disable the recurrent block optimization.
+In QEngine 2.7.1 src/models/qfn/step_rows.cuh, segment rows are summed before batch_body and trunk_b. In the measured build, [our patch](../engine/patches/2.7.1/mtp271.patch) enabled the specialized trunk_b branch only for m ≤ 8. A later revision [extends it](P1-DISPATCH.md#dependent-rows-and-916-rows) with separate direct-engine measurements. Four full K=1 segments give 8 rows, while K=2 gives 12. Eight full segments give 8/16/24 rows for K=0/1/2. At 24 rows the attention path also changes (>16). Multiple rows per segment disable the recurrent block optimization.
 
 **Measured**
 

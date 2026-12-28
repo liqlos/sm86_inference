@@ -1,8 +1,8 @@
-# P1 runtime shape-dispatch specification (draft, no kernel changes)
+# P1 runtime kernel selection
 
-This note prepares the software contract for [P1](ROADMAP.md#p1-runtime-kernel-selection) while GPUs are busy. The table below lists verified paths only. [Pending paths](#dependent-rows-and-916-rows-pending-gpu-checks) are compiled into the MTP build but not verified.
+The table describes the previous fast build. The [current MTP patch](#dependent-rows-and-916-rows) extends its coverage. The offline Python dispatch table is a proposal and does not control QEngine.
 
-## Existing QEngine 2.7.1 constraints verified in source
+## Previous fast build on QEngine 2.7.1
 
 From `build/271/src/models/qfn/step_rows.cuh`, [qfn271.patch](../engine/patches/2.7.1/qfn271.patch), and [mtp271.patch](../engine/patches/2.7.1/mtp271.patch):
 
@@ -38,9 +38,9 @@ python3 -m unittest discover -s tests -v
 2. Concurrent 4–8 sessions: rank `m = 12, 16, 24` and partial batches by total time spent at each `(nseg, m)` shape in P0.
 3. Promote a shape entry from `verified=False` to `verified=True` only with ABBA timing gain exceeding repeat variation and full equivalence checks under the matching server path.
 
-## Dependent rows and 9–16 rows (pending GPU checks)
+## Dependent rows and 9–16 rows
 
-[mtp271.patch](../engine/patches/2.7.1/mtp271.patch) now keeps specialized kernels active for draft rows. Nothing in this section has run on a GPU.
+[mtp271.patch](../engine/patches/2.7.1/mtp271.patch) now keeps specialized kernels active for draft rows.
 
 | Shape | Specialized | Stock |
 |---|---|---|
@@ -65,9 +65,8 @@ Register counts are from ptxas. They are not a speed measurement. The down chang
 
 The packed-input dense, router and HC kernels hold eight rows and stay stock. Above 16 rows the router and GDN gate projections change their summation order, so 16 is the upper bound. The existing graph key covers the selection: the profile is a function of `arm.id` and `m`, and `m` follows from `nseg` and `k` or is stored for ragged shapes.
 
-### Checks to run when a card is free
+### GPU checks
 
-1. `./bench/bench_gdn_rows.sh`, then queue `build/gdn_rows/gdn_rows_bench`. It compares every output, state and history word with both stock recurrence paths for 15 shapes over 24 steps, including partial acceptance. Pass means `different_words=0` on each line.
-2. `./bench/bench_moe_rows.sh`, then queue `build/moe_rows/moe_rows_bench`. It compares every activation and output word with `k_moe_gu_g` and `k_moe_dn_g` for 9–16 rows, three routing densities and both summation modes, then times both sides. Pass means `different_words=0` and nonzero outputs on each line.
-3. Replay K=1 and K=2 with 1, 4 and 8 sessions against the stock library through the same `step_batch` path. Token IDs, accepted drafts and cache boundaries must match.
-4. Only then compare speed: K=1 at 1, 4 and 8 sessions, two repeats.
+On the RTX 3090 (GPU 0), [GDN](../results/microbench/gdn-rows-gpu0.txt) matched both reference paths across 15 shapes and 24 steps per shape, including state, history and partial acceptance. [MoE](../results/microbench/moe-rows-gpu0.csv) matched activations and outputs in 48 nonzero cases. The gate alone slowed down with a pool of 10 experts. Both suites use synthetic inputs.
+
+The optional [telemetry patch](../engine/patches/2.7.1/telemetry271.patch) reports shape eligibility only. Code 3 denotes 9–16 rows. Check the actual kernel names in Nsight Systems to verify dispatch.

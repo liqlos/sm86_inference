@@ -2,12 +2,22 @@
 
 ## Resume here
 
-- **Phase** — P1 assessment on main, c0f342b. Verify new low-level kernels without changing the broker.
-- **Current action** — Assessment complete. GPU 0 job 411e15a5ae5d succeeded, 15 GDN and 48 MoE cases bitwise equal, 18/18 offline tests passed. No jobs or holds remain.
-- **Next action** — Replay native versus candidate step_batch K=1/2 at 1/4/8 sessions, then compare previous fast versus candidate K=1 ABBA. Do not infer dispatch above 8 from the old telemetry flag.
-- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows, logs in build/*-check.log. Broker unchanged. No pending changes after this checkpoint.
+- **Phase** — P1 real-model MTP validation and profiling on main (kernels c0f342b).
+- **Current action** — GPU 1 d31d468fb33c ABBA running. K1/2 direct checks passed for 26/26 requests.
+- **Next action** — Profile N8 K1 with 775cb69bda61 (build/p1trace-1-all.sqlite), then cold prefill. Uncommitted docs, telemetry, runner, log.
+- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows, inspect queue status and build/p1*.log and build/p1*.jsonl before retrying. Broker unchanged.
 
 ## Journal
+
+### 2026-12-28 13:24 UTC — Both draft depths matched 13,312 generated tokens by request hash, cache lengths (all zero), draft counters and step aggregates. At K2 N8 full batches took 19.38 vs 19.43 ms; 24 rows stay stock. K1 N8 throughput +14.7% vs native, single check.
+
+### 2026-12-28 13:22 UTC — Corrected context confirmed (448 periods). K1 test rates 313/793/1047 decode tok/s. Expert stats reset at each start, sum successive deltas within each process to recover decode misses. Compiled isolated telemetry via a copy after patch -o failed across filesystems. Export verified.
+
+### 2026-12-28 13:20 UTC — Corrected wide shape flag (3 for 9–16, shape only). 18/18 tests passed. Keep timing binaries unchanged.
+
+### 2026-12-28 13:20 UTC — Job 9bd9aae4a131 cancelled and container stopped. Matched 275 steps at K1 N1 but context 1536 and all experts resident. Exclude this smoke run. Pass fixture pool through max_t (FLASH_KV_POOL_TOKENS unused in 2.7.1).
+
+### 2026-12-28 13:17 UTC — Preparing real-model replay. Native f1f1aded and previous fast 66fb84cb match broker image. Use its Python environment because host lacks tokenizers.
 
 ### 2026-12-28 12:46 UTC — GPU 0 isolated checks passed (411e15a5ae5d)
 
@@ -17,7 +27,7 @@ Home Lab RTX 3090, c0f342b sources matched, candidate library bfc6972730e1… id
 
 ### 2026-12-28 03:20 UTC — Expert kernels for 9–16 rows, compiled only
 
-Added [moe_rows.cuh](kernels/moe/moe_rows.cuh): `sm86_shared_gate_rows`, `sm86_gate_rows` and `sm86_down_rows`. They read the engine's own grouped job lists and write the same buffers. [mtp271.patch](engine/patches/2.7.1/mtp271.patch) selects them at 9–16 rows for KF4 experts with INT8 shared groups on one GPU. Conditions and register counts are in [P1-DISPATCH](docs/P1-DISPATCH.md#dependent-rows-and-916-rows-pending-gpu-checks).
+Added [moe_rows.cuh](kernels/moe/moe_rows.cuh): `sm86_shared_gate_rows`, `sm86_gate_rows` and `sm86_down_rows`. They read the engine's own grouped job lists and write the same buffers. [mtp271.patch](engine/patches/2.7.1/mtp271.patch) selects them at 9–16 rows for KF4 experts with INT8 shared groups on one GPU. Conditions and register counts are in [P1-DISPATCH](docs/P1-DISPATCH.md#dependent-rows-and-916-rows).
 
 Finding: stock `k_moe_gu_g` always holds four row tiles and takes 157 registers, so three blocks fit per SM. Two tiles are enough for 16 rows, and the new kernel takes 80, or six blocks. Stock down already has a one-job lookahead, so a gain there is less certain.
 

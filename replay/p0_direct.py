@@ -620,7 +620,6 @@ def main() -> None:
 
     model_dir = Path(os.environ["MODEL"])
     kv = manifest["kv_settings"]
-    os.environ.setdefault("FLASH_KV_POOL_TOKENS", str(kv["pool_tokens"]))
     os.environ.setdefault("FLASH_MAX_SEQS", str(kv["max_seqs"]))
     os.environ.setdefault("FLASH_KV_ARCHIVE_GB", str(kv["archive_gb"]))
     os.environ.setdefault("FLASH_GRAPH_MB", str(kv["graph_mb"]))
@@ -639,10 +638,8 @@ def main() -> None:
     }
 
     stops = read_stops(model_dir)
-    max_t = max(
-        r["kv_reserved_tokens"]
-        for r in manifest["scenarios"][args.scenario][args.tier][str(args.n)]["requests"]
-    )
+    # QEngine 2.7.1 sizes the shared KV pool from max_t, even for short prompts.
+    max_t = kv["pool_tokens"]
     engine = Engine(str(model_dir), devices=os.environ.get("DEVICES", "0"), max_t=max_t)
     try:
         if args.arm == "fast_step_batch":

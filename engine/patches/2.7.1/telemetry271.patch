@@ -5,7 +5,7 @@
  constexpr int kBatchWideDefault = 0;
  #endif
 +// Host-only snapshot of the most recent qe_step_batch launch (zero CUDA/graph overhead):
-+// {active_segments, total_rows, kb, launch_groups, fast_eligible (1: m<=8 & m==nsg, 2: m<=8 & m>nsg, 0: m>8), launch_seq}
++// {active_segments, total_rows, kb, launch_groups, fast_eligible (shape only: 1 independent <=8, 2 dependent <=8, 3 wide 9-16, 0 other), launch_seq}
 +static long long g_last_batch[6] = {};
 +
 +int qe_debug_last_batch(void*, long long* out) {
@@ -26,7 +26,7 @@
 +            g_last_batch[1] = m_rows;
 +            g_last_batch[2] = kb;
 +            g_last_batch[3] = 1;
-+            g_last_batch[4] = m_rows <= 8 ? (nr == m_rows ? 1 : 2) : 0;
++            g_last_batch[4] = m_rows <= 8 ? (nr == m_rows ? 1 : 2) : (m_rows <= 16 ? 3 : 0);
 +            g_last_batch[5]++;
 +        }
          if (!bapply(e, slots, lims.data(), idx.data(), nr, o, c, out, cnt)) bahead(e, slots, n, kb, out, cnt);
@@ -42,7 +42,7 @@
 +            g_last_batch[1] = m_rows;
 +            g_last_batch[2] = kb;
 +            g_last_batch[3] = ng2;
-+            g_last_batch[4] = m_rows <= 8 ? (nr == m_rows ? 1 : 2) : 0;
++            g_last_batch[4] = m_rows <= 8 ? (nr == m_rows ? 1 : 2) : (m_rows <= 16 ? 3 : 0);
 +            g_last_batch[5]++;
 +        }
          cut |= bapply(e, grun, glim, idx.data() + j0, nr, o, c, out, cnt);
