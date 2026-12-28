@@ -105,6 +105,32 @@ Switching kernels may reduce gains as batches grow. Measurements do not separate
 
 The [memory log](../results/opencode/parallel-memory.txt) contains fast2 loading excerpts and cache statistics for K=1/2. Of 40,960 groups, native placed 3876–3877 in RAM (1.57 GB) and fast placed 2803–2804 (1.14 GB). This is the initial budget. Free slots temporarily lend memory to the cache. In native1 and native2 with eight requests, the engine marked intervals as miss-bound, with readings up to 9.9% and 10.8% respectively during mode changes. No such messages were recorded in fast1/fast2, though misses occurred. Fast2 also shows 20.8 GB of n-gram and 1.02 GB of BF16 for top-16 recalculation pinned in RAM. The archive of inactive contexts also uses RAM. Container memory.swap.current snapshots during K=1/2 tests were 0, although the host used about 12 GiB of swap and vmstat recorded reads. This does not rule out effects from competing processes.
 
+### What the saved runs say about step time
+
+[step_fit.py](../opencode/step_fit.py) uses the step counts in the server logs to separate decode steps from time shared with another request's prefill. It fits one linear step time per build and one progress share during prefill. This is a model of single runs with 2–5% error, not a per-step measurement.
+
+| Build | K | Step, 1 session | 4 sessions | 8 sessions |
+|---|---:|---:|---:|---:|
+| native | 0 | 6.5 ms | 9.3 ms | 13.1 ms |
+| fast | 0 | 5.5 ms | 7.8 ms | 10.8 ms |
+| native | 1 | 7.1 ms | 11.7 ms | 17.9 ms |
+| fast | 1 | 5.6 ms | 10.4 ms | 16.8 ms |
+
+With eight cold requests on fast K=1, 16.3 of 27.9 s of generation overlapped a prefill. Decode advanced at about 30% of its normal rate during that time. This applies to simultaneous cold prompts, not to continued dialogues with a cached prefix.
+
+### History lookup is disabled
+
+The engine can copy drafts from earlier text in the same conversation. Both this test profile and the live one set `FLASH_LOOKUP=0` and `FLASH_BATCH_LOOKUP=0`, while the engine enables both by default. The engine source (`kv_seq.cu`) reports 507.8 → 660.6 tokens/s for four edit-shaped 64K dialogues, 563.7 → 606.7 for agent work and 480.0 → 472.6 for explanations.
+
+[lookup_potential.py](../replay/lookup_potential.py) replays the assistant text of four recorded coding dialogues for one session. [Estimates](../results/workloads/lookup-potential.csv) against K=1 at 82% acceptance:
+
+| Drafts per match | Rows | Visible text | With hidden reasoning |
+|---:|---:|---:|---:|
+| 8 (engine default) | 9 | 1.11–1.31× | 1.05–1.14× |
+| 7 | 8 | 1.16–1.53× | 1.08–1.22× |
+
+Nine rows leave the specialized path, so seven drafts are better here. The recorded text came from other models, with private strings filtered. Hidden reasoning was not recorded and is assumed to gain nothing. Step costs come from earlier runs. Nothing was measured on a GPU. `switch_ab.sh fast 1 8 1` enables lookup with seven drafts for an A/B run.
+
 ### Where did 500–600 tokens/s go?
 
 [Early 558](../results/workloads/workload-mix18.jsonl) and [later 586–589](../results/workloads/workload-mix32.jsonl) measured direct step_batch without MTP after all prefill, with six requests. The [9d87a9eab5db control](../results/opencode/parallel-mix.txt) on GPU 1 repeats the mix through workload.py on 2.7.1, mtp271.so, the same AB_ARM set, eight available slots and K=0. Two separate runs set FLASH_KV_POOL_TOKENS and the Engine max_t argument to the specified pool instead of max(rows). Lengths were almost the same, 81,926 instead of 81,925, with 4224 output tokens. Old and new token equality was not checked.

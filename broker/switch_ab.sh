@@ -4,6 +4,10 @@ cd "$(dirname "$0")/.."
 [[ $1 =~ ^(native|fast|batch)$ && $2 =~ ^(0|1|2)$ ]] || exit 2
 slots=${3:-2}
 [[ $slots =~ ^(2|8)$ ]] || exit 2
+lookup=${4:-0}
+[[ $lookup =~ ^(0|1)$ ]] || exit 2
+name="Qwen4 3090 $1 K$2"
+if [[ $lookup == 1 ]]; then name+=" lookup"; fi
 profile=../../../broker-local/models/qwen4-35b-a3b-qengine.toml
 model=/app/models/bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207
 lib=/lab/libqflash_q35.so
@@ -23,7 +27,7 @@ resident_only = false
 kv_pool_reserve_fraction = 0.0
 vram_claim_bytes = 23300000000
 served_model_id = "qwen4-35b-a3b-qengine"
-display_name = "Qwen4 3090 $1 K$2"
+display_name = "$name"
 min_available_ram_gb = 40
 command = ["--model", "$model", "--served-name", "qwen4-35b-a3b-qengine", "--engine-lib", "$lib", "--max-ctx", "224K", "--mtp-k", "$2"]
 image = "qengine:sm86-271-batch"
@@ -39,8 +43,10 @@ FLASH_PAR = "tp"
 FLASH_MAX_SEQS = "$slots"
 FLASH_DFLASH = "0"
 FLASH_MTP_K = "$2"
-FLASH_LOOKUP = "0"
-FLASH_BATCH_LOOKUP = "0"
+FLASH_LOOKUP = "$lookup"
+FLASH_BATCH_LOOKUP = "$lookup"
+FLASH_BLK_LMAX = "7"
+FLASH_BLK_Q = "7"
 FLASH_BATCH_K1_N = "0"
 FLASH_KV_ARCHIVE_GB = "2"
 FLASH_KV_POOL_TOKENS = "245760"

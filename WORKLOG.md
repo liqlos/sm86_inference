@@ -4,12 +4,25 @@
 
 - **Phase** — P1, extending single-GPU fast decode paths to MTP rows on `main`.
 - **Goal** — keep the specialized kernels active for dependent draft rows (`m > nseg`) and for 9–16 rows, with bit-identical outputs and a K=1 comparison at 1, 4 and 8 sessions.
-- **Last verified** — CPU only: `mtp271` builds, 16/16 offline tests pass, 1,798 of 1,800 earlier kernels are byte-identical. The new kernels have never run on a GPU, so bit-exactness and speed are unproven.
+- **Last verified** — CPU only: `mtp271` builds, 18/18 offline tests pass, 1,798 of 1,800 earlier kernels are byte-identical. The new kernels have never run on a GPU, so bit-exactness and speed are unproven.
 - **Current action** — waiting for GPU access (owner, 2026-12-28: no cards for now). Nothing is queued.
-- **Next action** — when the owner frees a card: queue `build/gdn_rows/gdn_rows_bench` from the build directory, require `different_words=0`, then replay K=1/K=2 token checks, then the 1/4/8-session K=1 comparison. Steps are in [P1-DISPATCH](docs/P1-DISPATCH.md#checks-to-run-when-a-card-is-free).
+- **Next action** — when the owner frees a card: queue `build/gdn_rows/gdn_rows_bench` from the build directory, require `different_words=0`, then replay K=1/K=2 token checks, then the 1/4/8-session K=1 comparison. Lookup drafting is the largest untested gain found: compare `switch_ab.sh fast 1 8 0` and `1` (it restarts the broker, so ask first). Steps are in [P1-DISPATCH](docs/P1-DISPATCH.md#checks-to-run-when-a-card-is-free).
 - **Recovery** — no project job is running. Build directory on Home Lab: `~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows` (disposable, see its `NOTE.md`). Live broker profile and images are unchanged.
 
 ## Journal
+
+### 2026-12-28 02:52 UTC — Review of the MTP rows and search of saved traces
+
+Re-read the new kernels and patch against `k_dn_conv_b`, `k_dn_qk`, `k_dn_rec_bq` and `trunk_b`. No defect found. The GPU check is still required.
+
+Main finding: history lookup is off in the test and live profiles, although the engine enables it by default. Offline replay of recorded assistant text estimates 1.16–1.53× on visible text and 1.08–1.22× including reasoning, for one session with seven drafts. The first version of this estimate gave about 2× because recorded turns also contain tool output. The script now strips it and fails if a turn does not start with its input. Evidence and limits are in [OPENCODE-MTP](docs/OPENCODE-MTP.md#history-lookup-is-disabled). `switch_ab.sh` takes a fourth argument to enable lookup.
+
+Rejected from traces and source, without a GPU run:
+- Two fast 8-row passes for 16 rows: the stock dense kernels already read weights once for 9–16 rows.
+- Deduplicating experts between rows: the job list already holds each selected group once.
+- Gaps between steps: [54r](results/memory/host54r.csv) shows 0.072 ms of waiting per step without a profiler. The larger gaps are profiler overhead.
+
+Smaller leads: the MTP layer always runs stock kernels, and its draft head computes every verification row although one per session is used. At six rows the [stock counters](results/ncu/ncu-reference-b6.csv) give 4.95 GB read per step, or 5.3 ms at the nominal 936 GB/s, against 8.1 ms measured on fast.
 
 ### 2026-12-28 02:30 UTC — Dependent-row GDN and 9–16-row profile, compiled only
 
