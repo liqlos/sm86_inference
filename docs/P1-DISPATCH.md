@@ -46,17 +46,28 @@ python3 -m unittest discover -s tests -v
 |---|---|---|
 | `m <= 8`, `m == nseg` | full profile, unchanged | — |
 | `m <= 8`, `m > nseg` | full profile, GDN through [`sm86_conv_rows` and `sm86_rec_rows`](../kernels/state/rec_rows.cuh) | — |
-| `9 <= m <= 16` | GDN, attention, index selection, index preparation by head, attention merge | dense projections, router, experts, HC, index scores |
+| `9 <= m <= 16` | GDN, attention, index selection, index preparation by head, attention merge, experts through [`moe_rows.cuh`](../kernels/moe/moe_rows.cuh) | dense projections, router, HC, index scores |
 | `m > 16` | — | everything |
 
 Each new GDN block owns one segment and walks its rows in order, as the stock segmented kernels do. History, delayed rows and state are read once, then carried in registers. Prefix commits of zero, one or several accepted rows follow the stock order.
 
 From 11 rows the engine limits key splits by list length (`qd_mint`, at least 16 tiles per split). `sm86_k_qsa_pipe<0, 16>` repeats that rule, so partial sums stay in the same groups. A non-default `FLASH_ATTN_DMIN` or `FLASH_ATTN_CHUNK=1` fails the existing check instead of changing arithmetic.
 
-Above 8 rows the engine uses grouped expert kernels, and the packed-input kernels hold eight rows. Those stay stock. Above 16 rows the router and GDN gate projections change their summation order, so 16 is the upper bound. The existing graph key covers the selection: the profile is a function of `arm.id` and `m`, and `m` follows from `nseg` and `k` or is stored for ragged shapes.
+Above 8 rows the engine builds one job per selected expert group, with the list of rows that picked it. `sm86_gate_rows` and `sm86_down_rows` read the same lists and write the same buffers. They replace stock only for KF4 experts with all four INT8 shared groups on one GPU and floating-point sums. Every other case, and the MTP layer, keeps stock.
+
+| Kernel | Stock registers | New registers | Change |
+|---|---:|---:|---|
+| gate/up | 157 | 80 | two row tiles instead of four, so the register file fits six blocks per SM instead of three |
+| shared gate/up | inside gate/up | 55 | separate kernel, runs beside the router |
+| down | 99 | 125 | two jobs loaded ahead instead of one, routed and shared experts in separate loops, still two blocks per SM |
+
+Register counts are from ptxas. They are not a speed measurement. The down change is the less certain of the two.
+
+The packed-input dense, router and HC kernels hold eight rows and stay stock. Above 16 rows the router and GDN gate projections change their summation order, so 16 is the upper bound. The existing graph key covers the selection: the profile is a function of `arm.id` and `m`, and `m` follows from `nseg` and `k` or is stored for ragged shapes.
 
 ### Checks to run when a card is free
 
 1. `./bench/bench_gdn_rows.sh`, then queue `build/gdn_rows/gdn_rows_bench`. It compares every output, state and history word with both stock recurrence paths for 15 shapes over 24 steps, including partial acceptance. Pass means `different_words=0` on each line.
-2. Replay K=1 and K=2 with 1, 4 and 8 sessions against the stock library through the same `step_batch` path. Token IDs, accepted drafts and cache boundaries must match.
-3. Only then compare speed: K=1 at 1, 4 and 8 sessions, two repeats.
+2. `./bench/bench_moe_rows.sh`, then queue `build/moe_rows/moe_rows_bench`. It compares every activation and output word with `k_moe_gu_g` and `k_moe_dn_g` for 9–16 rows, three routing densities and both summation modes, then times both sides. Pass means `different_words=0` and nonzero outputs on each line.
+3. Replay K=1 and K=2 with 1, 4 and 8 sessions against the stock library through the same `step_batch` path. Token IDs, accepted drafts and cache boundaries must match.
+4. Only then compare speed: K=1 at 1, 4 and 8 sessions, two repeats.

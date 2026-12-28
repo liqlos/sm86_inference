@@ -208,6 +208,12 @@ def pending_candidates() -> list[OpCandidate]:
             op="gdn_rec", impl="sm86_rec_rows", min_m=2, max_m=16, require_abn=1, evidence=compiled
         ),
         OpCandidate(op="qsa_attn", impl="sm86_k_qsa_pipe", min_m=9, max_m=16, evidence=compiled),
+        OpCandidate(
+            op="moe_gate", impl="sm86_gate_rows", min_m=9, max_m=16, require_shared_expert=True, evidence=compiled
+        ),
+        OpCandidate(
+            op="moe_down", impl="sm86_down_rows", min_m=9, max_m=16, require_shared_expert=True, evidence=compiled
+        ),
     ]
 
 

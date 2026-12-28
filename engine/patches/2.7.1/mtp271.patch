@@ -1,6 +1,6 @@
 --- src/models/qfn/step_rows.cuh
 +++ src/models/qfn/step_rows.cuh
-@@ -584,8 +584,17 @@
+@@ -584,8 +584,18 @@
  #include "qsa_pipe.cuh"
  #include "qsa_cohort.cuh"
  #include "rec_conv.cuh"
@@ -8,7 +8,8 @@
  #include "qsa_index.cuh"
  #include "gdn_next.cuh"
 +static Arm sm86_wide(Arm a) {
-+    a.dense_in = a.dense_out = a.hd = a.hu = a.mid = a.route = a.gu = a.dn = a.pf = a.sh = a.layout = a.scr = a.ab = a.ce = 0;
++    a.dense_in = a.dense_out = a.hd = a.hu = a.mid = a.route = a.pf = a.sh = a.layout = a.scr = a.ab = a.ce = 0;
++    a.gu = a.dn = a.gu && a.dn ? Sm86RowExperts : 0;
 +    a.side &= 4;
 +    a.ix &= 1;
 +    if (a.rec != 8) a.rec = 0;
@@ -18,16 +19,15 @@
  void Worker::gdn_b(Layer& L, int li, int m, const int* srow, int nsg) {
      const int vl = p_.v1 - p_.v0, kl = p_.k1 - p_.k0;
      const int ch = 2 * kl * DK + vl * DV, ld = ch + vl * DV;
-@@ -645,11 +654,15 @@
+@@ -645,11 +655,15 @@
          if (split == 8) z_tail();
      }
      float* cv = qbuf_;
 -    const int rec = measuring ? arm.rec : 0;
--    if (rec >= 6) {
--        CHECK(ch == 8192 && ld == 12288 && vl == 32 && kl == 16 && m == nsg, "sm86 GDN convolution");
 +    const bool dependent = m != nsg;
 +    const int rec = measuring && (!dependent || (arm.rec == 8 && !ce)) ? arm.rec : 0;
-+    if (rec >= 6) {
+     if (rec >= 6) {
+-        CHECK(ch == 8192 && ld == 12288 && vl == 32 && kl == 16 && m == nsg, "sm86 GDN convolution");
 +        CHECK(ch == 8192 && ld == 12288 && vl == 32 && kl == 16, "sm86 GDN convolution");
          if (!split && parallel && rec >= 7) CUDA_CHECK(cudaStreamWaitEvent(st_, pfe1_, 0));
 -        if (ce == 4) convolve.template operator()<0,32>(33,st_);
@@ -38,7 +38,7 @@
          else if (ce == 5) {
              convolve.template operator()<0,0>(32,st_);
              convolve.template operator()<0,64>(1,st_);
-@@ -666,8 +679,12 @@
+@@ -666,8 +680,12 @@
      observe("ab", proj2_, m * dn_ab_ld(vl), st_);
      observe("cv", cv, m * ch, st_);
      float* o = gates_;
@@ -53,7 +53,7 @@
          if (rec == 11) {
              CHECK(!split && L.dn_out8.q && arm.dense_out >= 18, "sm86 fused GDN needs Z ready");
              sm86_gdn_next(m, cv, dnqk_, dngb_, tab(TB_S, li), tab(TB_RP, li), rslot_, bpn_, stepcs_, o,
-@@ -832,12 +849,12 @@
+@@ -832,12 +850,12 @@
      const bool cohort = measuring && arm.att == 5 && (arm.side & 4) && m == 1 && dec_split_ == 8 &&
                          p_.ngpu == 1 && p_.own0 == 0 && p_.own == p_.period && !kvmap(L).pt;
      if (measuring && arm.att >= 2) {
@@ -68,7 +68,7 @@
          } else
          sm86_qsa_fast(arm.att, qbuf_, kb.kc, kb.vc, kb.ks, kb.vs, posd_, d, p_, xq, isel_, insel_, lbmax, rp, rb,
                        false, kvmap(L), nullptr, 0, m, dec_split_, st_);
-@@ -904,12 +921,14 @@
+@@ -904,12 +922,14 @@
  void Worker::trunk_b(int m, const int* toks, int nseg, const int* srow) {
      float* input_r = R_;
      residual_ready = false;
@@ -86,7 +86,7 @@
      }
      const int rps = bsrow_h_[1];  // (bdump: segment 0's rows)
      ll_idx_ = 0;
-@@ -971,6 +990,7 @@
+@@ -971,6 +991,7 @@
          std::swap(other_r, R_);
      }
      measuring = false;
@@ -94,3 +94,58 @@
      mrows_ = bmask_ ? bseg_d_ + kBsegMr : nullptr;  // [q4-grammar-batch] constrained segments' mask rows
      if (bsamp_) head_sample_b(m, otok_, nullptr, bvt_ + 1);  // ([pen-par] rows in parallel: row j + 1's input = the draft row j verifies)
      else {
+--- src/models/qfn/step_layer.cuh
++++ src/models/qfn/step_layer.cuh
+@@ -110,6 +110,7 @@
+ 
+ #include "route_fast.cuh"
+ #include "route_sm.cuh"
++#include "moe_rows.cuh"
+ void Worker::hc_read(const HcW& w, int m, bool inject) {
+     const bool hcs = w.uq && m <= DECM;  // split decode HC down: the pending residual update is fused in
+     SteerArg sfa;  // a pending layer-output steering fused into the mid kernel, else applied separately first
+@@ -1866,6 +1867,8 @@
+     // grouped MoE: from FLASH_MOE_G rows (default 9; 0 off) each job computes only the rows that picked its expert
+     static const int gmin = env_int("FLASH_MOE_G", 9);
+     const bool grouped = gmin > 0 && m >= gmin && m > 1 && !(L.router8.q && m <= 8 && (rv == 0 || rv == 5)) && rv != 2;
++    const bool row_experts = measuring && arm.gu == Sm86RowExperts && grouped && m <= Sm86MoeRows && L.wf == 5 && L.shr &&
++                             p_.ngpu == 1 && !dn_fx_ && L.sh8[0] && L.sh8[1] && L.sh8[2] && L.sh8[3];
+     bool sel_ok = false;  // [disk-tier-r01fix] (review M4) this path wrote gsel_ (k_route2 does not)
+     if (L.router8.q && m <= 8 && (rv == 0 || rv == 5)) {  // router v5: GEMV + top-10 + jobs in one kernel
+         sel_ok = true;
+@@ -1906,6 +1909,10 @@
+         observe("counter", rfcnt_, 1, st_);
+         observe_jobs(jobs_, njobs_, jw_, nullptr, m, st_);
+     } else {
++    if (row_experts) {
++        CUDA_CHECK(cudaEventRecord(pfe0_, st_));
++        CUDA_CHECK(cudaStreamWaitEvent(pfs_, pfe0_, 0));
++    }
+     int RS = 4;  // router K split (33 row tiles alone would leave most SMs idle)
+     // [qfn-bdec-rks] batched steps of FLASH_KS_MIN_ROWS (17)..32 rows: the router's K over FLASH_ROUTER_KS blocks per tile
+     // (its 33 tiles alone use 33 SMs, compute-bound at 32 rows); k_topk_rows sums the slices (another fp32 sum order; KL
+@@ -1934,6 +1941,11 @@
+         KCHK("k_jobs");
+     } else {
+         k_route2<<<1, NE, 0, st_>>>(rlog_, m, L.gmap, L.groups, jobs_, jw_, njobs_, RS, L.stats, ctab(L), L.ndev, coldcnt_);
++    }
++    if (row_experts) {
++        sm86_shared_rows_launch(L.sh8, xh_, m, pfs_);
++        CUDA_CHECK(cudaEventRecord(pfe1_, pfs_));
++        CUDA_CHECK(cudaStreamWaitEvent(st_, pfe1_, 0));
+     }
+     }
+     ledp("router");  // [r3-ledger]
+@@ -1953,6 +1965,12 @@
+     // [q35-nf4] NF4 routed experts + INT8 shared-expert records (WF 1 kernels); [q35-int6] INT6 groups (WF 4); [q35-kf] kf (WF 5)
+     if (L.wf != 0 && jobchk_d) k_jobtail<<<1, 1, 0, st_>>>(jobs_, njobs_, m, L.wf, jobchk_);  // [q35-kf-rev L1]
+     auto moe_wf = [&]<int WF>() {
++        if (row_experts) {
++            sm86_gate_rows_launch(jobs_, njobs_, jrow_, jw_, xh_, acth_, maxj, m, st_);
++            sm86_down_rows_launch(jobs_, njobs_, jrow_, acth_, part_, m, st_);
++            KCHK("sm86 expert rows");
++            return;
++        }
+         if (grouped) {
+             static const int gy1 = env_int("FLASH_MOE_GY", 320);
+             k_moe_gu_g<WF><<<dim3(2 * GRP / 16, std::min(maxj, gy1 > 0 ? gy1 : maxj)), 128, 0, st_>>>(jobs_, njobs_, jrow_, jw_, xh_, acth_);

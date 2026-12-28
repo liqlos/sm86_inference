@@ -4,13 +4,27 @@
 
 - **Phase** — P1, extending single-GPU fast decode paths to MTP rows on `main`.
 - **Goal** — keep the specialized kernels active for dependent draft rows (`m > nseg`) and for 9–16 rows, with bit-identical outputs and a K=1 comparison at 1, 4 and 8 sessions.
-- **Last verified** — CPU only: `mtp271` builds, 18/18 offline tests pass, 1,798 of 1,800 earlier kernels are byte-identical. The new kernels have never run on a GPU, so bit-exactness and speed are unproven.
+- **Last verified** — CPU only: `mtp271` builds with the GDN and expert kernels, 18/18 offline tests pass, earlier kernels keep the same instructions. The new kernels have never run on a GPU, so bit-exactness and speed are unproven.
 - **Current action** — waiting for GPU access (owner, 2026-12-28: no cards for now). Nothing is queued.
-- **Next action** — when the owner frees a card: queue `build/gdn_rows/gdn_rows_bench` from the build directory, require `different_words=0`, then replay K=1/K=2 token checks, then the 1/4/8-session K=1 comparison. Steps are in [P1-DISPATCH](docs/P1-DISPATCH.md#checks-to-run-when-a-card-is-free).
-- **Scope** — low-level GPU kernels only (owner, 2026-12-28). Engine settings, drafting policy and scheduling are out of scope. Proposed next kernel target: experts, dense, router and HC at 9–16 rows, which still run stock.
+- **Next action** — when the owner frees a card: queue `build/gdn_rows/gdn_rows_bench` and `build/moe_rows/moe_rows_bench` from the build directory, require `different_words=0` in both, then replay K=1/K=2 token checks, then the 1/4/8-session K=1 comparison. Steps are in [P1-DISPATCH](docs/P1-DISPATCH.md#checks-to-run-when-a-card-is-free).
+- **Scope** — low-level GPU kernels only (owner, 2026-12-28). Engine settings, drafting policy and scheduling are out of scope. Dense, router and HC at 9–16 rows still run stock.
 - **Recovery** — no project job is running. Build directory on Home Lab: `~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows` (disposable, see its `NOTE.md`). Live broker profile and images are unchanged.
 
 ## Journal
+
+### 2026-12-28 03:20 UTC — Expert kernels for 9–16 rows, compiled only
+
+Added [moe_rows.cuh](kernels/moe/moe_rows.cuh): `sm86_shared_gate_rows`, `sm86_gate_rows` and `sm86_down_rows`. They read the engine's own grouped job lists and write the same buffers. [mtp271.patch](engine/patches/2.7.1/mtp271.patch) selects them at 9–16 rows for KF4 experts with INT8 shared groups on one GPU. Conditions and register counts are in [P1-DISPATCH](docs/P1-DISPATCH.md#dependent-rows-and-916-rows-pending-gpu-checks).
+
+Finding: stock `k_moe_gu_g` always holds four row tiles and takes 157 registers, so three blocks fit per SM. Two tiles are enough for 16 rows, and the new kernel takes 80, or six blocks. Stock down already has a one-job lookahead, so a gain there is less certain.
+
+CPU checks:
+- Library SHA-256 `bfc6972730e1…`. No stack or spills in the three kernels.
+- PTX activation arithmetic follows the stock order: SiLU × up × routing weight, clamp, scale. The shared kernel stores the product before the routing weight as fp32.
+- A brute-force check of 9–16 rows and every group count covers each (job, tile) once and keeps the stock split of jobs between down warps.
+- Against the previous `mtp271` library, three kernels were added and none removed. In the engine module, the 491 existing kernels have the same instructions. Only label numbers and address-table offsets moved, because the module has one more global buffer.
+
+Added [moe_rows_bench.cu](bench/moe_rows_bench.cu) with [bench_moe_rows.sh](bench/bench_moe_rows.sh). It builds and has not been run. No GPU job was submitted.
 
 ### 2026-12-28 02:52 UTC — Review of the MTP rows and search of saved traces
 
