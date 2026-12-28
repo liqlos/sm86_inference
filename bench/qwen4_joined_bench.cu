@@ -81,22 +81,24 @@ static void reset(const ProbeLayer& l, int arm, cudaStream_t s) {
     CUDA_CHECK(cudaMemcpyAsync(l.in[arm], l.seed, sizeof(Input), cudaMemcpyDeviceToDevice, s));
 }
 
-static void run(const ProbeLayer& l, int arm, float* p, __half* hh, cudaStream_t s) {
+static void run(const ProbeLayer& l, int arm, float* p, __half* hh, cudaStream_t s,
+                bool pending, __half* packed) {
     Input* in = l.in[arm];
     Output* out = l.out[arm];
     const HcW& w = l.w;
+    const float* y = pending ? in->y : nullptr;
     if (!arm) {
         k_hcd_s<1><<<dim3(HCD_ROWS / 16, HC * HCD_GPS / HCD_GPW / 4), 128, 0, s>>>(
-            w.fd.q, w.fd.s, in->r, p, 1, in->y, in->inj);
-        k_hc_mid_dec<<<1, 512, 0, s>>>(p, in->r, hh, out->ri, in->inj, in->y, in->inj);
+            w.fd.q, w.fd.s, in->r, p, 1, y, in->inj);
+        k_hc_mid_dec<<<1, 512, 0, s>>>(p, in->r, hh, out->ri, in->inj, y, in->inj);
         k_hcu<1><<<(HCU_TILES + 7) / 8, 256, 0, s>>>(
             w.uq, w.us, nullptr, nullptr, in->r, w.norm, nullptr, out->x, out->xh, 1,
             in->y, hh, out->ri);
     } else {
         k_hc_joined_down<<<HC * (HCD_ROWS / 16 + 1), 512, 0, s>>>(
-            w.fd.q, w.fd.s, in->r, out->r, in->y, in->inj, out->ri, p);
+            w.fd.q, w.fd.s, in->r, out->r, y, in->inj, out->ri, p);
         k_hcu_joined<<<H / 4, 128, 0, s>>>(w.uq, w.us, w.norm, out->r, p, out->ri,
-                                           out->x, out->xh, in->y, in->inj, nullptr);
+                                           out->x, out->xh, in->y, in->inj, packed);
     }
 }
 
@@ -111,13 +113,15 @@ static size_t differences(const void* a, const void* b, size_t bytes) {
 
 int main(int argc, char** argv) {
     int layers = 48, iters = 30, profile = -1;
+    bool pending = true;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--layers") && i + 1 < argc) layers = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--iters") && i + 1 < argc) iters = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--no-y")) pending = false;
         else if (!strcmp(argv[i], "--profile") && i + 1 < argc) {
             const char* arm = argv[++i];
             profile = !strcmp(arm, "stock") ? 0 : !strcmp(arm, "joined") ? 1 : -2;
-        } else { fprintf(stderr, "usage: %s [--layers N] [--iters N] [--profile stock|joined]\n", argv[0]); return 2; }
+        } else { fprintf(stderr, "usage: %s [--layers N] [--iters N] [--no-y] [--profile stock|joined]\n", argv[0]); return 2; }
     }
     if (layers < 1 || layers > 128 || iters < 1 || profile == -2) return 2;
     cudaDeviceProp prop{};
@@ -128,6 +132,7 @@ int main(int argc, char** argv) {
     std::vector<ProbeLayer> ls(layers);
     float* p = device<float>(HC * HCD_NP * HCD_ROWS);
     __half* hh = device<__half>(LOWRANK);
+    __half* packed = device<__half>(H * 8);
     for (int i = 0; i < layers; ++i) {
         ProbeLayer& l = ls[i];
         l.w.fd.q = device<uint4>(HCD_ROWS * RW / 16);
@@ -145,7 +150,7 @@ int main(int argc, char** argv) {
     CUDA_CHECK(cudaStreamSynchronize(s));
     size_t bad = 0;
     for (const ProbeLayer& l : ls) {
-        for (int arm = 0; arm < 2; ++arm) { reset(l, arm, s); run(l, arm, p, hh, s); }
+        for (int arm = 0; arm < 2; ++arm) { reset(l, arm, s); run(l, arm, p, hh, s, pending, packed); }
         CUDA_CHECK(cudaStreamSynchronize(s));
         Input* a = l.in[0]; Input* b = l.in[1];
         Output* o = l.out[0]; Output* j = l.out[1];
@@ -155,6 +160,16 @@ int main(int argc, char** argv) {
         size_t ri = differences(o->ri, j->ri, sizeof(o->ri));
         size_t x = differences(o->x, j->x, sizeof(o->x));
         size_t xh = differences(o->xh, j->xh, sizeof(o->xh));
+        bf16 src[H];
+        __half tiles[H * 8];
+        CUDA_CHECK(cudaMemcpy(src, o->x, sizeof(src), cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy(tiles, packed, sizeof(tiles), cudaMemcpyDeviceToHost));
+        // Read the four uint4 fragments per 32 inputs in the order used by the projection.
+        for (int g = 0; g < H / 32; ++g) for (int t = 0; t < 4; ++t)
+            for (int i = 0; i < 8; ++i) {
+                __half v = __float2half_rn(__bfloat162float(src[g * 32 + t * 2 + i / 2 * 8 + i % 2]));
+                if (memcmp(&tiles[(g * 32 + t) * 8 + i], &v, sizeof(v))) return 1;
+            }
         bad += r + y + inj + ri + x + xh;
         if (r + y + inj + ri + x + xh)
             fprintf(stderr, "DIFF R=%zu y=%zu inj=%zu ri=%zu x=%zu xh=%zu bytes\n", r, y, inj, ri, x, xh);
@@ -165,7 +180,7 @@ int main(int argc, char** argv) {
         reset(ls[0], profile, s);
         CUDA_CHECK(cudaStreamSynchronize(s));
         CUDA_CHECK(cudaProfilerStart());
-        run(ls[0], profile, p, hh, s);
+        run(ls[0], profile, p, hh, s, pending, packed);
         CUDA_CHECK(cudaStreamSynchronize(s));
         CUDA_CHECK(cudaProfilerStop());
         return 0;
@@ -174,7 +189,7 @@ int main(int argc, char** argv) {
     cudaGraphExec_t exec[2];
     for (int arm = 0; arm < 2; ++arm) {
         CUDA_CHECK(cudaStreamBeginCapture(s, cudaStreamCaptureModeGlobal));
-        for (const ProbeLayer& l : ls) run(l, arm, p, hh, s);
+        for (const ProbeLayer& l : ls) run(l, arm, p, hh, s, pending, packed);
         CUDA_CHECK(cudaStreamEndCapture(s, &graph[arm]));
         CUDA_CHECK(cudaGraphInstantiate(&exec[arm], graph[arm], 0));
     }

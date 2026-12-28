@@ -3,8 +3,8 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Recover the full single-session gain in two reviewable changes. Third topic is grouped MoE. Only issue #226 is public.
-- **Current action** — Home Lab GPU stdcap e419061d66c7, publicbits a434b79c029c, mtpr e7fbbd1f69d1, single 010b8d06ea10, ppfull 83a24bc09d8c, tpfull fa46e102f222, qwd3 ce80b5ca4578, sfull c7542420ebc1, cmpc 7ff08dee7c5c, w259x ebf41bae42b4, w410x df0deab4b17e, v145 48d708524a0a, v259 28b076c19514, v410 c522509fcbb4, longpub f020d7be32e8, g2 11371b0d2089, touch6 954ca30a6805, trorder 30868bf46141, g3 f24354c694a7, vhc1 be7aa42ae171, vord 69e1b140515c, order6 d06b0ef649d8. CPU 94847.
-- **Next action** — Inspect GPU job order6 and Home Lab build/upstream logs before any retry. Check the running series before interpreting timings.
+- **Current action** — Home Lab GPU stdcap e419061d66c7, publicbits a434b79c029c, mtpr e7fbbd1f69d1, single 010b8d06ea10, ppfull 83a24bc09d8c, tpfull fa46e102f222, qwd3 ce80b5ca4578, sfull c7542420ebc1, cmpc 7ff08dee7c5c, w410x df0deab4b17e, v145 48d708524a0a, v259 28b076c19514, v410 c522509fcbb4, longpub f020d7be32e8, touch6 954ca30a6805, order6 d06b0ef649d8, vhc2 1b51f467a3d5. CPU 94847 62699 33492.
+- **Next action** — Inspect GPU job vhc2 and Home Lab build/upstream logs before any retry. Check the running series before interpreting timings.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
@@ -60,6 +60,32 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-28 21:13 UTC — Check compile-time HC down, kernel counters and two 48-layer cases on Home Lab GPU 0 at build/upstream/hcstatic-*.log and rev5-*.csv. Probe compile session 66061 passed. Job 1b51f467a3d5.
+
+### 2026-12-28 21:13 UTC — Started context-pages at 68ab2429d4 on Home Lab, session 33492. No changes to the active libraries.
+
+### 2026-12-28 21:13 UTC — Prepared a 13-line hypothesis for B. Before a complete D2H transfer, prepare only large unpinned destinations on Linux, with an eligible SM86 one-slot no-draft worker. Pinned buffers, restores, PP, TP shards and other checkpoints keep their original route. The isolated lab experiment is queued.
+
+### 2026-12-28 21:12 UTC — Extended the existing QEngine report with the scheduling, election and early-layer HC measurements. Compiling a static candidate (c36d663) + probe 66061 in build/upstream. Only this version and the ordering control should be compared if its common cubin is preserved.
+
+### 2026-12-28 21:11 UTC — Started route-static at c36d663906 on Home Lab, session 62699. No changes to the active libraries.
+
+### 2026-12-28 21:11 UTC — db91e6f43c68 measured 9.024 / 8.448 / 7.328 / 6.400 µs NCU router times (native, previous, threshold, warp jobs). Corrected the parser for NCU's numeric Device and CC columns. 4cc6f3c921b9 restored 10,080 packed projections and 1,344 W8, with the shared expert fully overlapped. A runtime null test in a418003 raised HC-down coverage from 380 to 520 µs per step. Test compile-time specialization, preserving the common kernel.
+
+### 2026-12-28 21:10 UTC — 69e1b140515c checked all 1,572 FP32 vocabulary row digests and greedy output IDs per arm for 8eb5913 and a418003, with stock prompt and cache lengths. See results/workloads/qwen4/upstream-route-logits.csv. The timing run can proceed.
+
+### 2026-12-28 21:10 UTC — Capture 145k/112 decode steps for a418003 in Home Lab build/upstream/fastord-abc.sqlite. Verify the GDN and W8 counts and exposed routing time. Job 4cc6f3c921b9.
+
+### 2026-12-28 21:09 UTC — Nsight Compute 3 repetitions each of 5 router and 3 HC variants. Save raw reports in Home Lab build/upstream/rev4-* and extract the selected SM86 counters on success. Job db91e6f43c68.
+
+### 2026-12-28 21:09 UTC — Converted g2 and g4 synthetic logs to results/microbench/qwen4-route-graph.csv. Both pending and initial HC inputs passed 48-layer checks with identical output bytes and projection fragments. See results/microbench/qwen4-hc-packed.csv.
+
+### 2026-12-28 21:08 UTC — Nsight Systems 30868bf46141 traced the identical model with launch order alone reversed. Per-step exposed time fell 520.1 to 147.4 µs for the router and 140.7 to 0.2 µs for shared work. Counter data in results/nsys/qwen4-upstream-port.csv. GPU 0 85c8373d39fc repeated successfully with 33 cases per variant, both stream orders, no sanitizer issues.
+
+### 2026-12-28 21:08 UTC — Home Lab 11371b0d2089 passed. f24354c694a7 returned 1 even with 66 PASS per arm and complete graph rows, rerun without the shell exit wrapper plus sanitizer on GPU 0. be7aa42ae171 matched pending and fresh residuals, packed fragments and all three sanitizers at build/upstream/hcx1-*.log. Job 85c8373d39fc.
+
+### 2026-12-28 21:07 UTC — Home Lab ebf41bae42b4 passed all 95,080 ID checks with identical cache lengths at 259k. GPU 1 stock/off/on/lab decoded 144.48/142.21/181.65/200.86 tok/s, prefill 7,265/7,102/9,092/9,441. Residency was 35,658/35,653/39,986/40,583. GPU 0 decoded 140.30/138.35/180.61/200.95. 85c9303 committed CLI and trace controls.
 
 ### 2026-12-28 21:07 UTC — Time the order-only and extended variants of A using the same integrated source and native path. Run all nine fresh processes with matched barriers after the FP32 audit. 6 turns per load at 145k, order6{l,r}-*.log. Job d06b0ef649d8.
 

@@ -1,0 +1,3 @@
+build_id,run,gpu,build,flags,arm,resident,turns,new_tokens,output_checked,logits_checked,prefill_ms,decode_ms,total_ms,prefill_tps,decode_tps
+8eb5913,vordl-ord,0,order-combined,FLASH_Q35_SM86_DECODE=1 FLASH_Q35_SM86_CONTEXT=1 FLASH_MOE_GU_16=1 FLASH_MOE_DN_COMPACT=1,ord,40960,6,148438,1572,1572,16464.131,10680.546,27144.723,9015.842,146.622
+a418003,vordr-xt,1,fast-ordered,FLASH_Q35_SM86_DECODE=1 FLASH_Q35_SM86_CONTEXT=1 FLASH_MOE_GU_16=1 FLASH_MOE_DN_COMPACT=1,xt,40960,6,148438,1572,1572,14615.184,9843.442,24458.666,10156.423,159.091
