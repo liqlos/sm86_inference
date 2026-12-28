@@ -12,9 +12,9 @@ The [original 96-turn run](../../../../docs/QENGINE-271.md#measurements-without-
 
 ## A · Single-row decode
 
-### perf(qfn): share packed inputs across Qwen4 single-row decode on SM86
+### perf(qfn): speed up single-row Qwen4 decode on SM86
 
-**What and why** · Related to #226. A single Qwen4 decode row leaves most SMs idle in attention and repeatedly converts the same activations for dense projections. Reuse the packed HC output for DeltaNet, QKV and routing. Give each attention split four blocks of five warps and merge the partial results in their original order. The second commit submits the router first so the GPU can overlap the shared expert with it. The original election handles ties.
+**What and why** · Related to #226. A single Qwen4 decode row leaves most SMs idle in attention and repeatedly converts the same activations for dense projections. Reuse the packed HC output for DeltaNet, QKV and routing. Give each attention split four blocks of five warps and merge the partial results in their original order. The second commit submits the router first so the GPU can overlap the shared expert with it. Tied scores use the original routing order.
 
 **Type** · Speed
 
@@ -24,7 +24,11 @@ The [original 96-turn run](../../../../docs/QENGINE-271.md#measurements-without-
 
 On RTX 3090, Nsight Compute measured 168 → 64 registers per HC down thread and 9.02 → 7.33 µs for the router. At position 410,479, attention with 512 selected blocks took 31.49 → 10.85 µs including the merge in an isolated CUDA-event probe.
 
-**Hardware** · GeForce RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `a9cbf3c`.
+**Tests** · Built Qwen4 and Flash-Next on Linux. Passed 78 CTests, 24 model-free scripts with optional skips and `test_mm_tables.py d3`. Compute Sanitizer passed the HC and router probes. Windows untested.
+
+**Output** · With the flag off and on, the deterministic CLI matched 601 IDs at K=2 and 128 at K=0. All 1,536 public K=0 FP32 logit rows matched. With the flag on, all 30,885 output IDs, full FP32 vocabulary rows and cache lengths matched stock over the 96 turns in #226.
+
+**Hardware** · GeForce RTX 3090 24 GB, PCIe 3.0 ×4, 300 W, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `a9cbf3c`.
 
 The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed only on RTX 3090. Both still need validation on other SM86 cards.
 
@@ -32,9 +36,9 @@ The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed
 
 ## B · Long context
 
-### perf(qfn): reduce Qwen4 long-context memory traffic on SM86
+### perf(qfn): reduce Qwen4 prefill and block selection traffic on SM86
 
-**What and why** · Related to #226. Long prompts repeatedly read the same KV tiles and scan large score buffers. The first commit stages paired FP8 tiles, reuses index query fragments and fuses expert quantization. The second bounds the index workspace and selects blocks for both prefill and one-row decode. A sampled cutoff reduces the search space. The full row is counted, the exact threshold is refined, all ties are kept in order and out-of-range counts trigger a full scan. A separate final commit uses the existing n-gram pool on Linux to prefault large pageable archive writes before the first cached follow-up.
+**What and why** · Related to #226. Long prompts repeatedly read the same KV tiles and scan large score buffers. The first commit stages paired FP8 tiles, reuses index query fragments and fuses expert quantization. The second bounds the index workspace and selects blocks for both prefill and one-row decode. A sampled cutoff reduces the search space. The selector counts the full row, refines the exact threshold and resolves ties in the original order. It rescans the full row if the candidate count falls outside the supported range. A separate final commit uses the existing n-gram pool on Linux to prefault large pageable archive writes before the first cached follow-up.
 
 **Type** · Speed
 
@@ -44,7 +48,11 @@ The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed
 
 Nsight Compute measured 657 → 134 MB of DRAM reads for a 320-row selector launch at 410k. Reusing scratch also leaves room for more of the original experts on the GPU. All selected experts are evaluated.
 
-**Hardware** · GeForce RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `4979e81`.
+**Tests** · Built Qwen4 and Flash-Next on Linux. Passed 78 CTests, 24 model-free scripts with optional skips and `test_mm_tables.py d3`. Checked 230 selector cases and ran Compute Sanitizer on five. Windows untested.
+
+**Output** · With the flag off and on, the deterministic CLI matched 601 IDs at K=2 and 128 at K=0. All 1,536 public K=0 FP32 logit rows matched. With the flag on, all 30,885 output IDs, full FP32 vocabulary rows and cache lengths matched stock over the 96 turns in #226.
+
+**Hardware** · GeForce RTX 3090 24 GB, PCIe 4.0 ×16, 300 W, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `4979e81`.
 
 The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed only on RTX 3090. Both still need validation on other SM86 cards.
 
@@ -65,11 +73,60 @@ The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed
 * `FLASH_MOE_GU_16=1` reduced registers per gate/up thread from 157 to 111 in a 16-row Nsight Compute probe.
 * `FLASH_MOE_DN_COMPACT=1` reduced L1 global-load sectors from 9.02M to 3.39M in the multi-warp floating-point down kernel. In a separate 16-row timing probe, down took 92.16 → 82.43 µs with a pool of 256 routed experts, but 21.12 → 21.50 µs with only ten.
 
-**Hardware** · GeForce RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `2e59141`.
+**Tests** · 78 CTests, 24 model-free scripts with optional skips, `test_mm_tables.py d3`, Qwen4 and Flash-Next builds. Compute Sanitizer passed the 9-row/10-expert and 16-row/256-expert probes. In Nsight Systems the combined build ran no new kernels under two-card PP or sharded TP. Windows untested.
+
+**Output** · Flags off and on matched stock. The deterministic K=2 CLI generated the same 601 IDs on the native path. Ten public cases, including active grouped decode, matched all 14,592 IDs per load, draft counts, prefix lengths and per-step output counts. I did not compare MTP logits.
+
+**Speed** · Medians of three interleaved runs per setting through the C API. Both switches change together. An independent worker on the second 3090 shared the pinned n-gram table. No profiler during timing.
+
+| Point | Cards | Before | After, flags off | After, flags on | Runs |
+|---|---|---:|---:|---:|---|
+| 1 conversation, K=1 decode (tok/s) | 1 × 3090 | 280.6 | 281.5 | 281.2 | 3 of 3 |
+| 4 conversations, K=1 total decode (tok/s) | 1 × 3090 | 685.3 | 684.8 | 684.4 | 3 of 3 |
+| 8 conversations, K=1 total decode (tok/s) | 1 × 3090 | 937.3 | 936.6 | 1,002.2 | 3 of 3 |
+| 4 conversations, forced K=2 total decode (tok/s) | 1 × 3090 | 632.4 | 631.6 | 668.7 | 3 of 3 |
+| Prefill, 10,238 tokens (s) | 1 × 3090 | 1.015 | 1.013 | 1.014 | 3 of 3 |
+
+At K=1, eight sessions produce 16 rows and gain 6.9%. Four sessions produce eight rows and stay on the original kernels. The explicit-K runs use `FLASH_BATCH_K1_N=0` so four sessions can also test 12 rows at K=2.
+
+**Hardware** · GeForce RTX 3090 24 GB, PCIe 4.0 ×16, 300 W, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `2e59141`.
 
 The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed only on RTX 3090. Both still need validation on other SM86 cards.
 
 **Docs** · `docs/advanced.md`.
+
+## One-slot controls on public prompts
+
+[A on GPU 0](../../../../results/workloads/qwen4/upstream-decode-slot.csv) and [B on GPU 1](../../../../results/workloads/qwen4/upstream-context-slot.csv) ran independently on the pristine release with each patch applied separately. Each triplet gives the median of three loads per setting, stock → flag off → flag on. The workers shared the pinned INT8 n-gram table and started measurement after both models loaded. Each load matched the same 1,536 output IDs, prompt and cache lengths, and step sizes. No drafts, one slot. These runs exclude logit readback.
+
+| Patch and API | Input tokens | Prefill (tok/s) | Decode (tok/s) |
+|---|---:|---:|---:|
+| A · `step_batch` | 766 | 5,715 → 5,692 → 5,716 | 170.1 → 170.0 → 211.1 |
+| A · `step_batch` | 10,238 | 9,097 → 9,119 → 9,097 | 161.7 → 161.6 → 201.0 |
+| A · `step` | 766 | 5,971 → 6,018 → 5,941 | 180.2 → 179.6 → 187.1 |
+| B · `step_batch` | 766 | 8,957 → 8,961 → 9,514 | 170.9 → 170.8 → 171.5 |
+| B · `step_batch` | 10,238 | 10,379 → 10,392 → 11,770 | 162.4 → 162.3 → 164.1 |
+| B · `step` | 10,238 | 10,226 → 10,241 → 11,502 | 169.1 → 169.0 → 170.7 |
+
+On the 766-token request, A improved batch decode by 24.1% and scalar decode by 3.8%. B raised 10,238-token batch prefill throughput by 13.4%. The two cards have different PCIe links and expert budgets, so compare each patch with its own baseline.
+
+## Combined build on short and medium prompts
+
+[GPU 0, PCIe 3.0 ×4](../../../../results/workloads/qwen4/upstream-joint-batch.csv). Each triplet is **stock → all flags off → all flags on**, with three interleaved loads per setting. One Qwen4 worker used eight slots, even for a single request. An independent [C comparison on GPU 1](../../../../results/workloads/qwen4/upstream-grouped-batch.csv) shared the pinned INT8 n-gram table. Compare each worker with its own stock runs. All output IDs, draft counters, step shapes and cache lengths matched. The decoder reported zero expert misses.
+
+| Path | Input tokens | Prefill (tok/s) | Decode (tok/s) | Decode per session (tok/s) |
+|---|---:|---:|---:|---:|
+| `step_batch` · 1×K0 | 766 | 7,433.6 → 7,439.4 → 7,724.0 | 170.1 → 170.4 → 211.7 | — |
+| `step_batch` · 1×K0 | 10,238 | 9,684.1 → 9,681.5 → 10,940.6 | 161.2 → 161.2 → 203.1 | — |
+| `step` · 1×K0 | 766 | 7,473.0 → 7,465.3 → 7,750.4 | 179.7 → 179.7 → 186.6 | — |
+| `step` · 1×K0 | 10,238 | 9,683.7 → 9,676.9 → 10,937.2 | 167.9 → 168.0 → 177.8 | — |
+| `step` · 1×K1 | 766 | 5,531.2 → 5,442.4 → 5,642.0 | 278.1 → 278.8 → 279.0 | — |
+| `step_batch` · 4×K1 | 3,824 | 6,267.4 → 6,199.2 → 6,408.4 | 669.6 → 671.5 → 671.9 | 173.7 → 174.2 → 174.2 |
+| `step_batch` · 8×K1 | 9,587 | 7,104.5 → 7,087.7 → 7,380.1 | 915.4 → 913.3 → 976.6 | 117.3 → 117.0 → 125.3 |
+
+The last column gives the median of the per-run means. Each session's clock stops at its own completion. The aggregate clock runs through the last session. Both start when the final prompt is admitted. Prefill includes the first token. These are direct engine rates without HTTP or queueing time.
+
+At 766 input tokens the K=0 batch API gains 24.4% in decode and 3.9% in prefill. The scalar API uses only part of A and gains 3.9% in K=0 decode. Scalar K=1 decode changes by 0.3%. The long-history rate in #226 depends on context, KV reuse and expert residency as well as the API path.
 
 ## Release validation
 

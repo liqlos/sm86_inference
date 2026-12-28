@@ -3,9 +3,9 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Recover the full single-session gain in two reviewable changes. Third topic is grouped MoE. Only issue #226 is public.
-- **Current action** — Home Lab GPU fcmpc f2b3422fdf75, fstdcap 6a21dee01f4b, fsingle 338e3bf4b683, fmtpr b50d0384eb40, flongpub c4dcd3970dd8, realq35 61377f536a29, r145a a79414f56314, r259a df6318221c77, r410a 565793ade651. CPU none.
-- **Next action** — Check fcmpc after all nine stock/off/on loads on both cards. Validate IDs and draft acceptance before reporting speed. Then test the native K cap, A, B and real contexts.
-- **Local evidence** — Release output and dispatch verified. Public stock/off/on timing in progress. No public changes beyond #226. Unsubmitted PR bodies live in the upstream README. Open Glimmer files are outside this phase.
+- **Current action** — Home Lab GPU fmtpr b50d0384eb40, flongpub c4dcd3970dd8, realq35 61377f536a29, r145a a79414f56314, r259a df6318221c77, r410a 565793ade651, xcap fa85b91a9db4. CPU none.
+- **Next action** — Validate fmtpr, flongpub, realq35 and xcap. Tie each A/B table to the relevant worker and K settings.
+- **Local evidence** — Single-slot A and B, C and joint explicit timings in upstream README. Pending WORKLOG.md and results/workloads/qwen4/upstream-{grouped,joint}-native.csv for six-order check. Logs in build/upstream. Open Glimmer files are outside this phase.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
@@ -15,9 +15,9 @@
 | Deliverable | Code and draft | Review and missing evidence |
 |---|---|---|
 | [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Title now identifies faster prefill and decode. RTX 3090-only testing disclosed. GitHub fields verified. PR drafts still local. |
-| A · One-session decode | `perf/qwen4-sm86-step` f789713 + a9cbf3c. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Output, all 96 FP32 turns, CPU, CLI and dispatch passed. Measure before/off/on and the contribution of both commits |
-| B · Context and prefill | `perf/qwen4-sm86-context` 99a9598 + 162a535 + 4979e81. Last commit covers Linux archive page faults | CPU, CLI, 96 turns of FP32 rows, archive and selector passed. Measure each change at 145k, 259k and 410k and public workloads |
-| C · Grouped MoE at 9–16 rows | `perf/qwen4-sm86-grouped` 2e59141. Same code as cefd11d with the hardware note | CPU, CLI, PP/TP guards, joint NCU and sanitizer checks passed. Measure explicit K, native cap and cached long inputs |
+| A · One-session decode | `perf/qwen4-sm86-step` f789713 + a9cbf3c. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Single-slot decode +24.1% at 766 tokens. All 96 FP32 turns, CPU, CLI and dispatch passed. Pending full timing by commit and final reviews |
+| B · Context and prefill | `perf/qwen4-sm86-context` 99a9598 + 162a535 + 4979e81. Last commit covers Linux archive page faults | Single-slot prefill +13.4% at 10,238 tokens. CPU, CLI, 96 turns of FP32 rows, archive and selector passed. Pending full timing by commit and final reviews |
+| C · Grouped MoE at 9–16 rows | `perf/qwen4-sm86-grouped` 2e59141. Same code as cefd11d with the hardware note | 8×K1 decode +6.9%. CPU, CLI, PP/TP guards, NCU and sanitizer checks passed. Pending six load orders on long inputs and final reviews |
 
 ### Isolation inventory
 
@@ -61,6 +61,20 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-28 23:40 UTC — Checked the one-slot table against the public run CSVs. Each reference used the same card as the corresponding branch. Keep paired trials distinct from the planned single-process GPU 1 check in #226 conditions.
+
+### 2026-12-28 23:39 UTC — First release timing for A and B
+
+338e3bf4b683, 13,824 IDs on each GPU including controls. A alone on GPU 0 with 766 tokens at K=0 reached 170.06 → 169.98 → 211.08 tok/s using step_batch, +24.1%, or +3.8% using step. B alone on GPU 1 prefilled 10,238 tokens in 986.46 → 985.20 → 869.87 ms, +13.4% input throughput. C and joint explicit timing matched all ten cases. Updated the three draft descriptions with the output audit boundaries and tests. Native-cap data remain provisional until fa85b91a9db4 completes.
+
+### 2026-12-28 23:36 UTC — Queued the reverse native-K rotations on both 3090s. Outputs in Home Lab build/upstream/xcap{l,r}*. Recompute across all 18 loads per GPU. Job fa85b91a9db4.
+
+### 2026-12-28 23:36 UTC — Native K limits on grouped and joint builds
+
+6a21dee01f4b passed 283,392 generated IDs per card across nine loads, same prefixes, draft totals and step shapes. Grouped alone on GPU 1 gained 6.17% total decode with eight 11–12k prompts and 6.22% after cache hits. On GPU 0 the joint eight-slot warm admission splits into two clusters around 710 and 750 ms in every configuration, including stock. Run all six load orders before reporting a TTFT difference. Evidence in results/workloads/qwen4/upstream-{grouped,joint}-native.csv.
+
+### 2026-12-28 23:19 UTC — fcmpc f2b3422fdf75 ran all 180 cases across the two 3090s. Each worker checked 131,328 output IDs including the references. No expert misses. At 766 tokens joint K=0 step_batch on GPU 0 went 170.15 → 170.36 → 211.69 tok/s. Prefill 7,434 → 7,439 → 7,724. Scalar K=1 decode only moved 0.3%. GPU 1 at 8×K1 on C went 937.30 → 936.59 → 1002.20 tok/s. Updated C's draft table and the integrated public table using the paired medians.
 
 ### 2026-12-28 23:07 UTC — zsfull 1c9cdca3d7e4 passed. The off build matched stock in all 182,475 grid and block launches. Nsight Systems recorded 930 new attention launches in A, 160 paired attention launches in B and 1,240 each for the two grouped kernels. None of C ran at 4×K1. All eight cases returned stock hashes. Public unprofiled timing started after CPU builds and sanitizer jobs finished. All 18 local tests and the 97-file replay archive passed.
 
