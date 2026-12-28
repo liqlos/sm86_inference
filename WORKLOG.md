@@ -2,12 +2,16 @@
 
 ## Resume here
 
-- **Phase** — Qwen4 broker archive and Nsight Compute TP1/PP, main, QEngine 2.7.1.
-- **Current action** — Complete. All queue jobs exited 0. Home Lab 735325d: Qwen4 archive 6 GB, live smoke passed. No experimental kernels deployed.
-- **Next action** — Start two-card NemoChonk baseline. Keep PP W8 opt-in pending persistent-schedule correctness and client gains.
-- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/deep* before rerunning. Restore Qwen4 archive to 2 GB and reload if needed.
+- **Phase** — Qwen4 review and end-to-end PP, then NemoChonk baseline, main, QEngine 2.7.1.
+- **Current action** — Qwen4 summaries and evidence organized. Next Home Lab GPU1, build/cold*.log and CSV, then both cards build/pipe*.
+- **Next action** — Compare ref vs guard first call and 15 resets per load in ABBA order. Profile full PP run.
+- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/{cold,pipe,nemo}* before rerunning. Keep Qwen4 broker at 6 GB.
 
 ## Journal
+
+### 2026-12-28 14:53 UTC — Separated Qwen4 workload measurements from mixed workloads before adding Mistral. Replaced incremental README comparisons with native vs guarded, removed stale duplicated experiment queue. Existing measurements preserved.
+
+### 2026-12-28 14:52 UTC — Compare original engine and accepted builds on matched inputs. Search official code and benchmark logs for SM86 Qwen4, record quant and timing differences. Trace prefill, decode and inter-stage work with Nsight Systems, compare unprofiled runs.
 
 ### 2026-12-28 14:46 UTC — f86b652c9fe9 finished. [PP replay](docs/P1-DISPATCH.md#two-stage-pp-input-experiment) matched 12288 IDs, draft counts, prefixes and steps with persistent scheduling off, no decode gain. Broker config check passed again. No jobs outstanding.
 
@@ -25,7 +29,7 @@
 
 ### 2026-12-28 14:35 UTC — PP pair returned identical IDs and prefix lengths for 24 requests. Wave 1 session 6 accepted 222 vs 223 drafts. Returned step counts diverged at index 268. Repeat both variants.
 
-### 2026-12-28 14:33 UTC — [TP1 ABBA](results/workloads/mtp-projections.csv) matched all four native references at +0.49% decode. [Kernel evidence](docs/P1-DISPATCH.md#gateup-and-int8-follow-up-on-sm86) includes negative results and prior art.
+### 2026-12-28 14:33 UTC — [TP1 ABBA](results/workloads/qwen4/mtp-projections.csv) matched all four native references at +0.49% decode. [Kernel evidence](docs/P1-DISPATCH.md#gateup-and-int8-follow-up-on-sm86) includes negative results and prior art.
 
 ### 2026-12-28 14:30 UTC — PP f01048b82d38 enables packed input only in the two-card experiment. Compare stock f1f1aded7b1f. First wide pair showed a sub-percent change.
 
@@ -83,7 +87,7 @@
 
 ### 2026-12-28 13:52 UTC — Router job 58332b4b659b rejected the fast profile with INT8 routing disabled and completed stock step_batch. [Compatibility](docs/P1-DISPATCH.md#compatibility) records the two runtime negatives and the positive replay. Keep other checkpoints and PP separate.
 
-### 2026-12-28 13:50 UTC — Two GPUs, FLASH_PAR=pp, one shared 229376 context. Nonzero arm returned −1 with topology message, stock then completed a batched step. [Guarded single-GPU K1/K2](results/workloads/mtp-guard.csv) matched all native references. 18 tests passed after updating offline evidence labels.
+### 2026-12-28 13:50 UTC — Two GPUs, FLASH_PAR=pp, one shared 229376 context. Nonzero arm returned −1 with topology message, stock then completed a batched step. [Guarded single-GPU K1/K2](results/workloads/qwen4/mtp-guard.csv) matched all native references. 18 tests passed after updating offline evidence labels.
 
 ### 2026-12-28 13:48 UTC — A clean build changed one stock CUDA section, so repeat K0 on the exact guarded binary rather than extrapolating the earlier 96 turns. Existing private reference files are read only.
 
@@ -91,7 +95,7 @@
 
 ### 2026-12-28 13:46 UTC — 18 tests passed. Added model-specific PP and transfer roadmap based on pinned QEngine 2.7.1 sources. Glimmer 1.5 30B INT4 has its own dense engine; installed NemoChonk MXFP4 routes 10 of 512 experts.
 
-### 2026-12-28 13:45 UTC — Job 864de8f5fa34 succeeded, [second ABBA](results/workloads/mtp-active.csv) confirms +1.85% K1 N8, no measurable change at N1/N4. [Warm control](results/workloads/mtp-warm.csv) did not reproduce cold TTFT difference. Adopt inactive-column reuse.
+### 2026-12-28 13:45 UTC — Job 864de8f5fa34 succeeded, [second ABBA](results/workloads/qwen4/mtp-active.csv) confirms +1.85% K1 N8, no measurable change at N1/N4. [Warm control](results/workloads/qwen4/mtp-warm.csv) did not reproduce cold TTFT difference. Adopt inactive-column reuse.
 
 ### 2026-12-28 13:43 UTC — Put support checks at the serial Worker::set_serving lifecycle transition before sm86_arm selects kernels. Preserve 2.4.0 API. First two active N8 rates 1067.36 and 1069.15, vs 1047.98 for first baseline.
 

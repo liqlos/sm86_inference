@@ -26,16 +26,20 @@ The current patches select some paths by shape. **Automatic tuning and switching
 
 [Methods and tools](docs/METHOD.md) · [Experiments that failed](docs/archive/FINDINGS.md#failed-experiments) · [Detailed lab notebook](docs/archive/RESULTS.md)
 
-## What the first case study showed
+## Qwen4 on one RTX 3090
 
-| Test on one RTX 3090 | Observed result | Scope |
-|---|---|---|
-| [96 turns, one session, no drafting](docs/QENGINE-271.md) | 363.986 → 256.197 seconds, **42.07% higher throughput** | Includes weight placement. All 30,885 full output row hashes matched the QEngine 2.7.1 reference. |
-| [Equal weight residency](docs/QENGINE-271.md#controlling-for-weight-placement) | 137.392 → 100.648 seconds, **36.5% higher throughput** | One 410,477-token window using the same library. This is a separate comparison. |
-| [Concurrent requests with one draft token per step](docs/OPENCODE-MTP.md) | At 2, 4 and 8 sessions, aggregate generation rose from 322, 334 and 404 to **369, 419 and 441 tokens/s**, respectively. | One trial per configuration. Requests overlapped for only part of each run. Full logit equivalence remains unverified for this workload. |
-| [Eight synchronized sessions, K=1](docs/P1-DISPATCH.md#what-explains-the-speedup) | **918 → 1050 tok/s** for the wider decode path. A separate comparison measured **1049 → 1068 tok/s** after reducing activation reads. | Two ABBA series against the preceding fast build. Direct decode after short prompts, excluding prefill and broker queues. |
+Stock QEngine 2.7.1 → guarded SM86 build, tokens/s. Prefill counts uncached input through the first token. Decode excludes the first token per session. Multi-session rates are aggregate, with synchronized decode and no broker queue.
 
-The concurrent workloads have different timing boundaries. Prompt processing can interrupt generation, the active batch shrinks as requests finish, and verification may exceed a specialized kernel’s row limit. The [roadmap](ROADMAP.md) tracks these costs separately.
+| Workload | Prefill | Decode |
+|---|---:|---:|
+| [One session, 96 turns, K=0](docs/QENGINE-271.md#single-session-regression-check-after-the-mtp-changes) | 6,560 → 9,089 | 137 → 198 |
+| [One short request, K=1](docs/P1-DISPATCH.md#direct-replay-2026-12-28) | 8,029 → 7,705 | 264 → 314 |
+| Four short requests, K=1 | 7,744 → 8,661 | 667 → 798 |
+| Eight short requests, K=1 | 7,903 → 9,230 | 914 → 1,067 |
+| [Eight long histories, K=1](docs/OPENCODE-MTP.md#eight-long-histories-with-prefix-reuse) | 8,397 → 9,926 | 812 → 974 |
+| Same histories, two cached follow-ups | 148 → 275 | 825 → 988 |
+
+The short series compares [native](results/workloads/qwen4/mtp-rows.csv) and [guarded](results/workloads/qwen4/mtp-guard.csv) single trials including first-use costs. With cached histories just 29 new tokens per request pay the cost of restoring state. The long single-session result includes weight placement. See the [equal-residency control](docs/QENGINE-271.md#controlling-for-weight-placement), [dynamic HTTP measurements](docs/OPENCODE-MTP.md#eight-long-histories-with-prefix-reuse) and [two-stage PP experiment](docs/P1-DISPATCH.md#two-stage-pp-input-experiment) for different timing boundaries.
 
 ## Inspect the evidence
 

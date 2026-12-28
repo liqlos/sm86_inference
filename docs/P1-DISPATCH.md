@@ -1,6 +1,6 @@
 # P1 runtime kernel selection
 
-The table describes the previous fast build. The [current MTP patch](#dependent-rows-and-916-rows) extends its coverage. The offline Python dispatch table is a proposal and does not control QEngine.
+See the [current MTP coverage](#dependent-rows-and-916-rows) and [direct replay](#direct-replay-2026-12-28). The offline Python dispatch table is a proposal and does not control QEngine.
 
 ## Compatibility
 
@@ -12,7 +12,7 @@ In [QEngine's PP driver](https://github.com/bpx03/QEngine/blob/v2.7.1/src/models
 
 Runtime checks on build `ee3a87898cc3`:
 
-- [One GPU](../results/workloads/mtp-guard.csv), d173dea521e4. All 26 requests across K=1/2 and 1/4/8 sessions matched native token IDs, draft counters and cache lengths. K=1 at eight sessions reached 1066.52 tok/s in this single check.
+- [One GPU](../results/workloads/qwen4/mtp-guard.csv), d173dea521e4. All 26 requests across K=1/2 and 1/4/8 sessions matched native token IDs, draft counters and cache lengths. K=1 at eight sessions reached 1066.52 tok/s in this single check.
 - Two RTX 3090s with `FLASH_PAR=pp` (190c4127cf37) and one GPU with the INT8 router disabled (58332b4b659b). Each rejected the nonzero profile with −1. Explicit stock selection and a subsequent `step_batch` succeeded in the same process. These checks cover rejection and recovery only. The router test used the same checkpoint. No other quantization was benchmarked.
 
 ## Previous fast build on QEngine 2.7.1
@@ -45,12 +45,6 @@ python3 replay/p1_dispatch.py simulate --k 1
 python3 -m unittest discover -s tests -v
 ```
 
-## Candidate experiment queue (after P0 histograms)
-
-1. Interactive 1–2 sessions: benchmark current paths vs specializations for `m = 4, 6` with MTP (`dependent_rows=True`).
-2. Concurrent 4–8 sessions: rank `m = 12, 16, 24` and partial batches by total time spent at each `(nseg, m)` shape in P0.
-3. Promote a shape entry from `verified=False` to `verified=True` only with ABBA timing gain exceeding repeat variation and full equivalence checks under the matching server path.
-
 ## Dependent rows and 9–16 rows
 
 [mtp271.patch](../engine/patches/2.7.1/mtp271.patch) now keeps specialized kernels active for draft rows.
@@ -74,7 +68,7 @@ Above 8 rows the engine builds one job per selected expert group, with the list 
 | shared gate/up | inside gate/up | 55 | separate kernel, runs beside the router |
 | down | 99 | 125 | two jobs loaded ahead instead of one, routed and shared experts in separate loops, still two blocks per SM |
 
-Register counts are from ptxas. They are not a speed measurement. The down change is the less certain of the two.
+The register counts from ptxas are compared with [hardware counters and timings](#what-explains-the-speedup).
 
 The packed-input dense, router and HC kernels hold eight rows and stay stock. Above 16 rows the router and GDN gate projections change their summation order, so 16 is the upper bound. The existing graph key covers the selection: the profile is a function of `arm.id` and `m`, and `m` follows from `nseg` and `k` or is stored for ragged shapes.
 
@@ -86,7 +80,7 @@ The optional [telemetry patch](../engine/patches/2.7.1/telemetry271.patch) repor
 
 ### Direct replay, 2026-12-28
 
-[Measurements](../results/workloads/mtp-rows.csv) on Home Lab GPU 1 (RTX 3090, PCIe ×16), QEngine 2.7.1, Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207. Use [p0_direct.run_trial](../replay/p0_direct.py), short decode_sync, greedy, EOS or 512 output tokens, one process per library and K. In each process run 1, 4 and 8 requests in order, resetting prefixes between trials. Use the fixture pool of 229,376 tokens (448 periods), 8 slots, 6 GB archive, 96 MB graphs, no lookup, DFlash or one-warp summation. Use the fast arm from [switch_ab.sh](../broker/switch_ab.sh) without changing the broker. The first trial includes first-use costs. Direct prefill is serial, and generation starts once all requests have their first token. There is no client or broker queue in this measurement.
+[Measurements](../results/workloads/qwen4/mtp-rows.csv) on Home Lab GPU 1 (RTX 3090, PCIe ×16), QEngine 2.7.1, Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207. Use [p0_direct.run_trial](../replay/p0_direct.py), short decode_sync, greedy, EOS or 512 output tokens, one process per library and K. In each process run 1, 4 and 8 requests in order, resetting prefixes between trials. Use the fixture pool of 229,376 tokens (448 periods), 8 slots, 6 GB archive, 96 MB graphs, no lookup, DFlash or one-warp summation. Use the fast arm from [switch_ab.sh](../broker/switch_ab.sh) without changing the broker. The first trial includes first-use costs. Direct prefill is serial, and generation starts once all requests have their first token. There is no client or broker queue in this measurement.
 
 The native reference (f1f1aded) and candidate (bfc69727, source c0f342b) matched all 26 requests at K=1 and K=2. Checks covered hashes of 13,312 output IDs, draft counters, cache lengths (all zero), and step-by-step batch sizes and token counts. This does not check full MTP logits or prefix reuse. At K=2 with eight sessions the full batch has 24 rows and still uses stock kernels. Its median step was 19.43 ms vs native 19.38 ms.
 
@@ -116,9 +110,9 @@ Separate runs with the optional telemetry patch, K=1, eight sessions. Both match
 
 Stock grouped gate/up allocates four row tiles. Limiting the wide path to two tiles cuts registers from 157 to 80. Measured active warps rose from 24.33% to 47.34% and DRAM throughput from 72.73% to 92.57% of peak. Mean stock gate/up was 173.56 µs, versus 130.20 µs routed plus 10.48 µs shared. The latter can overlap the router. Stock down took 89.42 µs vs 81.93 µs with two-job lookahead. These are component measurements. The first ABBA also enabled dependent GDN and wide attention, so the 14.34% cannot be attributed entirely to MoE.
 
-[Second ABBA](../results/workloads/mtp-active.csv), GPU 1, 864de8f5fa34. The only changed device code between bfc69727 (old1/old2) and bf4be1d8 (c1/c2) was sm86_down_rows, verified with [compare_cubin.py](../tools/hardware/compare_cubin.py) across 1,809 text and 2,090 constant sections. Reusing activation row zero for inactive columns improved eight-session K=1 decode from 1048.90 to 1068.26 tok/s (+1.85%), and total time fell from 4.929 to 4.859 s. One and four sessions changed by +0.19% and +0.10%, within variation. The wide kernel is inactive for those full batches. Both K=1 repeats and the K=2 check (c3) matched native outputs, draft counters and cache lengths.
+[Second ABBA](../results/workloads/qwen4/mtp-active.csv), GPU 1, 864de8f5fa34. The only changed device code between bfc69727 (old1/old2) and bf4be1d8 (c1/c2) was sm86_down_rows, verified with [compare_cubin.py](../tools/hardware/compare_cubin.py) across 1,809 text and 2,090 constant sections. Reusing activation row zero for inactive columns improved eight-session K=1 decode from 1048.90 to 1068.26 tok/s (+1.85%), and total time fell from 4.929 to 4.859 s. One and four sessions changed by +0.19% and +0.10%, within variation. The wide kernel is inactive for those full batches. Both K=1 repeats and the K=2 check (c3) matched native outputs, draft counters and cache lengths.
 
-[Warm control](../results/workloads/mtp-warm.csv), 4cffaeed43a8. Repeat K=1 without reloading B (bw), then A (aw), resetting prefixes each trial. After excluding the first trial, the median first-token time at one session was 93.66 vs 94.75 ms. The initial cold difference did not persist. This does not rule out a cold-start regression.
+[Warm control](../results/workloads/qwen4/mtp-warm.csv), 4cffaeed43a8. Repeat K=1 without reloading B (bw), then A (aw), resetting prefixes each trial. After excluding the first trial, the median first-token time at one session was 93.66 vs 94.75 ms. The initial cold difference did not persist. This does not rule out a cold-start regression.
 
 ### Gate/up and INT8 follow-up on SM86
 
@@ -131,7 +125,7 @@ Stock grouped gate/up allocates four row tiles. Limiting the wide path to two ti
 
 [Marlin](https://github.com/IST-DASLab/marlin) reuses activations across weight loads. Its FP16 reduction would change our arithmetic. The [dual-3090 vLLM experiments](https://github.com/lulakien/qwen4-35b-a3b-2x3090/blob/main/notes/moefast.md) also select by row count, but QEngine already fuses routing at up to eight rows. [qwengine](https://github.com/satellitedown/qwengine/blob/HEAD/src/kernels/moe/moe_decode.cu) is a useful reference for overlapping down-projection loads with gate/up. Its NVFP4 layout differs from KF4.
 
-[TP1 replay](../results/workloads/mtp-projections.csv), f3d7c9fe5c2f. Apply perm only at 2048×4096, 9–16 rows and five warps. Repeat the [long fixed-order protocol](OPENCODE-MTP.md#eight-long-histories-with-prefix-reuse) in ABBA order (ee3a87898cc3 / c45485b3b2cc). All four runs matched native on 12288 IDs each, draft counters, cache lengths and step sizes. Mean summed decode changed from 12.451 to 12.389 s (+0.49%). Keep experimental given the small effect and only two repeats.
+[TP1 replay](../results/workloads/qwen4/mtp-projections.csv), f3d7c9fe5c2f. Apply perm only at 2048×4096, 9–16 rows and five warps. Repeat the [long fixed-order protocol](OPENCODE-MTP.md#eight-long-histories-with-prefix-reuse) in ABBA order (ee3a87898cc3 / c45485b3b2cc). All four runs matched native on 12288 IDs each, draft counters, cache lengths and step sizes. Mean summed decode changed from 12.451 to 12.389 s (+0.49%). Keep experimental given the small effect and only two repeats.
 
 ### Two-stage PP input experiment
 
@@ -139,6 +133,6 @@ Apply [pp-w8.patch](../engine/patches/2.7.1/pp-w8.patch) alone with `patch -p0` 
 
 [Nsight Systems](../results/nsys/mtp-projections.csv), d914f5e88aed vs a6d1449ed1c2, same cached 20-call range. On GPU 0 the 9216×2048 projection fell from 32.65 to 25.02 µs plus 1.63 µs for packing. On GPU 1 it fell from 32.59 to 25.13 + 1.64 µs. The 12288×2048 projection including packing fell from 37.85 to 34.37 µs and from 40.04 to 37.14 µs respectively. Counts can differ at capture boundaries.
 
-[HTTP](../results/workloads/mtp-long.csv), d914f5e88aed, same 21/19 split and 6 GB archive. In one pair the two cached waves took 9.164 s total on stock (ppbigdeepstock1) and 9.202 s packed (ppbigdeeppack1). Per-session mean server decode time fell from 3.498 to 3.448 s. No demonstrated client gain. Leave disabled by default.
+[HTTP](../results/workloads/qwen4/mtp-long.csv), d914f5e88aed, same 21/19 split and 6 GB archive. In one pair the two cached waves took 9.164 s total on stock (ppbigdeepstock1) and 9.202 s packed (ppbigdeeppack1). Per-session mean server decode time fell from 3.498 to 3.448 s. No demonstrated client gain. Leave disabled by default.
 
-[Direct controls](../results/workloads/mtp-projections.csv), d914f5e88aed then 1fd17664735b. The first PP pair matched all 12288 output IDs but differed on one draft counter. With the default persistent scheduler even same-build repeats changed full replies (10/24 native, 2/24 packed), despite constant admission order and prefixes. The second native run was also slower. No causal attribution from those times. In f86b652c9fe9 both builds used FLASH_PPB_PERSIST=0 to run bounded rounds. All 12288 IDs, draft counters, prefix lengths and per-step return sizes matched. Summed decode took 16.350 s stock and 16.514 s packed. This does not establish equivalence with persistence enabled. CSV comparisons use the first native PP run for persistent rows and the native round control for round rows.
+[Direct controls](../results/workloads/qwen4/mtp-projections.csv), d914f5e88aed then 1fd17664735b. The first PP pair matched all 12288 output IDs but differed on one draft counter. With the default persistent scheduler even same-build repeats changed full replies (10/24 native, 2/24 packed), despite constant admission order and prefixes. The second native run was also slower. No causal attribution from those times. In f86b652c9fe9 both builds used FLASH_PPB_PERSIST=0 to run bounded rounds. All 12288 IDs, draft counters, prefix lengths and per-step return sizes matched. Summed decode took 16.350 s stock and 16.514 s packed. This does not establish equivalence with persistence enabled. CSV comparisons use the first native PP run for persistent rows and the native round control for round rows.

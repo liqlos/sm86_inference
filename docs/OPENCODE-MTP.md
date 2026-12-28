@@ -145,7 +145,7 @@ The difference from the best v32 run is −2.1% in generation and about 1% in to
 
 ## Eight long histories with prefix reuse
 
-QEngine 2.7.1, Qwen4 KF4 DenseINT8, K=1, eight dynamic slots, 229376 shared KV tokens, 96 MB graphs. [Per-request results](../results/workloads/mtp-long.csv) measure the server in the existing broker image over loopback, without broker queues or CLI calls. Each wave starts eight simultaneous chat requests, temperature 0, seed 1234, 512 output tokens each, including reasoning. Both builds force step_batch. Follow-ups use fixed assistant and user messages so different generations cannot change subsequent inputs.
+QEngine 2.7.1, Qwen4 KF4 DenseINT8, K=1, eight dynamic slots, 229376 shared KV tokens, 96 MB graphs. [Per-request results](../results/workloads/qwen4/mtp-long.csv) measure the server in the existing broker image over loopback, without broker queues or CLI calls. Each wave starts eight simultaneous chat requests, temperature 0, seed 1234, 512 output tokens each, including reasoning. Both builds force step_batch. Follow-ups use fixed assistant and user messages so different generations cannot change subsequent inputs.
 
 Use the [parallel client's](../opencode/parallel_ab.py) eight windows, ending 4000 + 300 × session tokens before the end (another 24000 for session 7). Decode the preceding 18000 tokens into each review prompt. The three waves contain 142927, 143159 and 143391 prompt tokens after templating. The private fixture and runner are under Home Lab `mtp-rows/build/long*`.
 
