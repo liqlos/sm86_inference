@@ -65,11 +65,28 @@ For `prefix_reuse`, warm `shared_prefix_ids` once before admitting the measured 
 - Repeat order: `forward` and `reversed`
 - Required per-request / per-step telemetry fields are frozen in `manifest["telemetry_fields"]` (covers `active_segments`, `verify_rows`, `selected_path`, `draft_ms`, `verify_ms`, `expert_misses`, `pcie_h2d_bytes`, `queue_wait_ms`, `prefill_wait_ms`, `ttft_ms`, `itl_ms`, `e2e_ms`, `accepted_drafts`, `proposed_drafts`, `output_sha256`, `logit_row_sha256`).
 
+## Runners, planner and reporting
+
+- Direct engine runner: [replay/p0_direct.py](../replay/p0_direct.py) (`decode_sync`, `staggered`, `prefix_reuse`). Feeds frozen integer `token_ids` directly to `Engine.start`, records per-step `(active_segments, verify_rows, step_ms, tokens_out)` and per-prefill `interrupted_slots` events, and attributes neighboring prefill durations to `prefill_wait_ms`.
+- HTTP/broker runner: [opencode/p0_broker.py](../opencode/p0_broker.py) (`simultaneous`, `staggered`, `prefix_reuse`). Reconstructs exact chat messages via `reconstruct_messages()` (verified 24/24 exact token ID matches across `short`, `long`, and `prefix`), sends `X-Request-Id` without OpenCode CLI metadata, and records SSE chunk ITL (`itl_basis="sse_chunk"`).
+- Report and comparator: [replay/p0_report.py](../replay/p0_report.py) (stdlib only). Validates required `telemetry_fields`, joins strictly by `request_id`, separates `decode_only_tps` from `agg_gen_tps` (same `step_tok_sum` numerator) and `prefill_wait_ms`, ranks `(nsg, m)` shapes by total step time, computes ABBA repeat spread, and reports `equivalent` and `logits_verified` separately.
+- Sweep planner: [replay/p0_plan.py](../replay/p0_plan.py) (dry-run by default). Emits balanced `forward`/`reversed` (ABBA) command sequences and keeps `--audit-logits` restricted to `n=1, k=0` separate from timing runs. Supports `--native-lib`, `--fast-lib`, and `--with-fast-defaults`.
+- Offline tests: [tests/test_p0_harness.py](../tests/test_p0_harness.py) (mock `Engine`, local mock SSE server, schema/repeat/comparison/planner checks).
+
+### QEngine 2.7.1 `qfn` findings from source review
+
+1. **`qe_set_ignore_eos` is not implemented in `src/models/qfn/`.** Calling it is a no-op on Qwen4 2.7.1; `max_tokens` acts as a cap via `qe_set_limit(slot, max_tokens - 1)`, and EOS may terminate early. `p0_direct.py` checks `engine.fns` at runtime and records `effective_stop_policy` honestly.
+2. **`qe_debug_logits` returns only the last head row (`capi_control.inc:532`).** `p0_direct.py` enforces `n=1` and `k=0` when `--audit-logits` is enabled.
+3. **`proposed_drafts` in direct runs without `spec_io` is an upper bound (`min(k, remaining - 1)`).** Records mark `proposed_drafts_basis="upper_bound_k"` when `k > 0`.
+4. **`FLASH_PROF_STEPS=a,b` is built into `capi_step.inc:612`** for Nsight Systems capture of batched decode steps when profiling begins.
+
 ## Verify without a GPU
 
 ```bash
 python3 replay/p0_fixture.py verify
 python3 replay/p0_fixture.py summary
+python3 -m unittest discover -s tests -v
+python3 replay/p0_plan.py --mode direct --tiers short long prefix --repeats 2 --with-fast-defaults | head -n 20
 ```
 
 With the repository's tokenizer files in `build/tokenizer` and `build/replay-env`:
@@ -78,6 +95,6 @@ With the repository's tokenizer files in `build/tokenizer` and `build/replay-env
 build/replay-env/bin/python replay/p0_fixture.py verify --check-tokenizer
 ```
 
-## Next P0 step
+## Next P0 step (when GPUs are free)
 
-Implement the P0 direct-engine harness (`decode_sync`, `staggered`, `prefix_reuse`) and HTTP/broker harness (`simultaneous`, `staggered`, `prefix_reuse`) that load `p0-coding-v1`, emit the frozen `telemetry_fields` keyed by explicit `request_id` (removing `(prompt - cached, tokens)` matching), and add a report script computing TTFT, ITL, per-session and aggregate throughput, prefill-wait separation, and cross-repeat spread.
+On the GPU host, verify checkout layout, reservations, `CUDA_VISIBLE_DEVICES` (single card), `PYTHONPATH` (`build/native271/engine/server`), and active broker profile. Run the separate `n=1, k=0` `--audit-logits` correctness pass first, then run untimed ABBA sweeps via `p0_plan.py` (direct first, broker separately) and summarize with `p0_report.py --compare native_step_batch fast_step_batch`.

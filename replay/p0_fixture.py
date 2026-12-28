@@ -831,6 +831,63 @@ def verify_fixture(
     )
 
 
+def reconstruct_messages(
+    manifest: dict[str, Any], tier: str, task_id: str, tokenizer_dir: Path
+) -> list[dict[str, str]]:
+    """Reconstruct exact OpenAI chat messages matching the frozen fixture task."""
+    commit = manifest["source_commit"]
+    if tier == "prefix":
+        ptier = manifest["tiers"]["prefix"]
+        task = next(t for t in ptier["tasks"] if t["id"] == task_id)
+        prefix_raw = sanitize_code(
+            git_show_text(commit, ptier["shared_prefix_source"])
+        ).splitlines()
+        prefix_body = (
+            f"Shared repository patch ({ptier['shared_prefix_source']}):\n```diff\n"
+            + "\n".join(prefix_raw[: ptier["shared_prefix_lines"]])
+            + "\n```\n\n"
+        )
+        suffix_body = (
+            f"Task: {task['title']} Focus specifically on interactions with "
+            f"{task['focus_source']} and provide actionable verification steps."
+        )
+        expected_prefix = format_prefix_header(ptier["shared_prefix_source"]) + (
+            "\n".join(prefix_raw[: ptier["shared_prefix_lines"]]) + "\n```\n\n"
+        )
+        if sha256_text(expected_prefix) != ptier["shared_prefix_text_sha256"]:
+            raise ValueError(f"prefix text SHA mismatch for {task_id}")
+        return [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": prefix_body + suffix_body},
+        ]
+
+    task = next(t for t in manifest["tiers"][tier]["tasks"] if t["id"] == task_id)
+    spec = next(s for s in TASK_SPECS if s["id"] == task_id)
+    paths = (
+        [spec["primary"], *spec["extra_sources"]]
+        if tier == "long"
+        else [spec["primary"]]
+    )
+    sections = [(p, git_show_text(commit, p)) for p in paths]
+    tok, tpl, _ = load_renderer(tokenizer_dir)
+    rendered, ids, _ = take_lines_to_budget(
+        tok, tpl, task["title"], sections, task["target_tokens"]
+    )
+    if sha256_text(rendered) != task["rendered_sha256"]:
+        raise ValueError(f"rendered SHA mismatch for {tier}/{task_id}")
+    if sha256_ids(ids) != task["token_ids_sha256"]:
+        raise ValueError(f"token_ids SHA mismatch for {tier}/{task_id}")
+    # Recover exact user message body between the framing markers.
+    marker = "<|im_start|>user\n"
+    end_marker = "<|im_end|>\n<|im_start|>assistant\n<think>"
+    start = rendered.index(marker) + len(marker)
+    stop = rendered.rindex(end_marker)
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": rendered[start:stop]},
+    ]
+
+
 def summarize_fixture(manifest_path: Path) -> None:
     manifest = json.loads(manifest_path.read_text("utf-8"))
     print(f"Fixture: {manifest['fixture_id']} ({manifest['schema']})")
