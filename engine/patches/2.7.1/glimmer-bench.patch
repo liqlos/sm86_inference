@@ -1,0 +1,68 @@
+--- src/models/glimmer/main.cpp
++++ src/models/glimmer/main.cpp
+@@ -672,11 +672,17 @@
+         // N conversations at once, prompts: the lines of FILE in turn. Timed while all of them run; then each text's hash, which must not depend on N
+         std::ifstream f(ids_file);
+         std::string line;
+-        std::vector<std::vector<int>> prompt, text(at_once);
++        std::vector<std::vector<int>> prompt;
+         while (std::getline(f, line)) { std::vector<int> v; const char* p = line.c_str(); char* q; for (long x; (x = strtol(p, &q, 10)), q != p; p = q) v.push_back((int)x); if (v.size() > 1) prompt.push_back(v); }
++        e.warmup();
++        for (int repetition = 0; repetition < 3; repetition++) {
++        for (int concurrency : {1, 4, 8}) {
++        const int count = concurrency;
++        std::vector<std::vector<int>> text(count);
+         Sessions s(e, c.slots, (size_t)1 << 30);
+         std::vector<int> slot;
+-        for (int i = 0; i < at_once; i++) {
++        const double admission_start = now();
++        for (int i = 0; i < count; i++) {
+             const std::vector<int>& v = prompt[i % prompt.size()];
+             Sampling m = smp;
+             m.seed += i / prompt.size();
+@@ -684,28 +690,39 @@
+             if (slot[i] < 0 || s.prefill(slot[i], 1 << 30) != 1) throw std::runtime_error("no room");
+             text[i].push_back(s.first(slot[i])), s.set_limit(slot[i], gen - 1);
+         }
++        const double admission_ms = now() - admission_start;
+         long tokens = 0, steps = 0, rows = 0;
+         const double t1 = now();
+         double all = 0;
+-        std::vector<char> over(at_once, 0);
+-        for (int left = at_once; left;) {
++        std::vector<char> over(count, 0);
++        for (int left = count; left;) {
+             std::vector<int> run, who;
+-            for (int i = 0; i < at_once; i++) if (!over[i]) run.push_back(slot[i]), who.push_back(i);
++            for (int i = 0; i < count; i++) if (!over[i]) run.push_back(slot[i]), who.push_back(i);
+             long had = 0, has = 0;
+             for (int i : run) had += s.running(i)->drafted + s.running(i)->looked;
+             std::vector<std::vector<int>> o;
+             s.step(run, o);
+             for (int i : run) has += s.running(i)->drafted + s.running(i)->looked;
+-            if (left == at_once) { steps++, rows += has - had + left; for (const auto& t : o) tokens += t.size(); }
++            if (left == count) { steps++, rows += has - had + left; for (const auto& t : o) tokens += t.size(); }
+             for (size_t k = 0; k < run.size(); k++) {
+                 std::vector<int>& t = text[who[k]];
+                 t.insert(t.end(), o[k].begin(), o[k].end());
+-                if (o[k].empty() || (int)t.size() >= gen || t.back() == END_OF_TEXT || t.back() == END_OF_TURN) { if (left == at_once) all = now() - t1; over[who[k]] = 1, left--; }
++                if (o[k].empty() || (int)t.size() >= gen || t.back() == END_OF_TEXT || t.back() == END_OF_TURN) { if (left == count) all = now() - t1; over[who[k]] = 1, left--; }
+             }
+         }
+-        printf("%d conversations at once: %.1f tok/s together, %.1f each; %.2f tokens and %.1f rows per step of %.2f ms (%ld steps); hashes", at_once, tokens / all * 1e3, tokens / all * 1e3 / at_once, (double)tokens / steps, (double)rows / steps, all / steps, steps);
++        printf("%d conversations at once: %.1f tok/s together, %.1f each; %.2f tokens and %.1f rows per step of %.2f ms (%ld steps); hashes", count, tokens / all * 1e3, tokens / all * 1e3 / count, (double)tokens / steps, (double)rows / steps, all / steps, steps);
+         for (const auto& t : text) { uint64_t h = 1; for (int x : t) h = mix64(h * 31 + (uint64_t)x); printf(" %06x", (unsigned)(h & 0xffffff)); }
++        long total = 0;
++        for (const auto& t : text) total += t.size();
++        const double decode_ms = now() - t1;
++        printf("TIMING prefill_ms=%.3f decode_ms=%.3f total_tokens=%ld group_e2e_tok_s=%.3f\n",
++               admission_ms, decode_ms, total, total * 1000. / (admission_ms + decode_ms));
+         printf("\nhost in a step: %.3f ms from the drafts to the step's launch, %.3f ms from its tokens to the drafts' launch (%.0f steps)\n", s.host_s[0] / s.host_s[2] * 1e3, s.host_s[1] / s.host_s[2] * 1e3, s.host_s[2]);
++        printf("\nBENCH repeat=%d sessions=%d\n", repetition + 1, count);
++        fflush(stdout);
++        for (int sl : slot) { s.release(sl); e.truncate(sl, 0); }
++        }
++        }
+     } else if (mode == "--together") {
+         return together_mode(e, ids, depths, tg_convs, tg_each);
+     } else if (mode == "--together-many") {

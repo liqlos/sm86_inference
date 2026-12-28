@@ -3,11 +3,87 @@
 ## Resume here
 
 - **Phase** — Prepare local QEngine 2.7.1 SM86 PRs, isolated A/B and issue drafts on main. Single-3090 Muse Glimmer baseline in parallel.
-- **Current action** — GPU1 exact 7af615c5899b then audit 6b213ec5565a. Glimmer GPU0 3ee6b9532fc0. Host builds 69876/88923/71119/67445. Keep uploads and publication disabled.
-- **Next action** — Inspect results in build/upstream and finish timing before proposing publication. Add remaining patches after checks.
+- **Current action** — First pair under direct test 518a1231e97c (3/15 complete when sampled). PP exclusion 8bb74dd29c8c queued. CPU down 69876. Local changes in upstream README, replay/upstream.py, qwen4 microbench and traces.
+- **Next action** — Review final Qwen4 case medians and counters, complete both independent tests and PP guard. Keep drafts local.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Journal
+
+### 2026-12-28 17:09 UTC — Glimmer single-card baseline complete. [Setup and numbers](README.md#muse-glimmer-15-30b-on-one-rtx-3090) checked against all 12 CSV medians and native 36-run file. The CLI-only diff applies to stock. Qwen4 cuobjdump 59889 completed. Matched unmodified tool compare_cubin.sections() by cubin and symbol, normalizing anonymous namespace tags and default template arguments only. Both candidates preserve all 1,240 code and 1,482 constant sections byte for byte. Asked for an independent editorial review.
+
+### 2026-12-28 17:06 UTC — Maintainer reviewed binary identity in [#194](https://github.com/bpx03/QEngine/pull/194), requested small in-engine contributions in [#202](https://github.com/bpx03/QEngine/pull/202), and verified fallback in [#199](https://github.com/bpx03/QEngine/pull/199). Confirmed Glimmer b1cb9f02b239 captured 24 dominant solo decode kernels averaging 91.1% of peak DRAM throughput with matching short output hashes.
+
+### 2026-12-28 17:05 UTC — GitHub main is still 6c62e6df, exactly the measured source. No separate .github issue or PR templates in this revision. Submitted PP control 8bb74dd29c8c to verify original dispatch and generated IDs across both stages using forced single-group 8×K1 and 4×K2.
+
+### 2026-12-28 17:05 UTC — Glimmer 473563ac5663 finished. All 72 grouped tests reached 128 tokens each, matching 24-bit hashes of the native runs. [Draft controls](results/workloads/glimmer-draft-ab.csv) now include long cases. 18 lab tests, Ruff, patch identity and apply checks passed. Study CONTRIBUTING, templates and relevant accepted/rejected examples before final draft review.
+
+### 2026-12-28 17:03 UTC — Jobs cc929d565e1e and 6b4479480eb0 passed. All 23 CLI lines identical, 601 IDs each. Final 48-case [gate](results/microbench/qwen4-gate.csv) and [down](results/microbench/qwen4-down.csv) buffers match. Eight-warp down loses a median 6.9% throughput on deliberately concentrated 10-expert routing, gains 10.9% with 256. Do not generalize a kernel gain. CPU pipe 52303 linked. PP probe uses one persistent group to exercise a qualifying row count, no timing claims.
+
+### 2026-12-28 17:00 UTC — Queued 6b4479480eb0 to repeat the 48-case probes against each final kernel, 25 timing rounds. Check exit and row count before copying sanitized results.
+
+### 2026-12-28 17:00 UTC — Applied Astra's comments to the issue and both descriptions, confirmed three qe_build.txt identities and shared-library hashes. Gate linked both Flash-Next targets. Router 96843 failed, isolated from this work.
+
+### 2026-12-28 16:59 UTC — Astra verified both independent diffs, dispatch guards, graph eligibility and 32 original NCU samples. The 4×K2 example requires the K1 cap disabled. Count active output elements separately from padding. Confirmed generated qe_build_id.h at stock 6c62e6df, gate c339bbe and down 9d23502. Gate passed 78 CTest and 24 model-free Python scripts. Placement built (71280). Router build fails at router.cuh:274 and stays outside the pair.
+
+### 2026-12-28 16:55 UTC — Job 518a1231e97c rotates stock → off → on, on → stock → off, off → on → stock per patch. Fifteen model loads in one allocation, nine cases each, three clean shared controls. Inspect build/upstream/moe*-*.jsonl to resume after interruption.
+
+### 2026-12-28 16:55 UTC — User asked whether PRs were actually prepared. Confirmed the two existing branches, Astra code review and outstanding speed/CPU/draft work. Gate CTest 78/78 passed. No publication.
+
+### 2026-12-28 16:54 UTC — Pgu compiler 20747 now passed (fd98c382). Independent runs will use the revised binaries, with old hashes kept only for controls.
+
+### 2026-12-28 16:53 UTC — Corrected demangled template includes every typed integer. The NVTX-tagged profile remains separate from direct speed.
+
+### 2026-12-28 16:53 UTC — Profile d62fc09f3cf6 passed. NCU 4dd5ccc5277c matched no kernels because full demangled names have (int) prefixes. Adjust the filter to the actual profiler listing. Smallgu 59734 linked. Added expert placement data and incomplete-report rejection.
+
+### 2026-12-28 16:50 UTC — PDN 67350 linked, SHA dcb5ada6. First pgu compiler process exited with the known arity mismatch. GPU0 jobs pending the broker reservation estimate for GPU1, no duplicate runs.
+
+### 2026-12-28 16:50 UTC — Long-input Glimmer uses the same runner and 128-token cap at 1/4/8 sessions, on then off for each kind. Reverse the short order to avoid always running DFlash second.
+
+### 2026-12-28 16:49 UTC — The native --many benchmark stops timing at first completion and omits initial admissions. Use the same main-only measurement build for full-group times on long input. Other host CPU workloads observed, so these are descriptive baselines.
+
+### 2026-12-28 16:49 UTC — Targeted graph-node profiling uses a 24-call sample after eight qualifying calls, uncontrolled application clocks and cache.
+
+### 2026-12-28 16:49 UTC — 065e12ca8660 succeeded. NCU saw 89% peak DRAM throughput on two decode product shapes, but solo sampled <2,3,8,1,1> instead of the 1,242-call specialization. Request the latter by template name.
+
+### 2026-12-28 16:48 UTC — Queued 14 fresh CLI processes on GPU1 with 45-minute budget. They compare generated IDs only. Stop and diagnose on the first mismatch.
+
+### 2026-12-28 16:48 UTC — Long trace contains 160 k_qsa_rowp<true> launches with RawKV, zero for the short inputs. First pgu build failed because its job calls passed a removed argument. Corrected in a4f790f.
+
+### 2026-12-28 16:47 UTC — PDN 83127 terminated before linking, expected diagnostics from the unclosed else. Reapplying only the changed scale loop to 1628fe1.
+
+### 2026-12-28 16:47 UTC — Queued Glimmer hardware counters for four and one sessions, with NVTX decode filter. Completed initial output cross-checks on instrumented and pristine runners.
+
+### 2026-12-28 16:46 UTC — 57893ff3ccdc passed, hashes match for all three traces. k_chunk accounts for 87.6–87.7% of summed admission kernels, k_prefill for 53.7–65.7% in decode. Select 24 decode launches for a hardware-counter check.
+
+### 2026-12-28 16:46 UTC — Glimmer 57893ff3ccdc produced three NVTX-tagged traces. The kernel called k_prefill also runs in decode, which the unmarked whole-process profile hid.
+
+### 2026-12-28 16:46 UTC — Rows 76743 linked (caae18fd). RawKV 778eda6 off/on passed both 512 and 256 K=0 logit and ID hashes in 7413208ee870. PDN 1628fe1 had an unclosed scale branch, fixed by 62db776. Glimmer profiles available at 1/4/8.
+
+### 2026-12-28 16:44 UTC — Queued separate CUDA graph node traces for raw, attention, projection, HC and index. Public prompts cover K=0, K=1, batch paths and 10K selection.
+
+### 2026-12-28 16:44 UTC — Adapt the short Nsight Systems probe to include the 10,238-token case. A branch flag alone does not show an optimization executed.
+
+### 2026-12-28 16:44 UTC — Glimmer fixtures reproduced byte for byte (58622) and index compiled (67445). Standalone index runner uses set_serving only through C API, so verify dispatch via direct traces.
+
+### 2026-12-28 16:43 UTC — 112b4c5d2b33 matched 768 logit rows for narrow, QKV and HC individually. Compiled Glimmer main with two NVTX ranges, keeping the native engine object files.
+
+### 2026-12-28 16:43 UTC — Glimmer QEngine root verified at 6c62e6df. No numerical code changes for tracing.
+
+### 2026-12-28 16:43 UTC — The first Glimmer trace includes cold start and graph launches, which hide the kernels in actual decode. Verified primary source and native checkpoint storage. Projection passed 768 logit rows.
+
+### 2026-12-28 16:42 UTC — Rebuilding only changed rows target using the verified 680099a worktree and 61f3206 delta. GPU0 free.
+
+### 2026-12-28 16:42 UTC — SSH 71119 stopped with eight unresolved identifiers, all provided by the native flash namespace. 61f3206 includes the W8 tile from inside flash and adds the probe site.
+
+### 2026-12-28 16:42 UTC — Scoped auxiliary work to the measured decode and prefill operations. Keep edits, patches and unpublished drafts local.
+
+### 2026-12-28 16:42 UTC — Glimmer GPU0 3ee6b9532fc0 completed 36 A/B cases, GPU released. Narrow matched all 768 stock logit rows. Rows 680099a compiler could not resolve native helpers outside namespace flash. Fixed in 61f3206.
+
+### 2026-12-28 16:40 UTC — Corrected 778eda6 built as raw (3acd0d2a), separate from historical prefill (6dec22e3). HCU and QSA stream-scheduling subcases are now isolated.
+
+### 2026-12-28 16:40 UTC — Recovered by keeping the complete reference and scheduling already-linked candidates. The failed attempt left no partial candidate files.
+
+### 2026-12-28 16:40 UTC — 7af615c5899b passed all nine 601-ID lines. 6b213ec5565a verified a second pristine run against stock on 768 rows, then stopped at a missing raw library before it linked. No candidate audit output was written. Keep the valid reference.
 
 ### 2026-12-28 16:38 UTC — Both independent patches apply cleanly to 6c62e6df. Lab tests 18/18 and Ruff passed. [MoE counters](results/ncu/qwen4-upstream-moe.csv) and [graph counts](results/nsys/qwen4-upstream.csv) checked. New [patch collection](engine/patches/2.7.1/upstream/) includes reproduction instructions.
 

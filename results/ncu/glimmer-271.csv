@@ -1,0 +1,4 @@
+sessions,kernel,calls,launch__registers_per_thread,gpu__time_duration.sum,dram__bytes_read.sum,l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum,lts__t_sectors_op_read.sum,smsp__issue_active.avg.pct_of_peak_sustained_active,sm__warps_active.avg.pct_of_peak_sustained_active,dram__throughput.avg.pct_of_peak_sustained_elapsed,sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_active
+1,"k_prefill<2, 3, 8, 1, 1>",24,122.0,170877.3333,137546965.3333,5086536.0,5084441.9167,28.8942,16.67,89.5487,30.4371
+4,"k_prefill<2, 2, 8, 2, 1>",24,96.0,172462.6667,137646901.3333,5357664.0,5348887.7917,48.6146,33.33,89.0738,40.3987
+1,"k_prefill<2, 2, 8, 1, 1>",24,115.0,165628.0,135408922.6667,4820400.0,4818434.6667,29.0917,16.67,91.0779,20.8758

@@ -68,6 +68,33 @@ On the ×4 link, [ahead_count](https://github.com/bpx03/QEngine/blob/v2.7.1/src/
 
 In the CSV, nemohostbase and nemoreverse are unprofiled native measurements, nemoboundedtrace is the separate Nsight run and nemoahead40 is the override. matched_outputs counts matching sequences up to the output cap against the first native run of each size and concurrency. Reference rows are blank.
 
+## Muse Glimmer 1.5 30B on one RTX 3090
+
+QEngine 2.7.1 (`6c62e6df`), [Meta INT4 and assistant checkpoints](https://github.com/bpx03/QEngine/blob/6c62e6df/docs/models/muse-glimmer-1.5.md#model-files) at `a40eef96` and `1966a87a`. Both fit on one 24 GB card. The engine reports 13.68 GB for weights, 1.46 GB for the assistant and 8.32 GB for K/V. This dense model uses QEngine's own Glimmer engine. No Qwen4 kernels were ported.
+
+[Assistant off → on](results/workloads/glimmer-draft-ab.csv), aggregate tokens/s, median of three repeats per condition. Each conversation generates 128 tokens. Prefill includes serial admissions through the first token. Decode counts the remaining 127 tokens per conversation until **all** finish. End to end includes both phases. The [native runner](results/workloads/glimmer-native.csv) reports a different rate, measured only until the first conversation finishes.
+
+| Input per conversation | Sessions | Prefill | Decode | End to end |
+|---|---:|---:|---:|---:|
+| Code, 512 | 1 | 2,837 → 2,763 | 57 → 186 | 53 → 147 |
+| Code, 512 | 4 | 2,908 → 2,725 | 218 → 588 | 168 → 317 |
+| Code, 512 | 8 | 2,801 → 2,668 | 428 → 898 | 268 → 384 |
+| Code, 10,240 | 1 | 3,628 → 3,641 | 55 → 227 | 25 → 38 |
+| Code, 10,240 | 4 | 3,622 → 3,321 | 206 → 737 | 37 → 39 |
+| Code, 10,240 | 8 | 3,320 → 3,517 | 392 → 1,029 | 38 → 42 |
+| Text, 512 | 1 | 2,866 → 2,797 | 57 → 390 | 53 → 251 |
+| Text, 512 | 4 | 2,906 → 2,839 | 218 → 796 | 169 → 376 |
+| Text, 512 | 8 | 2,937 → 2,870 | 430 → 1,350 | 272 → 470 |
+| Text, 10,240 | 1 | 3,682 → 3,632 | 56 → 328 | 25 → 40 |
+| Text, 10,240 | 4 | 3,645 → 3,487 | 210 → 488 | 37 → 40 |
+| Text, 10,240 | 8 | 3,649 → 3,326 | 396 → 805 | 41 → 39 |
+
+These gains come from native speculative decoding on [synthetic prompts](replay/glimmer_fixtures.py) made from repeated QEngine source and documentation. Repetition can favor drafting. Slow admission dominates long inputs with short replies. At eight long text prompts, doubling decode throughput did not improve total time. The runs share a host with other CPU work and some measurements on the other card. Small differences need an isolated retest. All 72 instrumented groups matched the corresponding native 24-bit output hashes. These checks do not establish logit equality.
+
+[Nsight Systems](results/nsys/glimmer-271.csv) on 512-token code prompts with the assistant enabled attributes 87.6–87.7% of summed admission kernel time to `k_chunk`. Despite its name, `k_prefill` accounts for 53.7–65.7% of summed **decode** kernel time. [Nsight Compute](results/ncu/glimmer-271.csv) measured 89–91% of peak DRAM throughput on three sampled decode shapes (24 calls each). The first target for long prompts is `k_chunk`. For decode, check bytes read per accepted token before adding more arithmetic optimizations.
+
+To reproduce, generate IDs with `python3 replay/glimmer_fixtures.py --source "$QE" --model "$MODEL" --output build/glimmer`. Build with `bash src/models/glimmer/build.sh` in QEngine. Run `glimmer_run --model "$MODEL" --devices 0 --ids "$IDS" --many "$N" --gen 128` with the matching assistant beside the model. Use 1, 4 and 8 conversations and three fresh processes per point. For full timings, apply [the CLI-only patch](engine/patches/2.7.1/glimmer-bench.patch) with `git apply -p0`, rebuild and use `--many 8`. It sweeps all three counts three times per load. Run once with `--drafter off` and once with the assistant. [The parser](replay/glimmer_report.py) reads `kind-length-N-repeat.log` for native runs and `kind-length-off.log` or `kind-length-on.log` with `--ab`.
+
 ## Inspect the evidence
 
 Run this from the repository root with Python 3.11+ and Bash or Zsh. It reconstructs 18 comparisons from recorded client and engine logs without a GPU, model weights or a running server.
