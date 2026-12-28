@@ -1,4 +1,4 @@
-# OpenCode with MTP on one RTX 3090
+# OpenCode with MTP on RTX 3090
 
 [Parallel measurements and per-session rates](#parallel-sessions-through-the-main-broker) · [Method](METHOD.md)
 
@@ -155,9 +155,14 @@ At the default 2 GB host archive, logs reported archive eviction. Native reused 
 |---|---:|---:|---:|---:|---:|
 | Native TP1 | 27.945 | 6.232 | 657 | 100.8 | 0.969 |
 | Guarded TP1 | 23.711 | 5.002 | 819 | 122.0 | 0.635 |
+| Native PP, two GPUs | 22.763 | 4.789 | 855 | 142.4 | 1.014 |
 
 Group rate divides 4096 by mean client wall time including admission and prefill. Session rate and TTFT come from QEngine timings. CSV wave 0 is cold, 1–2 cached. “big” denotes 6 GB. Equality columns compare the complete returned message and draft counts to ref1 or refbig1 at the same budget. Even native against itself matched 0/24 complete messages under dynamic scheduling. Admission order varied. HTTP timings describe fixed output lengths only.
 
 **Fixed-order check** (21bd7862c67d). Replay the exact refbig1 prompt IDs shortest first per wave, start_begin → greedy sampling → prefill_more in 2048-token budgets → start_finish. Admit all eight before step_batch. Native and guarded matched 12288/12288 output IDs, all cache lengths, draft counters and per-step output lengths. Cached generation alone took 4.950 + 4.962 vs 4.131 + 4.144 seconds (+19.8% throughput). One pair, without a full logit audit.
 
 **[Nsight Systems](../results/nsys/mtp-long.csv)** (542459dc8075). Profile calls 16–35 with eight active slots in wave 1 separately from timing runs. On GPU 1 the guarded path spent 66.38 of 310.92 ms exclusively in sm86_gate_rows, 45.31 in gemv_w8p_kernel and 37.78 in sm86_down_rows. Host-to-device copies occupied only 3.42 ms without overlap. The largest W8 shape was 768 blocks × 96 threads (21.35 ms summed). [Prior counters and rejected lookahead](P1-DISPATCH.md#isolated-follow-ups-on-gpu-0) favor testing gate/up weight traffic first.
+
+**Two-card PP** (a6d1449ed1c2). Stock mode B placed layers 0–20 on GPU 0 and 21–39 on GPU 1 with all experts resident. Both repeats hit all 16 prefixes but processed 240 and 472 fresh tokens per wave versus 232 each on TP1. Across four cached waves the PP range (4.54–5.10 s) overlaps guarded TP1 (4.88–5.15 s). The observed 4.4% group advantage costs an extra card and a higher median TTFT. Keep TP1 for this workload. PP output equivalence was not established.
+
+In the same 20-call capture window, kernels and copies occupied 222.70 and 232.56 ms of 280.98 ms on the respective GPUs. Peer copies took 3.20 ms for 10 MiB. Both stages used k_route_f, which [requires at most eight rows](https://github.com/bpx03/QEngine/blob/v2.7.1/src/models/qfn/step_layer.cuh#L1676-L1681). The 9–16 row path would miss this workload even with stage-local scratch. Prioritize narrow k_moe_gu on GPU 0 (49.20 ms exclusive) and gemv_w8_kernel on GPU 1 (47.51 ms) before changing layer balance.

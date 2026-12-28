@@ -3,11 +3,15 @@
 ## Resume here
 
 - **Phase** — P1 long cached sessions then P2 stock PP, main, QEngine 2.7.1.
-- **Current action** — 21bd7862c67d succeeded. PP job a6d1449ed1c2 active, build/long-ppbig*.log.
-- **Next action** — Check PP cache hits, per-stage GPU utilization and critical kernels. Append to same results.
+- **Current action** — Complete. No pending experiment jobs. Broker configuration unchanged. Results and log in this checkpoint.
+- **Next action** — Keep TP1 for 8 × 18k. For PP test stage-local narrow MoE and W8 separately with fixed-step validation.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/long* before rerunning. Broker unchanged.
 
 ## Journal
+
+### 2026-12-28 14:19 UTC — a6d1449ed1c2 exited 0. [HTTP and PP results](docs/OPENCODE-MTP.md#eight-long-histories-with-prefix-reuse) checked 192 records, all 512 tokens. PP 855 vs guarded TP1 819 cached tok/s, overlapping wave times and higher median TTFT. No PP equivalence claim.
+
+### 2026-12-28 14:18 UTC — PP mode B split 21/19. k_route_f in step_layer.cuh implies m <= 8 on both stages. No 9–16 row port for this workload. Peer copies 10 MiB in 3.197 ms over 280.979 ms.
 
 ### 2026-12-28 14:15 UTC — [Fixed-order control](docs/OPENCODE-MTP.md#eight-long-histories-with-prefix-reuse) matched all 12288 IDs, cache lengths, draft counts and step sizes. HTTP aggregate 657 to 819 tok/s with unequal replies. Both PP cards loaded all local experts.
 
