@@ -332,10 +332,10 @@ index 0000000..2bee651
 +}
 diff --git a/src/models/qfn/kernels/attention_qsa_cohort.cuh b/src/models/qfn/kernels/attention_qsa_cohort.cuh
 new file mode 100644
-index 0000000..2410acb
+index 0000000..368c22e
 --- /dev/null
 +++ b/src/models/qfn/kernels/attention_qsa_cohort.cuh
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,241 @@
 +// A CTA owns one original warp's tiles. W warps compute QK concurrently,
 +// then four warps divide the V columns and replay all W tiles in order.
 +template<int W = 5>
@@ -409,7 +409,6 @@ index 0000000..2410acb
 +        float sc[4] = {};
 +        asm volatile("cp.async.wait_group 1;" ::: "memory");
 +        __syncwarp();
-+        unsigned packed[4];
 +#pragma unroll
 +        for (int j = 0; j < 16; ++j) {
 +            uint32_t a[4];

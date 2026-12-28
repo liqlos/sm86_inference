@@ -3,9 +3,9 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Recover the full single-session gain in two reviewable changes. Third topic is grouped MoE. Only issue #226 is public.
-- **Current action** — Home Lab GPU fppfull 4e27c8834803, ftpfull 175000e47ac6, fpublicbits b29487e3d743, vfinal145 9cdddc123443, vfinal259 e87ed6e62277, vfinal410 7bd75f912075, fqwd3 4eed8e101f37, fck 6b7213ac809b, fcxcheck b3c9d160c346, fsfull cb9f8dd4bad7. CPU 55698.
-- **Next action** — Collect the two public K=0 output checks and three private full-vocabulary windows. Leave GPU timing until CPU checks finish.
-- **Local evidence** — All guard tests passed. Recording profiler, archive and fallback CSVs, docs/QENGINE-271.md and the upstream draft README with this log. Check git status before staging. Open Glimmer files are outside this phase.
+- **Current action** — Home Lab GPU zv145 5f976f32c678, zv259 5126e2a389d7, zv410 aeefcf6a04b4, zppfull 69a071e24406, ztpfull 03ed5fa23299, zqwd3 c96a8897afbb, zck c8497305b5ff, zcxcheck 08c443f861ba, zsfull 1c9cdca3d7e4, fcmpc f2b3422fdf75, fstdcap 6a21dee01f4b, fsingle 338e3bf4b683, fmtpr b50d0384eb40, flongpub c4dcd3970dd8, realq35 61377f536a29. CPU 55698 66279.
+- **Next action** — Check zv145, zv259 and zv410 against the recorded golden outputs, paying attention to archive pressure. Finish CPU sessions 55698 and 66279 before starting speed measurements.
+- **Local evidence** — Verified A warning cleanup, 6,400 fallback IDs and public checks. Current checkpoint covers decode.patch, upstream README and associated CSVs. Keep unsanitized logs under build/upstream. Open Glimmer files are outside this phase.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
@@ -15,13 +15,13 @@
 | Deliverable | Code and draft | Review and missing evidence |
 |---|---|---|
 | [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Owner-requested GPU coverage added, live body verified. Reviewed drafts still stay local. |
-| A · One-session decode | `perf/qwen4-sm86-decode` 909f6e2 + de316cc. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Sol and Terra reviewed the scheduling and native path changes. Verify the labelled build on CPU, CLI, public and 96-turn inputs |
+| A · One-session decode | `perf/qwen4-sm86-step` f789713 + a9cbf3c. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Sol and Terra reviewed the scheduling and native path changes. Recheck the one-line warning cleanup, speed, CPU, CLI and final evidence |
 | B · Context and prefill | `perf/qwen4-sm86-context` 99a9598 + 162a535 + 4979e81. Last commit covers Linux archive page faults | Selector passed 230 cases and three sanitizers. Archive checksum and full rows on six turns passed. Check 410k cost, final CPU, CLI and 96 turns |
-| C · Grouped MoE at 9–16 rows | `perf/qwen4-sm86-grouped` 2e59141. Same code as cefd11d with the hardware note | CPU 78 + 24, CLI, single-device dispatch complete. Verify timing under the default cap and PP exclusions. Review the title, text and routing caveat |
+| C · Grouped MoE at 9–16 rows | `perf/qwen4-sm86-grouped` 2e59141. Same code as cefd11d with the hardware note | Previous C code passed CPU, CLI and dispatch. Repeat release CPU tests. Check default cap, PP exclusions, final text and routing caveat |
 
 ### Isolation inventory
 
-Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Tests on the clean 2.7.1 base precede any grouping. A CLI match can cover an inactive path. A positive result needs stock/off/on on the **same** GPU, stable head, placement and accepted outputs. Keep timings separate from NCU and Nsight Systems. Measure single-session and aggregate rates in tok/s. Use the current upstream CPU lane and PP exclusions. For each PR, Sol 6.2 and Terra 6.1 independently review the final diff, title, description and supporting measurements before publication. Both initial reviews found no outstanding correctness issue. The larger topics now have two separate commits each. Both reviewers still need to check final evidence and wording.
+Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Tests on the clean 2.7.1 base precede any grouping. A CLI match can cover an inactive path. A positive result needs stock/off/on on the **same** GPU, stable head, placement and accepted outputs. Keep timings separate from NCU and Nsight Systems. Measure single-session and aggregate rates in tok/s. Use the current upstream CPU lane and PP exclusions. For each PR, Sol 6.2 and Terra 6.1 independently review the final diff, title, description and supporting measurements before publication. Both reviewers found no blocker on the final A, B and C heads or their integration. A has two commits, B three and C one. Both reviewers still need to check the final evidence, titles and wording.
 
 | Topic | Branch and commit | Purpose | Last verified step |
 |---|---|---|---|
@@ -61,6 +61,90 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-28 22:27 UTC — Fresh fallback job e4b4478bfe42 matched 6,400 IDs, including 2,304 FP32 rows and the 8×K1 fixed-point down run. Confirmed both activation logs and all 14 library hashes. Final single-slot public output CSVs, updated fallback table, cubin checks and cleaned A patch form a checkpoint. Extracted and validated the replay ZIP. Both GPU and CPU work continues.
+
+### 2026-12-28 22:25 UTC — Staged and shell-checked all 90 public load definitions for the timing jobs. Both workers in each group use the intended release IDs with the same case order. The eight-session replay also uses the final C and joint build. Only correctness jobs are running. Profiling and CLI checks precede all timed jobs in gpuq.
+
+### 2026-12-28 22:25 UTC — Home Lab build/upstream/realq35* runs stock/off/on for the integration on GPU 0 and C on GPU 1. Nine loads per card, eight real K1 contexts in three 512-token waves, 6 GB archive. Verify 29 new tokens per cached follower, original IDs, lengths, draft counts and step shapes. Job 61377f536a29.
+
+### 2026-12-28 22:25 UTC — Compare B on GPU 0 and integrated on GPU 1 on the shareable 410,477-token prompt. Use 512 fixed greedy tokens and the same n-gram placement per arm. Home Lab build/upstream/flongpub*. Job c4dcd3970dd8.
+
+### 2026-12-28 22:25 UTC — Time A and B under the same ten public K0, K1 and forced K2 cases. Three rotations of before, off and on. Home Lab build/upstream/fmtpr*. Job b50d0384eb40.
+
+### 2026-12-28 22:25 UTC — Time the single-slot K=0 path for A and B, both scalar and step_batch, 766 and 10,238 tokens. Three rotations per build state. Home Lab build/upstream/fsingle*. Job 338e3bf4b683.
+
+### 2026-12-28 22:25 UTC — Compare C and the integration with default Qwen4 K cap, including public 4/8-session long and reused prefixes. Nine synchronized loads per GPU. Home Lab build/upstream/fstdcap*. Job 6a21dee01f4b.
+
+### 2026-12-28 22:25 UTC — Alternate stock, disabled and enabled for C on GPU 1, full integration on GPU 0. Ten public cases, three rotations, forced explicit draft counts. Home Lab build/upstream/fcmpc*. Job f2b3422fdf75.
+
+### 2026-12-28 22:25 UTC — Release public check 1f5127f91fe4 passed all 40 cases. Each public digest matched before and after the warning cleanup. A core f789713 also linked and matched 1,252 SM86 code and 1,496 constant sections against 909f6e2. Its warning audit needed the commit in the base repository, since this intermediate revision has no separate worktree. Zero diagnostics on new lines. Rebuilt the 87-file public ZIP and verified extraction.
+
+### 2026-12-28 22:20 UTC — Combined the three previous output checks in ignored build/upstream/prev-96-logits.csv. Each of four arms covers exactly 915,401 uncached inputs, 30,885 ID/digest pairs and 96 turns. No timings from the logit checks enter the PR speed tables. Python script coverage and shared library digest verification passed for C. The D3 interpreter has torch, tokenizers, safetensors and numpy.
+
+### 2026-12-28 22:19 UTC — CPU session 66279 for pr-step pr-combined started. The running broker profile stays unchanged.
+
+### 2026-12-28 22:19 UTC — Starting Home Lab build/upstream/cpu.sh for pr-step pr-combined. Per-target .cpu.log, .python.log and .flash.log files record the official CTest exclusions, model-free Python suite and non-Qwen build.
+
+### 2026-12-28 22:19 UTC — Started pr-core at f789713b3c in build/upstream, session 71491. Source manifest matches the local git archive. SSH build files use the existing <name>.build.log convention.
+
+### 2026-12-28 22:19 UTC — vfinal410 7bd75f912075 passed 9,647 IDs, FP32 digests and prefix lengths per load despite trims of old snapshots in the first pair. All three older windows matched the frozen 30,885 rows per arm. Use the fresh cross-window runs for final evidence. C non-Qwen linkage passed. CPU logs show 12 optional SKIP lines per 24 successful scripts, including model assets and missing private tools.
+
+### 2026-12-28 22:17 UTC — Verified the new CLI, D3, PP, TP and single-card wrappers with bash -n and checked the exact worker/arm map for all three new paired FP32 replays. Both new A and integrated heads link with no warnings on changed lines. The full CPU lane includes optional asset and private-oracle skips. C passed 78 CTests and its 24 Python script exits, shared engine linkage still in progress.
+
+### 2026-12-28 22:16 UTC — Use Nsight Systems to check the individual, flag-off and combined dispatch on eight single-card workloads. Home Lab build/upstream/zsfull*. Job 1c9cdca3d7e4.
+
+### 2026-12-28 22:16 UTC — Run the scalar K=0 CLI control with 10,238 public input tokens and 128 output IDs on GPU 1. Home Lab build/upstream/zcxcheck*. Job 08c443f861ba.
+
+### 2026-12-28 22:16 UTC — Compare all generated IDs on the contributor K=2 deterministic runner. Request 600 tokens on GPU 1, five builds and nine switch states. Home Lab build/upstream/zck*. Job c8497305b5ff.
+
+### 2026-12-28 22:16 UTC — Run the upstream d3 multi-worker check against stock and the three independent branches plus the integration. Home Lab build/upstream/zqwd3*. Job c96a8897afbb.
+
+### 2026-12-28 22:16 UTC — Trace the final integration and stock in two-way sharded tensor parallel mode. Inspect both devices and compare eight requests. Home Lab build/upstream/ztpfull*. Job 03ed5fa23299.
+
+### 2026-12-28 22:16 UTC — Trace the final integration and stock in two-stage pipeline parallel mode. Confirm all eight outputs, both stages and kernel counts. Home Lab build/upstream/zppfull*. Job 69a071e24406.
+
+### 2026-12-28 22:16 UTC — Check the complete FP32 rows and exact IDs against the private stock digests for the updated one-line-cleanup builds. Independent processes on both cards, unchanged six GB archive and no system-prefix budget. 32 turns per process. GPU 0 145k paired with GPU 1 410k, zv410{l,r}-*.log. Job aeefcf6a04b4.
+
+### 2026-12-28 22:16 UTC — Check the complete FP32 rows and exact IDs against the private stock digests for the updated one-line-cleanup builds. Independent processes on both cards, unchanged six GB archive and no system-prefix budget. 32 turns per process. GPU 0 259k paired with GPU 1 259k, zv259{l,r}-*.log. Job 5126e2a389d7.
+
+### 2026-12-28 22:16 UTC — Check the complete FP32 rows and exact IDs against the private stock digests for the updated one-line-cleanup builds. Independent processes on both cards, unchanged six GB archive and no system-prefix budget. 32 turns per process. GPU 0 410k paired with GPU 1 145k, zv145{l,r}-*.log. Job 5f976f32c678.
+
+### 2026-12-28 22:16 UTC — Check alternate state, KV, four splits and fixed down on the final pair of releases. Home Lab build/upstream/zguard*. Job e4b4478bfe42.
+
+### 2026-12-28 22:16 UTC — Recheck four public FP32 shapes and release identities for the clean warning-free A and integration alongside B and stock. Home Lab build/upstream/zpublicbits*. Job 1f5127f91fe4.
+
+### 2026-12-28 22:16 UTC — Integrated 8661d61 compiled. The warning cleanup preserved all 1,273 SM86 code and 1,519 constant sections vs 9a8c192. Stored the identical stock comparisons under the new build IDs in results/microbench/qwen4-sm86-sections.csv. The upstream CPU parser now verifies script names against Dockerfile (glimmer_close_unit has no test_ prefix). Record optional internal skips separately from successful script exits.
+
+### 2026-12-28 22:14 UTC — Sol and Terra separately reviewed A a9cbf3c, B 4979e81, C 2e59141 and integration 8661d61. Neither found a source blocker. Clarified the one-row K=0 HC condition, segmented selector, Linux page-size threshold and multi-warp floating down path in the draft descriptions. Final text and timings still need both reviews.
+
+### 2026-12-28 22:14 UTC — Terra reviewed each final branch and their integration at 8661d61. No new blocker and the SM86 caveat matches the code. In the 410k+410k correctness run archive pressure retrimmed inactive snapshots near the 8 GB margin even with FLASH_PREFIX_GB=0. Pairing two stock 410k workers would require an additional ~2 GB for offloaded weights. Change the paired schedule to preserve the full cache budget without changing pressure settings or token checks. Timing stays separate from this readback run.
+
+### 2026-12-28 22:13 UTC — Final A at a9cbf3c linked successfully. Warning audit found zero diagnostics on modified lines. Compared all 1,258 SM86 text and 1,502 constant sections to de316cc with no differences. Sent Sol and Terra the exact final three heads and integration for separate updated code verdicts. Title and benchmark review follows the measurements.
+
+### 2026-12-28 22:11 UTC — Started pr-combined at 8661d6171e in build/upstream, session 17786. Source manifest matches the local git archive. SSH build files use the existing <name>.build.log convention.
+
+### 2026-12-28 22:11 UTC — vfinal259 e87ed6e62277 completed all 32 turns per load. Stock, A, B and integrated matched 11,885 output IDs, cached lengths and full FP32 rows per load. See build/upstream/vfinal259{l,r}.csv. These are correctness checks on the previous warning-producing builds.
+
+### 2026-12-28 22:10 UTC — The three updated patch files applied in all six orders and produced the same 84ed28a98588 tree. Rebuilt and verified qengine-sm86-qwen4.bundle (438e4afb9b06) on a repository containing only the pristine 6c62e6df base. Found a GPU-index mismatch in the cancelled scalar launch script. The replacement checks GPU 1 to match its reservation.
+
+### 2026-12-28 22:08 UTC — Home Lab pr-combined and pr-core sources verified against their git archives, configured for SM86. Cancelled only our six queued, unstarted probes using the superseded A or integrated library (fppfull, ftpfull, fqwd3, fck, fcxcheck and fsfull). All six confirmed cancelled while queued. No running checks were interrupted.
+
+### 2026-12-28 22:07 UTC — Started pr-step at a9cbf3c14a in build/upstream, session 67823. Source manifest matches the local git archive. SSH build files use the existing <name>.build.log convention.
+
+### 2026-12-28 22:07 UTC — The pr-step source manifest (1,143 files) passed. The post-configure check looked for qe_build.txt too early. CMakeLists.txt generates it at build time. Configure succeeded and CMakeCache.txt has the right QE_GIT_HASH. Check both after linking.
+
+### 2026-12-28 22:07 UTC — A now has two commits f789713 and a9cbf3c on perf/qwen4-sm86-step. Integration 8661d61 on test/qwen4-sm86-combined includes unchanged B and C. Each differs from the previous build at the same level by one deleted line. The previous branches are intact. No Git history rewritten.
+
+### 2026-12-28 22:06 UTC — vfinal145 (9cdddc123443) passed 9,353 output IDs and full vocabulary rows in each of four loads. The 145k placement differed by card. The first warning audit assumed all four Flash-Next logs already existed. Scanning only completed targets located one new CUDA warning, #177-D for unsigned packed[4] in attention_qsa_cohort.cuh:74. No other changed line triggered a warning. Keep these raw validation logs in build/upstream, verify the clean builds on the same inputs.
+
+### 2026-12-28 22:02 UTC — A passed all 78 CPU tests and all 24 Python scripts from the upstream Dockerfile. Both Flash-Next targets linked. Added exact public case order, native K cap and output controls in the upstream README. All 11 shell excerpts passed bash -n. At 145k both workers reached turn 29 of the first pair.
+
+### 2026-12-28 22:00 UTC — Public b29487e3d743 passed on both cards. All four public cases in each stock, branch off/on and integrated off/on load matched by digest, prefix, step shape and release library. Each tested load covered 1,536 rows. Two cards checked 12,288 candidate rows plus 3,072 originals. Evidence in results/workloads/qwen4/upstream-{decode,context}-logits-final.csv. Exclude readback from speed tests.
+
+### 2026-12-28 22:00 UTC — Home Lab build/upstream/history-solo96.py matches replay/session_replay.py (ad9a3810d4a2). The standalone wrapper passed bash -n. It uses the original greedy settings and a fresh temporary HOME and asserts an unshared table and the default prefix reserve. GPU trials have not started on this wrapper yet.
+
+### 2026-12-28 21:59 UTC — Comparing wrappers found an older replay/session_replay.py in the Home Lab working directory. It lacks the new sweep and digest options. The existing paired history-96.py differs from the tracked runner only by two rendezvous, and decode.py and sweep.py match byte for byte. Use a new standalone copy under the existing build directory to keep both trials on the same source.
 
 ### 2026-12-28 21:58 UTC — Verified the 85-file reproduction ZIP from a fresh extraction. Public fixture and 410,477-token digest, imports, internal links and patch application passed. Saved NCU profiles, SM86 binary comparisons, 410k archive timings and runtime controls together. No change to the public issue or QEngine branches.
 

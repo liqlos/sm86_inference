@@ -1,10 +1,10 @@
 # Qwen4 kernel proposals for QEngine 2.7.1
 
-[Issue #226](https://github.com/bpx03/QEngine/issues/226) covers three independent, default-off changes to [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). These are local drafts. Each patch applies to the clean release. All six orders produce the same integrated tree `fec38018d2ed` at `9a8c192`.
+[Issue #226](https://github.com/bpx03/QEngine/issues/226) covers three independent, default-off changes to [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). These are local drafts. Each patch applies to the clean release. All six orders produce the same integrated tree `84ed28a98588` at `8661d61`.
 
 | Proposal | Patch | Commits in review order | Activation |
 |---|---|---|---|
-| A · Single-row decode | [decode.patch](decode.patch) | `909f6e2` projections and attention → `de316cc` routing and experts | `FLASH_Q35_SM86_DECODE=1` |
+| A · Single-row decode | [decode.patch](decode.patch) | `f789713` projections and attention → `a9cbf3c` routing and experts | `FLASH_Q35_SM86_DECODE=1` |
 | B · Long context | [context.patch](context.patch) | `99a9598` prefill kernels → `162a535` workspace and block selection → `4979e81` Linux archive writes | `FLASH_Q35_SM86_CONTEXT=1` |
 | C · Grouped MoE | [grouped.patch](grouped.patch) | `2e59141` gate/up and down with independent controls | `FLASH_MOE_GU_16=1 FLASH_MOE_DN_COMPACT=1` |
 
@@ -14,17 +14,17 @@ The [original 96-turn run](../../../../docs/QENGINE-271.md#measurements-without-
 
 ### perf(qfn): share packed inputs across Qwen4 single-row decode on SM86
 
-**What and why** · Related to #226. A single Qwen4 decode row leaves most SMs idle in attention and repeatedly converts the same activations for dense projections. Reuse the packed HC output for DeltaNet, QKV and routing. Run the four attention partitions as independent blocks, then merge them in the original order. The second commit submits the router first so the GPU can overlap the shared expert with it. The original election handles ties.
+**What and why** · Related to #226. A single Qwen4 decode row leaves most SMs idle in attention and repeatedly converts the same activations for dense projections. Reuse the packed HC output for DeltaNet, QKV and routing. Give each attention split four blocks of five warps and merge the partial results in their original order. The second commit submits the router first so the GPU can overlap the shared expert with it. The original election handles ties.
 
 **Type** · Speed
 
 **Model** · `bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207`
 
-**Flag** · `FLASH_Q35_SM86_DECODE=1`, default off. Requires one complete SM86 rank, FP8 KV, FP16 recurrent state and eight decode splits. Joined HC runs on a single K=0 batch row. Other kernels can run when a draft-capable engine has one target row.
+**Flag** · `FLASH_Q35_SM86_DECODE=1`, default off. Requires single-GPU execution with FP8 KV, FP16 recurrent state and eight decode splits. Joined HC runs on one row and one segment in the K=0 batch path. Other kernels can run when a draft-capable engine has one target row.
 
 On RTX 3090, Nsight Compute measured 168 → 64 registers per HC down thread and 9.02 → 7.33 µs for the router. At position 410,479, attention with 512 selected blocks took 31.49 → 10.85 µs including the merge in an isolated CUDA-event probe.
 
-**Hardware** · GeForce RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `de316cc`.
+**Hardware** · GeForce RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `a9cbf3c`.
 
 The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed only on RTX 3090. Both still need validation on other SM86 cards.
 
@@ -40,7 +40,7 @@ The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed
 
 **Model** · `bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207`
 
-**Flag** · `FLASH_Q35_SM86_CONTEXT=1`, default off. One full SM86 rank, up to 524,288 positions. Scratch reuse and page preparation require one slot with drafting disabled at load (`FLASH_MTP_K=0 FLASH_DFLASH=0`, also `--k 0` for the CLI). Only the C API writes the archive. The long selector targets index capacity of 32,769–131,072 blocks. Decode can use it independently of scratch reuse.
+**Flag** · `FLASH_Q35_SM86_CONTEXT=1`, default off. For single-GPU execution with FP8 KV and up to 524,288 positions. Scratch reuse and page preparation require one slot with drafting disabled at load (`FLASH_MTP_K=0 FLASH_DFLASH=0`, also `--k 0` for the CLI). Page preparation applies only to Linux C API writes of at least 16 MiB. With the default segmented indexer and capacity for 32,769–131,072 blocks, prefill can select in place with that scratch. One-row decode can use the selector independently.
 
 Nsight Compute measured 657 → 134 MB of DRAM reads for a 320-row selector launch at 410k. Reusing scratch also leaves room for more of the original experts on the GPU. All selected experts are evaluated.
 
@@ -60,7 +60,7 @@ The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed
 
 **Model** · `bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207`
 
-**Flags** · Both default to off. Only grouped trunk decode on one SM86 rank qualifies. Prefill, the MTP layer, PP, sharded TP and context parallelism keep their native kernels.
+**Flags** · Both default to off. Only grouped trunk decode on one GPU qualifies. The compact down path requires multi-warp floating-point accumulation. Prefill, the MTP layer, PP, sharded TP and context parallelism keep their native kernels.
 
 * `FLASH_MOE_GU_16=1` reduced registers per gate/up thread from 157 to 111 in a 16-row Nsight Compute probe.
 * `FLASH_MOE_DN_COMPACT=1` reduced L1 global-load sectors from 9.02M to 3.39M in the multi-warp floating-point down kernel. A concentrated ten-expert synthetic case slowed down.
@@ -71,11 +71,11 @@ The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed
 
 **Docs** · `docs/advanced.md`.
 
-## Reproduce the long input and boundary checks
+## Reproduce the public timings
 
 The [runner](../../../../replay/upstream.py) creates `public410` by inserting the interiors of eight [public code prompts](../../../../replay/p0_fixture.py) into `t2_idx`. It keeps one chat wrapper, repeats the excerpts to reach 410,477 input tokens and requests 512 greedy outputs with EOS ignored. Its pool has 475,136 tokens. The length matches the longest first prompt in #226. The original conversation and its cached continuations remain private. SHA-256 over little-endian uint32 input IDs is `6babcf1918d620a8792074a0f2927b713ef2c48c6de790089ad4838df7a29732`.
 
-Use a clean and patched build as [below](#reproduce-the-grouped-comparison). From the replay root, set `QE` to the clean checkout, `MODEL` to the local checkpoint and `BASE` and `PATCHED` to absolute paths of the respective `libqflash_q35.so` files.
+Use a clean and patched build as [below](#reproduce-the-grouped-comparison). From the replay root, set `QE` to the clean checkout, `MODEL` to the local checkpoint and `BASE` and `PATCHED` to absolute paths of the respective `libqflash_q35.so` files. Start in a clean shell with a single visible card. The loop runs B by default. For A set `flags=(FLASH_Q35_SM86_DECODE)`. For C set `flags=(FLASH_MOE_GU_16 FLASH_MOE_DN_COMPACT)`.
 
 ```bash
 set -euo pipefail
@@ -87,6 +87,7 @@ flags=(FLASH_Q35_SM86_CONTEXT)
 # flags+=(FLASH_Q35_SM86_DECODE FLASH_MOE_GU_16 FLASH_MOE_DN_COMPACT)
 cases=(public410-1-0)
 opts=(--one-slot)
+if [[ ${cases[0]} == public410-1-0 ]]; then export FLASH_PREFIX_GB=0; fi
 files=()
 for run in 1-base 1-off 1-on 2-on 2-base 2-off 3-off 3-on 3-base; do
     lib=$PATCHED
@@ -101,7 +102,19 @@ done
 python3 replay/upstream.py report "${files[@]}"
 ```
 
-For the FP32 checks use the following settings in the same loop. Repeat with `FLASH_GRAPH=0` and `FLASH_GRAPH=1` exported. One pass per build suffices for output checks.
+For each other series replace `opts` and `cases` together before the loop and use a fresh output directory. Keep the order, since a first request can include graph capture. The numeric suffixes denote session count and requested K.
+
+| Series | Options | Cases in order |
+|---|---|---|
+| K=0, one slot | `opts=(--one-slot)` | `cases=(batch-1-0 batchlong-1-0 solo-1-0 long-1-0)` |
+| Eight slots, explicit draft counts | `opts=()` | `cases=(solo-1-1 batch-4-1 batch-8-1 long-1-1 batch-4-2 batch-8-2 solo-1-0 long-1-0 batch-1-0 batchlong-1-0)` |
+| Eight slots, Qwen4's default cap | `opts=(--native-cap)` | `cases=(solo-1-2 batch-4-2 batch-8-2 long-1-2 batchlong-8-2 prefix-8-2 batchlong-4-2 prefix-4-2)` |
+
+The default cap limits K to one from four active sessions on Qwen4. At full width, four such sessions have eight target and draft rows together. Eight sessions have sixteen. Only the latter can exercise C. An explicit K=2 run disables this cap. Check the actual dispatch in the profiles.
+
+### Output and boundary checks
+
+Add `--audit-logits` to the one-slot, four-case series for a separate correctness run. On [GPU 0](../../../../results/workloads/qwen4/upstream-decode-logits-final.csv) A and the integration matched all 1,536 stock FP32 rows with flags off and on. On [GPU 1](../../../../results/workloads/qwen4/upstream-context-logits-final.csv) B and the integration passed the same check. For the boundary cases below, repeat with `FLASH_GRAPH=0` and `FLASH_GRAPH=1` exported. One pass per build suffices for output checks.
 
 ```bash
 opts=(--one-slot --audit-logits)
@@ -112,7 +125,7 @@ All 29 cases matched for stock, B and the integration under [eager execution](..
 
 ### Check the single-row and selection kernels
 
-On the [final A source](../../../../results/ncu/qwen4-upstream-review-decode.csv), the native and packed router kernels took 9.024 and 7.328 µs. The [final B selector](../../../../results/ncu/qwen4-upstream-review-context.csv) reduced DRAM reads from 656.9 to 133.7 MB for 320 rows at 410k. These are medians of three captures per case on one RTX 3090. The [launch order probe](../../../../results/microbench/qwen4-route-graph.csv) shows a separate effect. With the final router it took 6.35 µs per warm pair when the shared projection was submitted first and 6.16 µs with the router first. The larger order-only delta in the earlier control used a slower router.
+In the [A routing probe](../../../../results/ncu/qwen4-upstream-review-decode.csv), the native and packed router kernels took 9.024 and 7.328 µs. The [final B selector](../../../../results/ncu/qwen4-upstream-review-context.csv) reduced DRAM reads from 656.9 to 133.7 MB for 320 rows at 410k. These are medians of three captures per case on one RTX 3090. The [launch order probe](../../../../results/microbench/qwen4-route-graph.csv) shows a separate effect. With the final router it took 6.35 µs per warm pair when the shared projection was submitted first and 6.16 µs with the router first. The larger order-only delta in the earlier control used a slower router.
 
 Use `QE` for a QEngine checkout with A and B applied and a CMake build at `$QE/build`. For individual proposals, build [joined HC](../../../../bench/qwen4_joined_bench.cu) and [routing](../../../../bench/qwen4_route_bench.cu) with A, and the [selector](../../../../bench/qwen4_index_bench.cu) with B. Compile on Linux with CUDA 13.3 for the same target as the model. Run from the replay root.
 
