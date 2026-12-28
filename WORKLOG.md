@@ -3,8 +3,8 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Recover the full single-session gain in two reviewable changes. Third topic is grouped MoE. Only issue #226 is public.
-- **Current action** — Home Lab GPU stdcap e419061d66c7, w145x 93be9bcd6209, publicbits a434b79c029c, mtpr e7fbbd1f69d1, single 010b8d06ea10, ppfull 83a24bc09d8c, tpfull fa46e102f222, qwd3 ce80b5ca4578, sfull c7542420ebc1, cmpc 7ff08dee7c5c, w259x ebf41bae42b4, w410x df0deab4b17e, v145 48d708524a0a, v259 28b076c19514, v410 c522509fcbb4, longpub f020d7be32e8, clik2 195271f4f448, clik0 c4c550ebed4c. CPU 21217 72811 94847.
-- **Next action** — Verify Home Lab w145x, w259x and w410x in order. Output build/upstream/w*tokens{l,r}-*.log. Use programmatic hashes and median per arm. CPU 21217 is the earlier shared build lane.
+- **Current action** — Home Lab GPU stdcap e419061d66c7, publicbits a434b79c029c, mtpr e7fbbd1f69d1, single 010b8d06ea10, ppfull 83a24bc09d8c, tpfull fa46e102f222, qwd3 ce80b5ca4578, sfull c7542420ebc1, cmpc 7ff08dee7c5c, w259x ebf41bae42b4, w410x df0deab4b17e, v145 48d708524a0a, v259 28b076c19514, v410 c522509fcbb4, longpub f020d7be32e8, g2 11371b0d2089, touch6 954ca30a6805, trorder 30868bf46141, g3 f24354c694a7, vhc1 be7aa42ae171, vord 69e1b140515c, order6 d06b0ef649d8. CPU 94847.
+- **Next action** — Inspect GPU job order6 and Home Lab build/upstream logs before any retry. Check the running series before interpreting timings.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
@@ -14,8 +14,8 @@
 | Deliverable | Code and draft | Review and missing evidence |
 |---|---|---|
 | [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Confirmed the exact posted text. No further public actions authorized. |
-| A · One-session decode | `perf/q35-sm86-decode` fb6ab3a + 12fbdd7. One guarded switch for HC, INT8 projections, GDN, QSA and experts | 1,572 private FP32 rows passed on A and integration. Router probe passed. Validate all 96 turns |
-| B · Context and prefill | `perf/q35-sm86-context` 99a9598 + 162a535. Includes exact long-context selection for both phases | 1,572 private FP32 rows passed on B and integration. Selector passed 230 cases plus three sanitizers. Check 320/512 boundaries, residency, all 96 turns and f6a80f7 integration |
+| A · One-session decode | `perf/q35-sm86-decode` fb6ab3a + 12fbdd7. One guarded switch for HC, INT8 projections, GDN, QSA and experts | CPU 78 + 24 and CLI passed. 1,572 FP32 rows matched. Close a routing overlap gap before the complete 96-turn comparison |
+| B · Context and prefill | `perf/q35-sm86-context` 99a9598 + 162a535. Includes exact long-context selection for both phases | CPU 78 + 24 and CLI passed. 1,572 FP32 rows, 29 boundary inputs in both graph modes, 230 selector cases and three sanitizers passed. Check archive cost and all 96 turns |
 | C · Grouped MoE at 9–16 rows | grouped-pr cefd11d, shared dispatch and independent switches | CPU 78 + 24, CLI, single-device dispatch complete. Verify timing under the default cap and PP exclusions. Review the title, text and routing caveat |
 
 ### Isolation inventory
@@ -60,6 +60,60 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-28 21:07 UTC — Time the order-only and extended variants of A using the same integrated source and native path. Run all nine fresh processes with matched barriers after the FP32 audit. 6 turns per load at 145k, order6{l,r}-*.log. Job d06b0ef649d8.
+
+### 2026-12-28 21:07 UTC — Recorded the K=2 and scalar K=0 CLI controls and f6a80f7 Nsight Systems trace in docs/QENGINE-271.md. The early K=2 control is named upstream-routing-cli.csv to keep it apart from the eventual submission heads.
+
+### 2026-12-28 21:06 UTC — Dry-run package build/upstream/qengine-sm86-repro.zip contains 72 public files. Verified the frozen public prompt, standalone imports, local README links, all seven standalone diffs and the two-stage grouped control after extraction. Rebuild from the allowlist when the PR evidence changes.
+
+### 2026-12-28 21:05 UTC — Validate newly enabled W8 packing and the route-first builds on fresh engines against full output IDs and FP32 hashes. 6 turns per load at 145k, vord{l,r}-*.log. Job 69e1b140515c.
+
+### 2026-12-28 21:05 UTC — Build session 16524 verified fast-ordered a418003 and abf817baa23a. Isolate the ordering by itself at 8eb5913. Per-token reference covers 248,320 FP32 values per generated token. Continue both GPU pilots.
+
+### 2026-12-28 21:03 UTC — Built hcx1 from a418003. Check both joined-HC entry states, packed projection layout and sanitizer probes at build/upstream/hcx1-{pending,fresh}*.log on GPU 0 while GPU 1 traces. Job be7aa42ae171.
+
+### 2026-12-28 21:03 UTC — Edited bench/qwen4_joined_bench.cu to check the packed fragment order and non-pending case. Compiling on Home Lab under build/upstream/hcx1. The 259k on/stock pilots completed their second load. Continue through both controls.
+
+### 2026-12-28 21:02 UTC — All three probe binaries compiled (65797). Check 33 cases per variant plus 40-pair replay on GPU 0 while GPU 1 traces. Home Lab build/upstream/g3-*.log. Job f24354c694a7.
+
+### 2026-12-28 21:01 UTC — Started fast-ordered at a418003113 on Home Lab, session 16524. No changes to the active libraries.
+
+### 2026-12-28 21:01 UTC — Identified two GDN inputs per token for which the port uses the native W8 projection. They have no pending output. Candidate badb8f9 lets HC copy the original residual and still produce the packed input. Keep it out of the review branch until it passes.
+
+### 2026-12-28 21:01 UTC — Expanded router probe compile 87233 needed math_constants.h for CUDA infinity and NaN. Included it explicitly. Compile and run all three maps per case, including missing shared experts, mixed index residency, tagged cold pointers and counters.
+
+### 2026-12-28 21:00 UTC — Check the 145k router-first CUDA graph in isolation with unchanged kernels. Home Lab GPU 1 build/upstream/ordered-abc.log and .sqlite. Job 30868bf46141.
+
+### 2026-12-28 21:00 UTC — Home Lab 66918 built order-combined at 8eb5913, .so SHA-256 7cfd4625a647, source hashes matched. Both 259k controls remain active. Expanded the synthetic router suite to include cold map touch counts, sparse shared groups and nonfinite scales.
+
+### 2026-12-28 20:59 UTC — Test whether native page preparation accounts for the unprofiled lab control gap, switching only FLASH_SM86_TOUCH between 0 and 6. 6 turns per load at 145k, touch6{l,r}-*.log. Job 954ca30a6805.
+
+### 2026-12-28 20:59 UTC — GPU 1 turn 2 came to 1,318 ms in the port vs 459 ms in the lab on 279 new tokens. The archive allocation changes in the lab are absent from B. The host work includes first-write faults. Isolate it before considering any port.
+
+### 2026-12-28 20:58 UTC — Compare order, counter, threshold and job construction on the same GPU. Verify against split routing on all seven inputs. Record build/upstream/g2-*.log on Home Lab GPU 0. No new model load. Job 11371b0d2089.
+
+### 2026-12-28 20:57 UTC — Home Lab 195271f4f448 passed 9×601 CLI IDs at K=2 across stock, A, B, C and all. c4c550ebed4c passed 7×128 at K=0, 10,238 input tokens. Results in results/workloads/qwen4/upstream-{final,scalar}-cli.csv. B Flash-Next also built. The temporary threshold variant tests one tie count after election on the active path.
+
+### 2026-12-28 20:56 UTC — Started order-combined at 8eb5913dc5 on Home Lab, session 66918. No changes to the active libraries.
+
+### 2026-12-28 20:56 UTC — Home Lab d8f1a7897295 confirmed the launch-order effect in a pair of native captured streams: 10.33 to 7.32 µs with identical kernels, two passes per order on GPU 0. One acq_rel per block reduced the router-first pair to 7.04 µs. Test the ordering alone first on the full integration.
+
+### 2026-12-28 20:55 UTC — Check paired router/shared launch order with native and device-scoped publication. Home Lab GPU 0 build/upstream/g1-*.log. K0 scalar CLI c4c550ebed4c matched 7 × 128 output IDs. Job d8f1a7897295.
+
+### 2026-12-28 20:55 UTC — A shared Flash-Next targets also passed. 72811 complete. Added a paired version of bench/qwen4_route_bench.cu for twin-stream graph timing. Temporary route-fence substitutes one device acquire-release counter for the redundant device fences after each tile.
+
+### 2026-12-28 20:54 UTC — First prompt 144,999 tokens took 13.168 vs 13.041 s for integration/lab on GPU 1. Most of the prompt time difference was on subsequent turns. B passed all 24 Python tests. Both CLI jobs run concurrently.
+
+### 2026-12-28 20:52 UTC — Home Lab 78991ce5e591 traced the final integration (latest-abc.sqlite). Shared precompute was exposed for 141 µs/step and routing 520 µs vs 1 and 46 in haul-lab. Confirmed a reversal in CUDA graph order. Test a route-first launch. A passed 78 CPU units and 24 Python scripts, B passed 78 CPU units.
+
+### 2026-12-28 20:51 UTC — Home Lab 93be9bcd6209 passed all 74,824 ID comparisons across two 32-turn pilots per setting. GPU 1 stock/off/on/lab decoded 149.62/153.04/185.36/206.83 tok/s. GPU 0 149.37/152.8/184.39/205.55. A 10% gap remains at full residency. Inspect final graph nodes and correlate with costs before committing to the timing matrix.
+
+### 2026-12-28 20:49 UTC — Capture 145k first-turn NVTX and CUDA graph nodes for the final 3865d526e9e2 tree. Store latest-abc.sqlite and .log on Home Lab. Compare existing haul-stock and haul-lab captures. Job 78991ce5e591.
+
+### 2026-12-28 20:49 UTC — SM86 .text sections match the isolated builds byte for byte for single-row QSA tiles and merge, both joined HC kernels, and retained KV staging. Compared native .so files with tools/hardware/compare_cubin.py on Home Lab.
+
+### 2026-12-28 20:49 UTC — The first 32-turn stock, disabled and enabled replays finished both paired loads. Waiting for the lab control. CPU 21217 finished. First-pass Sol and Terra findings are in the review queue for final texts and speed tables.
 
 ### 2026-12-28 20:45 UTC — Public410 smoke matched 410,477 prompt and 512 generated positions, the chat control tokens and input digest. All eight local replay tests passed. Cross-mode logits and outputs matched for each edge case in addition to within-mode comparisons. CPU checks 72811 and 94847 continue. No PRs published.
 
