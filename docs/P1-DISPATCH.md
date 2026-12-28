@@ -94,6 +94,12 @@ At K=1, ABBA used the previous fast library (A, 66fb84cb) and candidate (B), two
 
 Means of two trials. Decode throughput excludes the first token of each request. Full batch step is the mean of per-trial medians before any request leaves. The CSV p95 gap is between successive step returns for a request, excluding the first gap that can contain other prefills. A step may emit multiple tokens.
 
+### Short prefill recheck
+
+The first native and guarded K=1 trials measured 95.41 and 99.41 ms (8,029 → 7,705 tok/s). [Repeat fc950b2e38e1](../results/workloads/qwen4/mtp-first.csv) used the same GPU 1 fixture and four fresh processes in native, guarded, guarded, native order. Run only the 766-token prompt 16 times per process, resetting the prefix each time. First admissions took 130.95, 103.80, 100.34 and 135.99 ms. Medians of the remaining 15 per process were 122.34, 96.11, 95.06 and 123.34 ms. The pooled repeat medians are 123.23 → 95.38 ms. All 64 matched the reference output hash, length, draft counts and zero reuse.
+
+The original 4 ms loss did not reproduce. Native moved by more than the original gap across runs. Its original 95 ms remains unexplained. This compares whole builds (974 vs 706 host-backed experts on replay), with a background CPU compilation during part of the series. Neither the size of the new gain nor a cause for the old outlier is established across hosts or power states.
+
 ### Nsight Systems
 
 Separate runs with the optional telemetry patch, K=1, eight sessions. Both matched the same reference. Of 281 steps, 259 had 16 rows, 13 had 10–14 and nine had ≤8. [Decode](../results/nsys/mtp-rows-decode.csv) captured steps 64–83 via FLASH_PROF_STEPS, CUDA Graph node tracing. In 309.92 ms there were 800 calls each to sm86_gate_rows and sm86_down_rows. Their exclusive shares were 23.6% and 15.1%, followed by gemv_w8p_kernel at 14.9%. [Prefill](../results/nsys/mtp-rows-prefill.csv) captured all eight admissions before step zero. Largest contributors were sm86_prefill_gu (15.4%), sm86_rows_tile (13.6%), k_hcd_pf1 (9.8%) and pp_moe_dn_q2 (9.7%). Percentages exclude overlap with other kernels and use first kernel start to last kernel end as denominator. Profiling overhead prevents treating these durations as uninstrumented times.

@@ -33,13 +33,17 @@ Stock QEngine 2.7.1 → guarded SM86 build, tokens/s. Prefill counts uncached in
 | Workload | Prefill | Decode |
 |---|---:|---:|
 | [One session, 96 turns, K=0](docs/QENGINE-271.md#single-session-regression-check-after-the-mtp-changes) | 6,560 → 9,089 | 137 → 198 |
-| [One short request, K=1](docs/P1-DISPATCH.md#direct-replay-2026-12-28) | 8,029 → 7,705 | 264 → 314 |
+| [One short request, K=1](docs/P1-DISPATCH.md#direct-replay-2026-12-28) | 6,216 → 8,031 | 264 → 314 |
 | Four short requests, K=1 | 7,744 → 8,661 | 667 → 798 |
 | Eight short requests, K=1 | 7,903 → 9,230 | 914 → 1,067 |
 | [Eight long histories, K=1](docs/OPENCODE-MTP.md#eight-long-histories-with-prefix-reuse) | 8,397 → 9,926 | 812 → 974 |
 | Same histories, two cached follow-ups | 148 → 275 | 825 → 988 |
 
-The short series compares [native](results/workloads/qwen4/mtp-rows.csv) and [guarded](results/workloads/qwen4/mtp-guard.csv) single trials including first-use costs. With cached histories just 29 new tokens per request pay the cost of restoring state. The long single-session result includes weight placement. See the [equal-residency control](docs/QENGINE-271.md#controlling-for-weight-placement), [dynamic HTTP measurements](docs/OPENCODE-MTP.md#eight-long-histories-with-prefix-reuse) and [two-stage PP experiment](docs/P1-DISPATCH.md#two-stage-pp-input-experiment) for different timing boundaries.
+Single-request K=1 prefill uses the [median of 30 uncached repeats per build](docs/P1-DISPATCH.md#short-prefill-recheck). The other short numbers compare [native](results/workloads/qwen4/mtp-rows.csv) and [guarded](results/workloads/qwen4/mtp-guard.csv) single trials including first-use costs. With cached histories just 29 new tokens per request pay the cost of restoring state. The long single-session result includes weight placement. See the [equal-residency control](docs/QENGINE-271.md#controlling-for-weight-placement), [dynamic HTTP measurements](docs/OPENCODE-MTP.md#eight-long-histories-with-prefix-reuse) and [two-stage PP experiment](docs/P1-DISPATCH.md#two-stage-pp-input-experiment) for different timing boundaries.
+
+### Comparable hardware
+
+On a single 3090, [QEngine](https://github.com/bpx03/QEngine#readme) reports 298 tok/s on prose and 487 on code. [qwengine](https://github.com/satellitedown/qwengine#readme) reports 313–330 with MTP on two coding tasks using NVFP4. [A dual-3090 vLLM setup](https://github.com/lulakien/qwen4-35b-a3b-2x3090#readme) reports 1,026 aggregate on four coding streams using TP2 and DFlash2. Differences in prompts, quantization, speculation and concurrency preclude ranking these runs against the KF4 replay.
 
 ## Inspect the evidence
 

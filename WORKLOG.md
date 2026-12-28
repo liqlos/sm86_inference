@@ -3,11 +3,21 @@
 ## Resume here
 
 - **Phase** — Qwen4 review and end-to-end PP, then NemoChonk baseline, main, QEngine 2.7.1.
-- **Current action** — Qwen4 summaries and evidence organized. Next Home Lab GPU1, build/cold*.log and CSV, then both cards build/pipe*.
-- **Next action** — Compare ref vs guard first call and 15 resets per load in ABBA order. Profile full PP run.
+- **Current action** — 76406b2db03c running, both GPUs. M5 build 3514 running. Stages tool pending validation.
+- **Next action** — Inspect full pipeline trace and test HC cap if exercised, then benchmark NemoChonk.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/{cold,pipe,nemo}* before rerunning. Keep Qwen4 broker at 6 GB.
 
 ## Journal
+
+### 2026-12-28 15:00 UTC — Saved results/workloads/qwen4/mtp-first.csv and prior-art links. Repeat medians were 6216 → 8031 tok/s. First 95 ms stock result remains unexplained. Prepared cold 8×64 fixed-round HC probe in build/hcprobe.sh.
+
+### 2026-12-28 14:59 UTC — fc950b2e38e1 succeeded, all 64 short K1 checks passed. First-use native 131/136 ms vs guarded 104/100 ms, previous slowdown did not repeat. PP test library built in build/pphu5.
+
+### 2026-12-28 14:56 UTC — Q35 prefill invokes k_hcu_pf3 twice per layer. Try isolated grid cap with PP and TP width guard. No changes to operation order.
+
+### 2026-12-28 14:54 UTC — PP runner wraps Engine methods and HTTP waves with NVTX, captures CUDA graph nodes for the entire process. Use NG=2 ARCHS=86 with native build.sh, clean 2.7.1 sources.
+
+### 2026-12-28 14:54 UTC — Verified all 208 common and Mistral files in ../build/ref271 against tag v2.7.1. Existing broker Nemo image is 2.7.0. Use the release sources.
 
 ### 2026-12-28 14:53 UTC — Separated Qwen4 workload measurements from mixed workloads before adding Mistral. Replaced incremental README comparisons with native vs guarded, removed stale duplicated experiment queue. Existing measurements preserved.
 
