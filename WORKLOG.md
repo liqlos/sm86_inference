@@ -3,11 +3,13 @@
 ## Resume here
 
 - **Phase** — Qwen4 review and end-to-end PP, then NemoChonk baseline, main, QEngine 2.7.1.
-- **Current action** — Home Lab offline in Tailscale, 4e47c695d823 status unknown. No further GPU jobs submitted. No broker config edits.
-- **Next action** — Inspect build/nemohost{base,trace}.log and queue state before considering any rerun. Check PP small-row experiment after recovery.
+- **Current action** — 4e47c695d823 status unknown. Home Lab offline. Saved first three M5 rows pending commit.
+- **Next action** — If reachable check runtime and job status first. On Qwen, trace exact reply continuations vs edited histories.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/{cold,pipe,nemo}* before rerunning. Keep Qwen4 broker at 6 GB.
 
 ## Journal
+
+### 2026-12-28 15:08 UTC — The fixed follow-ups can fork the resident checkpoint in capi_prefill.inc. Mode B skips pre_archive during decode. Split causal tests by live end vs fork and retain original cache semantics.
 
 ### 2026-12-28 15:07 UTC — Exported results/nsys/qwen4-pp-full.csv and verified interval arithmetic on all seven phases. Full trace and report retained on Home Lab under build/long-ppbigpipetrace.*. Local chart in build/qwen4-pp.png. All 18 tests, Ruff and local links passed.
 
