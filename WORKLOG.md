@@ -3,11 +3,25 @@
 ## Resume here
 
 - **Phase** — Qwen4 review and end-to-end PP, then NemoChonk baseline, main, QEngine 2.7.1.
-- **Current action** — 76406b2db03c running, both GPUs. M5 build 3514 running. Stages tool pending validation.
-- **Next action** — Inspect full pipeline trace and test HC cap if exercised, then benchmark NemoChonk.
+- **Current action** — Home Lab offline in Tailscale, 4e47c695d823 status unknown. No further GPU jobs submitted. No broker config edits.
+- **Next action** — Inspect build/nemohost{base,trace}.log and queue state before considering any rerun. Check PP small-row experiment after recovery.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/{cold,pipe,nemo}* before rerunning. Keep Qwen4 broker at 6 GB.
 
 ## Journal
+
+### 2026-12-28 15:07 UTC — Exported results/nsys/qwen4-pp-full.csv and verified interval arithmetic on all seven phases. Full trace and report retained on Home Lab under build/long-ppbigpipetrace.*. Local chart in build/qwen4-pp.png. All 18 tests, Ruff and local links passed.
+
+### 2026-12-28 15:05 UTC — M5 warm-up and 1/2/4 sessions completed at 142/174/218 decode tok/s aggregate on first pass. Connection timed out before the next check. PP copy-only time is 792 and 638 ms inside two cached admissions.
+
+### 2026-12-28 15:03 UTC — Cached PP waves had 43224/44823 k_moe_gu launches at gridY=260, consistent with eight rows, no grouped kernel. Prioritize stage-local gate/up and down over the small HC prefill cap. No selector changes.
+
+### 2026-12-28 15:02 UTC — CPU-only tokenization and host input check both passed, native nsys 2026.1.3 available.
+
+### 2026-12-28 15:02 UTC — e7180270c524 failed before model loading. Container libm lacks GLIBC_2.43 required by the host compiler. Host ctypes loaded both libraries. Qwen result saved in results/nsys/qwen4-pp-full.csv.
+
+### 2026-12-28 15:01 UTC — Submitted native 2.7.1 with K up to 5, split KV, 16 rows and slots, 2 GB archive. Raw inputs and outputs stay in build/.
+
+### 2026-12-28 15:01 UTC — 76406b2db03c succeeded. NVTX shows 24 admissions, 2.90M kernels. HC up accounts for 465/457 ms per GPU over 3 waves. Clean M5 built successfully (74ed98f6), pinned identical replay files for code prompts.
 
 ### 2026-12-28 15:00 UTC — Saved results/workloads/qwen4/mtp-first.csv and prior-art links. Repeat medians were 6216 → 8031 tok/s. First 95 ms stock result remains unexplained. Prepared cold 8×64 fixed-round HC probe in build/hcprobe.sh.
 

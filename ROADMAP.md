@@ -33,7 +33,7 @@ Start with one and two interactive sessions. Compare current implementations aga
 
 The [current Qwen4 profile](docs/P1-DISPATCH.md#compatibility) excludes PP. A PP stage can report `ngpu == 1` while owning only a subset of layers. A two-card run of that profile tests rejection only.
 
-For a future port, profile stock PP with the same K and inputs first. Trace per-stage work, idle gaps, copies and expert misses. Proceed only if a reusable kernel is on the critical path. Start with stage-local expert jobs, keeping the original group lists and summation order. Validate the residual at each stage boundary, state commits, final-stage MTP and CUDA Graph reuse before comparing against stock PP and the single-card winner. Keep the global selector and device scratch out of concurrent stages until ownership is explicit.
+The [two-device trace](docs/P1-DISPATCH.md#both-pipeline-stages-in-one-trace) points to cache transfers during admission and eight-row MoE jobs during decode. Separate archive saves from restores and test stage-local expert jobs, keeping the original group lists and summation order. Validate the residual at each stage boundary, state commits, final-stage MTP and CUDA Graph reuse before comparing against stock PP and the single-card winner. Keep the global selector and device scratch out of concurrent stages until ownership is explicit.
 
 | Configuration | Question |
 |---|---|

@@ -142,3 +142,23 @@ Apply [pp-w8.patch](../engine/patches/2.7.1/pp-w8.patch) alone with `patch -p0` 
 [HTTP](../results/workloads/qwen4/mtp-long.csv), d914f5e88aed, same 21/19 split and 6 GB archive. In one pair the two cached waves took 9.164 s total on stock (ppbigdeepstock1) and 9.202 s packed (ppbigdeeppack1). Per-session mean server decode time fell from 3.498 to 3.448 s. No demonstrated client gain. Leave disabled by default.
 
 [Direct controls](../results/workloads/qwen4/mtp-projections.csv), d914f5e88aed then 1fd17664735b. The first PP pair matched all 12288 output IDs but differed on one draft counter. With the default persistent scheduler even same-build repeats changed full replies (10/24 native, 2/24 packed), despite constant admission order and prefixes. The second native run was also slower. No causal attribution from those times. In f86b652c9fe9 both builds used FLASH_PPB_PERSIST=0 to run bounded rounds. All 12288 IDs, draft counters, prefix lengths and per-step return sizes matched. Summed decode took 16.350 s stock and 16.514 s packed. This does not establish equivalence with persistence enabled. CSV comparisons use the first native PP run for persistent rows and the native round control for round rows.
+
+### Both pipeline stages in one trace
+
+[Full process, job 76406b2db03c](../results/nsys/qwen4-pp-full.csv). Native QEngine 2.7.1, forced PP mode B, layers 0–20 and 21–39, 6 GB archive, K=1, [eight HTTP histories](OPENCODE-MTP.md#eight-long-histories-with-prefix-reuse), 512 generated tokens each. Nsight Systems 2026.1.3 ran from process launch through shutdown with `--trace=cuda,nvtx --cuda-graph-trace=node --sample=none --cpuctxsw=none --export=sqlite`. Mark Engine construction, start_begin, prefill_more, prefill_multi, start_finish, step_batch and release with NVTX ranges named after each method. Enclose each client wave in `wave-0`, `wave-1` or `wave-2`. Run `python3 tools/profile/stages.py build/long-ppbigpipetrace.sqlite` on the export.
+
+Admission extends through the last start_finish, including concurrent generation. Drain runs from there to the final HTTP response. GPU columns count the union of recorded CUDA kernels and copies per device. Both and neither refer to simultaneous activity. Copy only means at least one transfer and no recorded kernel on either device. It is included in GPU coverage. Gaps may include CPU work, waits and instrumentation. The CSV reports summed durations per operation, retaining all copies and kernel totals ≥0.1% of the phase per device. Coverage uses every kernel and copy. These times describe the trace and cannot substitute for unprofiled throughput.
+
+| Range | Wall, ms | GPU 0 | GPU 1 | Both | Neither | Copy only, ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Engine construction | 43,679 | 9% | 2% | 1% | 89% | 4,035 |
+| Cold admission | 21,245 | 69% | 65% | 44% | 10% | 1,448 |
+| Cold drain | 2,859 | 62% | 70% | 49% | 17% | 12 |
+| Cached admission 1 | 1,194 | 63% | 46% | 32% | 23% | 792 |
+| Cached drain 1 | 4,120 | 77% | 82% | 72% | 13% | 29 |
+| Cached admission 2 | 1,092 | 65% | 44% | 33% | 25% | 638 |
+| Cached drain 2 | 4,205 | 71% | 76% | 66% | 20% | 23 |
+
+* **Admission.** Cold P2P copies moved 4.79 GB in 1.46 s of summed activity. Each follow-up reused 142,919 tokens, yet device-to-host copies totaled 2.47 and 1.83 GB across both devices. Check archive saves and prefix restores separately before changing cache policy. Trace durations alone do not establish which transfers are avoidable.
+* **Decode.** During the cached drains P2P copies totaled only 44 and 42 ms. The two stages often overlap, so adding their kernel savings overstates end-to-end impact. On GPU 0, gate/up and down summed to 1,160 and 1,090 ms per drain, versus 1,106 and 1,051 on GPU 1. Test the small-row expert path first.
+* **Shape.** In both cached waves combined, group `CUPTI_ACTIVITY_KIND_KERNEL` for `k_moe_gu` by gridY. Counts at 68, 132, 196, 260 were 164, 533, 902, 43,224. With four groups and top-8, the stock launch bound is 4 × (8 × rows + 1). Thus 96.4% had eight rows. No `k_moe_gu_g` appeared. The 9–16-row TP1 path never applies here. PP already holds all experts in VRAM, eliminating the TP1 placement advantage. The earlier negative W8 control only tested one projection change.
