@@ -3,11 +3,29 @@
 ## Resume here
 
 - **Phase** — Prepare local QEngine 2.7.1 SM86 PRs, isolated A/B and issue drafts on main. Single-3090 Muse Glimmer baseline in parallel.
-- **Current action** — Isolated pair ready locally. Native incremental build 93443 compiling gate, rebased suite 18662. Glimmer k_chunk profile 17735b334ff5. No published changes.
-- **Next action** — Validate all flags and output hashes after the rebase. Check the bank-conflict probe before drawing conclusions from the user-supplied repository. Keep issue first and both PRs separate.
+- **Current action** — Full reference clone and [inference source map](docs/METHOD.md#inference-references-for-qengine-271) checked. GPU1 CLI 8681815acc08 and CPU 18662 running. No publications.
+- **Next action** — Check the CLI and CPU runs. Start the seven-arm Qwen4 comparison. Keep the new screening-only dispatch rows separate from the two PR results.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Journal
+
+### 2026-12-28 17:45 UTC — Glimmer 16be752d2cc6 matched the 24-bit reference hash. [Eight launches](results/ncu/glimmer-chunk.csv) showed at most 0.00174% load and 5.11% store bank conflicts per wavefront. The numbers do not warrant padding. Verified the local non-shallow handbook clone, all 80 tracked files, and checked the inference links against primary sources.
+
+### 2026-12-28 17:44 UTC — Seven deterministic checks submitted as 8681815acc08. Require the original head mode before comparing outputs.
+
+### 2026-12-28 17:44 UTC — 16be752d2cc6 completed in 25 s. GPU0 released. Reuse the earlier deterministic stock reference for the new seven-arm test.
+
+### 2026-12-28 17:43 UTC — Submitted 16be752d2cc6 for the bank-conflict hypothesis, up to eight minutes. Recheck the queue before any restart.
+
+### 2026-12-28 17:43 UTC — Glimmer replay exceeded 600 s after 12 of 88 launches, so no final hash. Retain the partial raw output separately. Limit the next probe to counters relevant to the shared-memory question.
+
+### 2026-12-28 17:40 UTC — a8c2fa756959 detected different stock output at index 166 and stopped before any patch. exact-chain-stock.log reports insufficient pinned RAM and switch to INT8 head in load_weights.cuh:475. The earlier 15 timed boots, both independent CLI controls and three PP boots all used INT4 screen and BF16 rescore. Added a mode check to local test wrappers and will run serially. Search verification confirmed QEngine's grouped PP pre-archive exclusion, vLLM's confirmed-length bound, SGLang's completion events, MARLIN weight-only cache hints and the exact ZE vs relaxed MZE distinction.
+
+### 2026-12-28 17:38 UTC — Scheduled seven 601-ID CLI runs in a8c2fa756959. Separate code predecessors for the PP hypothesis are vLLM simple KV offload (a330e213) and SGLang HiCache (dcc4eff4). Do not treat them as measured gains on PCIe ×4.
+
+### 2026-12-28 17:37 UTC — Verified references/llm-inference-engineering at 1d53f19e with git fsck --full. Full non-shallow history equals origin main, 80 files, one upstream commit and no submodules. Native incremental chain (93443) preserves all 1,240 code and 1,482 constant sections. The joint build includes all original gate sections unchanged and exactly two new kernels relative to stock.
+
+### 2026-12-28 17:35 UTC — Research map — use Home Lab search in English and Chinese for inference optimization collections and primary arXiv, MLSys, ASPLOS, OSDI, SOSP and GPU architecture publications. Use gh to check linked code, commits, data type support and development state. Split curated resources, Ampere INT4 kernels, small MoE GEMM, KV overlap and exact speculative verification. Verify proposed changes against QEngine 6c62e6df, our counters and known failures. Watch for Hopper/Blackwell-specific features, altered arithmetic, synthetic-only gains and fast-interconnect assumptions. Rank by active bottleneck, unchanged output and cost of a discriminating test. No third-party code execution.
 
 ### 2026-12-28 17:33 UTC — [Issue and both PR drafts](engine/patches/2.7.1/upstream/README.md) reviewed against CONTRIBUTING and maintainer discussions. Verified all 36 speed cells against [135 direct cases](results/workloads/qwen4/upstream-moe.csv), 18 tests, Ruff, shell examples, local links, rejected mixed-mode report, accepted homogeneous control, and all 18 files in the local reproduction ZIP. The first 10 boots use the native log entry for placement. The last 5 also expose the native JSON flag directly. [PP exclusion](results/nsys/qwen4-upstream-pp.csv) is an output and launch control only.
 

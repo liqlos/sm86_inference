@@ -1,0 +1,5 @@
+sessions,kernel,calls,l1tex__data_bank_conflicts_pipe_lsu_mem_shared_op_ld.sum,l1tex__data_bank_conflicts_pipe_lsu_mem_shared_op_st.sum,l1tex__data_pipe_lsu_wavefronts_mem_shared_op_ld.sum,l1tex__data_pipe_lsu_wavefronts_mem_shared_op_st.sum
+1,"k_chunk<4, 4, 4, 2, 1, 6656>",2,1203,32008,69274173,1098223
+1,"k_chunk<4, 4, 4, 2, 2, 19968>",2,0,26501,34508629,554717
+1,"k_chunk<4, 4, 4, 2, 2, 4096>",2,0,5468,7239941,119494
+1,"k_chunk<4, 4, 4, 2, 2, 6656>",2,2,12731,15213134,248923
