@@ -189,6 +189,23 @@ QEngine already allows [four steps ahead](https://github.com/bpx03/QEngine/blob/
 
 Across all twelve matched waves all 49,152 output IDs, reused lengths, per-request draft counter deltas and per-step lengths agreed. In the return case the final turn resumes the original 512-token answer after a fork. Both policies restored all eight parents. Against an uninterrupted continuation with the same input, only the same three replies matched in either policy. First differences on the others were at zero-based indices 31, 133, 99, 141 and 134. The CSV reference column distinguishes that control from the matched test. No logit comparison or claim of history-independent output.
 
+[Persistent PP over HTTP](../results/workloads/qwen4/mtp-pp-http.csv), e2d93f9e04c1. Same library, eight concurrent long-history requests through the [broker-style loopback server](OPENCODE-MTP.md#eight-long-histories-with-prefix-reuse), no external queue, fresh process per run in a0, a1, b1, b0 order. The last digit is the flag. Keep native persistent scheduling and slow-start logging in both arms. Wave 0 is cold. Waves 1 and 2 have fixed follow-ups, 142,919 reused tokens, 240 then 472 new tokens and 4,096 output tokens per wave. TTFT is the mean of four wave medians. Group rate includes admission through last client response. Session rates come from engine generation timings.
+
+| Four fixed HTTP fork waves per arm | Native policy | Same slot |
+|---|---:|---:|
+| Mean wall time, s | 4.147 | 3.957 |
+| Group tok/s | 987.6 | 1,035.0 |
+| Mean session decode tok/s | 150.8 | 151.8 |
+| TTFT, ms | 630 | 440 |
+| Mean pool / restore per wave, ms | 274 / 223 | 243 / 60 |
+| Other slot / archive / same slot across 32 requests | 14 / 16 / 2 | 0 / 0 / 32 |
+
+The 4.8% rate gain (+3.9% and +5.7% in the two pairs) came mainly from the second fork. The first wave of forks still paid to save the parent and one pair slowed slightly (4.094 → 4.104 s). Cold waves took 22.44 → 22.56 s. Even the two native-policy processes matched 0/24 complete messages at fixed inputs with dynamic admission. Use these runs for timing and the fixed-order runs for token checks.
+
+Waves 3 and 4 echo the actual assistant messages instead of a fixed reply. Many answers hit the 512-token cap during reasoning. The [server omits reasoning-only turns](https://github.com/bpx03/QEngine/blob/v2.7.1/server/core/generator.py#L1012-L1037) with its default settings. Only 6/32 and 8/32 requests continued a live end. Histories now differ between arms, so exclude these waves from the speedup.
+
+**Visible answers** (a1c2fc3f2ea2, v0 and v1). Ask for `chat_template_kwargs.enable_thinking=false` from wave 0, allow normal EOS and append each complete returned message before asking the next question. All 48 responses contained text. All 32 follow-ups used native live ends, bypassing the patch. Saving eight live checkpoints took 114–120 ms per wave with no restores. Mean TTFT was 227 → 221 ms. Group throughput fell from 970 to 885 tok/s in this single pair despite similar mean session rates (150 → 149). Session 0 finished last in both v1 follow-ups, taking 3.96 and 3.72 s to decode versus 3.48 and 3.45 s for v0's last sessions. Output lengths varied. The timing difference cannot be attributed to the unused branch. Leave the experiment off for general use.
+
 ### Stage-local MoE probe
 
 [Job 2cd97c1a9f59](../results/workloads/qwen4/mtp-pp-moe.csv), same 21/19 split and fixed-round protocol as the W8 control. In a separate native 2.7.1 build (1c5309dd), start with `QE_Q35_PP_MOE=0`, then restart with 1. This private experiment retains k_route_f and uses [sh6 and gu20](../kernels/moe/gu.cu), [down 17](../kernels/moe/down_shuffle.cuh) for multiple rows and [down 31](../kernels/moe/down_one.cuh) for one. It passes the shared activation through unused space in each worker’s acth_ allocation, beyond the maximum 260 jobs at eight rows. Stream events order shared and routed work. This requires a single device per PP stage, KF4 with INT8 shared groups, fused routing and ordinary down. It excludes prefill and the MTP layer.

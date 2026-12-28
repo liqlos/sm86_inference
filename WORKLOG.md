@@ -3,11 +3,19 @@
 ## Resume here
 
 - **Phase** — Investigate Qwen4 PP cache and idle gaps, narrow gains and NemoChonk communication, main, QEngine 2.7.1.
-- **Current action** — e2d93f9e04c1 HTTP ABBA a0 and a1 done with fixed prompts. a1c2fc3f2ea2 queued. Native NemoChonk topology verified.
-- **Next action** — Collect remaining HTTP timings and compare identical workloads. Control the echo result with actual visible text.
+- **Current action** — Complete on main. No jobs or deployment. Broker idle, native Qwen4 alias, archive 6 GB. PP fork prototype disabled. Fixed HTTP branches +4.8% group rate, all visible continuations bypassed it.
+- **Next action** — For PP investigate final-session lag separately from live-end saves. For M5 use per-stage timings before changing transport. No eight-way M5 rerun after earlier restart.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/{cachepp,pipe,nemo}* before rerunning. Keep Qwen4 broker at 6 GB.
 
 ## Journal
+
+### 2026-12-28 15:57 UTC — a1c2fc3f2ea2 succeeded. Visible v0 and v1, 32/32 continuations live, 114–120 ms checkpoint writes per wave. Group 970 → 885 tok/s in one pair due to slower last session, patch path never taken. Verified all 26 sanitized waves, 18 tests, Ruff and patch application. Both GPUs idle, service available.
+
+### 2026-12-28 15:55 UTC — With thinking disabled and normal EOS, v0 echoed 16/16 visible follow-ups through live ends. No archive read. Native checkpoint saves took 120 ms per wave. This distinguishes true continuations from edited histories.
+
+### 2026-12-28 15:54 UTC — HTTP ABBA eight requests, four cached fixed waves per arm. Group rate 987.6 → 1035.0 tok/s, mean of per-wave median TTFT 630 → 440 ms. 16 archive restores → zero. No message equivalence claim under dynamic scheduling.
+
+### 2026-12-28 15:52 UTC — All 32 fixed fork admissions with the flag used same slot in the two HTTP processes. Echo prompts differ after reasoning-only answers are dropped. Local Nsight graph archive SHA256 f654c307 matches Home Lab.
 
 ### 2026-12-28 15:51 UTC — Checked Mistral 5 v2.7.1 AGENTS and build/nemohostbase.log. Native TP with split KV and host cold experts. Added PCIe and simultaneous transfer probes to README. No new M5 jobs.
 
