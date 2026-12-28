@@ -225,6 +225,15 @@ def summarize_trial(trial: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def mean_or_none(values: list[float | None]) -> float | None:
+    present = [v for v in values if v is not None]
+    return round(sum(present) / len(present), 3) if present else None
+
+
+def change_pct(base: float | None, cand: float | None) -> float | None:
+    return round((cand - base) / base * 100.0, 2) if base and cand is not None else None
+
+
 def summarize_repeats(summaries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     grouped: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
     for s in summaries:
@@ -258,6 +267,8 @@ def summarize_repeats(summaries: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "agg_gen_tps_min": round(min(tps_vals), 3),
                 "agg_gen_tps_max": round(max(tps_vals), 3),
                 "agg_gen_tps_spread_pct": round(spread_pct, 2),
+                "ttft_max_ms_mean": mean_or_none([x["ttft_ms"]["max"] for x in items]),
+                "itl_p95_ms_mean": mean_or_none([x["itl_ms"]["p95"] for x in items]),
                 "duration_spread_ms": round(spread_ms, 3),
                 "equivalent_across_repeats": not eq_mismatches,
                 "mismatches": eq_mismatches,
@@ -309,6 +320,16 @@ def compare_arms(
         ) and all(
             v.get("logit_row_sha256") is not None for v in cand_tasks.values()
         )
+        repeated = min(base["repeats"], cand["repeats"]) >= 2
+        exceeds = abs(gain_pct) > max_spread if repeated else None
+        if not eq:
+            verdict = "outputs_differ"
+        elif not repeated:
+            verdict = "needs_repeats"
+        elif not exceeds:
+            verdict = "within_variation"
+        else:
+            verdict = "faster" if gain_pct > 0 else "slower"
         comparisons.append(
             {
                 "cell": {
@@ -323,7 +344,10 @@ def compare_arms(
                 "candidate_tps": cand["agg_gen_tps_mean"],
                 "gain_pct": round(gain_pct, 2),
                 "max_repeat_spread_pct": max_spread,
-                "exceeds_variation": abs(gain_pct) > max_spread,
+                "exceeds_variation": exceeds,
+                "verdict": verdict,
+                "ttft_max_change_pct": change_pct(base["ttft_max_ms_mean"], cand["ttft_max_ms_mean"]),
+                "itl_p95_change_pct": change_pct(base["itl_p95_ms_mean"], cand["itl_p95_ms_mean"]),
                 "equivalent": eq,
                 "logits_verified": logits_verified,
             }
@@ -394,7 +418,8 @@ def main() -> None:
                 f"  {cell['scenario']} {cell['tier']} K={cell['k']} n={cell['n']}: "
                 f"{c['baseline_tps']:.1f} -> {c['candidate_tps']:.1f} ({c['gain_pct']:+.2f}%) "
                 f"spread={c['max_repeat_spread_pct']:.2f}% "
-                f"sig={c['exceeds_variation']} eq={c['equivalent']} "
+                f"verdict={c['verdict']} ttft_max={c['ttft_max_change_pct']}% "
+                f"itl_p95={c['itl_p95_change_pct']}% eq={c['equivalent']} "
                 f"logits={c['logits_verified']}"
             )
 

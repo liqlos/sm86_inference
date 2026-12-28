@@ -526,6 +526,18 @@ class TestP0Harness(unittest.TestCase):
             self.assertTrue(comps[0]["equivalent"])
             self.assertFalse(comps[0]["logits_verified"])
             self.assertGreater(comps[0]["gain_pct"], 15.0)
+            self.assertEqual(comps[0]["verdict"], "faster")
+            self.assertLess(comps[0]["itl_p95_change_pct"], 0.0)
+
+            def verdict(items):
+                grouped = p0_report.summarize_repeats(items)
+                return p0_report.compare_arms(grouped, items, "native_step_batch", "fast_step_batch")[0]
+
+            single = verdict(summaries[:2])
+            self.assertIsNone(single["exceeds_variation"])
+            self.assertEqual(single["verdict"], "needs_repeats")
+            next(iter(summaries[1]["by_task"].values()))["output_sha256"] = "changed"
+            self.assertEqual(verdict(summaries)["verdict"], "outputs_differ")
 
     def test_plan_alternates_abba_order_and_respects_native_step_n1(self) -> None:
         plan = p0_plan.build_plan(
