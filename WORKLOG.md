@@ -6,7 +6,8 @@
 - **Goal** — keep the specialized kernels active for dependent draft rows (`m > nseg`) and for 9–16 rows, with bit-identical outputs and a K=1 comparison at 1, 4 and 8 sessions.
 - **Last verified** — CPU only: `mtp271` builds, 18/18 offline tests pass, 1,798 of 1,800 earlier kernels are byte-identical. The new kernels have never run on a GPU, so bit-exactness and speed are unproven.
 - **Current action** — waiting for GPU access (owner, 2026-12-28: no cards for now). Nothing is queued.
-- **Next action** — when the owner frees a card: queue `build/gdn_rows/gdn_rows_bench` from the build directory, require `different_words=0`, then replay K=1/K=2 token checks, then the 1/4/8-session K=1 comparison. Lookup drafting is the largest untested gain found: compare `switch_ab.sh fast 1 8 0` and `1` (it restarts the broker, so ask first). Steps are in [P1-DISPATCH](docs/P1-DISPATCH.md#checks-to-run-when-a-card-is-free).
+- **Next action** — when the owner frees a card: queue `build/gdn_rows/gdn_rows_bench` from the build directory, require `different_words=0`, then replay K=1/K=2 token checks, then the 1/4/8-session K=1 comparison. Steps are in [P1-DISPATCH](docs/P1-DISPATCH.md#checks-to-run-when-a-card-is-free).
+- **Scope** — low-level GPU kernels only (owner, 2026-12-28). Engine settings, drafting policy and scheduling are out of scope. Proposed next kernel target: experts, dense, router and HC at 9–16 rows, which still run stock.
 - **Recovery** — no project job is running. Build directory on Home Lab: `~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows` (disposable, see its `NOTE.md`). Live broker profile and images are unchanged.
 
 ## Journal
