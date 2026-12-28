@@ -2,14 +2,18 @@
 
 ## Resume here
 
-- **Phase** — P0 tooling + optional P0.3 telemetry patch ready on `main`. All offline work completed locally while GPUs are busy.
-- **Goal** — [P0 workload and correctness baseline](ROADMAP.md#p0-reproducible-workload-and-correctness-baseline). Keep P1 kernel changes out of this phase.
-- **Last verified** — `engine/patches/2.7.1/telemetry271.patch` dry-run clean on both `build/271` and `build/base271`. `replay/p0_direct.py` binds stock `qe_draft_stats` / `qe_expert_cache_stats` and optional `qe_debug_last_batch` with clean fallbacks. `unittest` 8/8 passing.
-- **Current action** — committing [engine/patches/2.7.1/telemetry271.patch](engine/patches/2.7.1/telemetry271.patch), updated [replay/p0_direct.py](replay/p0_direct.py), [tests/test_p0_harness.py](tests/test_p0_harness.py), [docs/P0-WORKLOAD.md](docs/P0-WORKLOAD.md), and this log.
-- **Next action** — while GPUs remain busy, next offline option is drafting the P1 shape-dispatch specification and host-side unit tests (without changing CUDA kernels). When GPUs are free, verify host layout, reservations, `CUDA_VISIBLE_DEVICES`, and active broker profile, then run the `n=1, k=0` logit audit and ABBA timing sweeps via `replay/p0_plan.py`.
+- **Phase** — P0 tooling + P0.3 patch + P1 dispatch contract ready on `main`. All offline work completed locally while GPUs are busy.
+- **Goal** — [P0 workload and correctness baseline](ROADMAP.md#p0-reproducible-workload-and-correctness-baseline) and offline [P1 dispatch contract](docs/P1-DISPATCH.md). No CUDA kernel changes.
+- **Last verified** — 15/15 offline unit tests passing (`tests/test_p0_harness.py` + `tests/test_p1_dispatch.py`), `p1_dispatch.py simulate` verified for `K=0,1,2` across `1 → 2 → 4 → 8 → 1`.
+- **Current action** — committing P1 dispatch checkpoint and inspecting external reference repo `Dyluhn/gpu-lab` requested by the user.
+- **Next action** — summarize relevant ideas/differences from `Dyluhn/gpu-lab` for our P0/P1/P2 plan; run P0 audit and ABBA sweeps once GPUs are free.
 - **Recovery** — no project job left running by this session. Blocker for live runs: GPUs currently busy (user reported). Local work requires no GPU or SSH.
 
 ## Journal
+
+### 2026-12-28 02:03 UTC — P1 dispatch contract and graph-key isolation tests
+
+Inspected QEngine 2.7.1 batch CUDA Graph key (`step_rows.cuh:1173`) and per-op shape/layout guards in `qfn271.patch` and `mtp271.patch`. Implemented offline [replay/p1_dispatch.py](replay/p1_dispatch.py) with collision-free `BatchGraphKey` (including exact `selected_ops` tuple), strict stock fallback for unknown/unmeasured shapes (`m > 8`), and hard safety guards (dependent rows, single GPU, `S16=1`, `dec_split=8`, `has_shared_expert`, scratch bytes). Documented in [docs/P1-DISPATCH.md](docs/P1-DISPATCH.md) and added 7 unit tests in [tests/test_p1_dispatch.py](tests/test_p1_dispatch.py). All 15/15 unit tests pass offline. No CUDA kernels changed. Next: review `Dyluhn/gpu-lab` per user request.
 
 ### 2026-12-28 01:59 UTC — Optional P0.3 telemetry patch and stock counter wiring
 
