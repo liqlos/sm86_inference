@@ -1,0 +1,11 @@
+device,operation,calls,sum_ms
+0,k_route_f,5040,60.972
+0,sm86_dn_shuffle,5040,125.395
+0,sm86_gate_groups,5040,217.292
+0,sm86_sh8,5040,34.268
+1,k_moe_dn,240,6.932
+1,k_moe_gu,240,12.227
+1,k_route_f,4800,57.927
+1,sm86_dn_shuffle,4560,109.013
+1,sm86_gate_groups,4560,191.938
+1,sm86_sh8,4560,30.583

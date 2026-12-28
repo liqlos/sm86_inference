@@ -1,0 +1,7 @@
+run,wave,cached,output,same_ids,same_drafts,same_prefix,same_steps,prefill_s,decode_s
+ppbigfixedmoe0,0,0,4096,8,8,8,1,10.505605,4.811688
+ppbigfixedmoe0,1,142919,4096,8,8,8,1,1.192346,4.731291
+ppbigfixedmoe0,2,142919,4096,8,8,8,1,1.118287,4.758401
+ppbigfixedmoe1,0,0,4096,8,8,8,1,10.454957,4.735917
+ppbigfixedmoe1,1,142919,4096,8,8,8,1,0.72481,4.662254
+ppbigfixedmoe1,2,142919,4096,8,8,8,1,0.720748,4.679847

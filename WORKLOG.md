@@ -3,11 +3,19 @@
 ## Resume here
 
 - **Phase** — Qwen4 review and end-to-end PP, then NemoChonk baseline, main, QEngine 2.7.1.
-- **Current action** — M5 baseline and trace verified. 2cd97c1a9f59 running PP in bounded rounds. No profile changes.
-- **Next action** — Inspect build/long-ppbigfixedmoe{0,1}.log and compare against ppbigfixeddeepstockround before interpreting timings.
+- **Current action** — No active jobs or pending test changes. Qwen PP and partial NemoChonk baselines complete. Broker idle, local resolves to Qwen4 QEngine, 6 GB archive verified.
+- **Next action** — Do not repeat eight-session M5 until host stability is understood. Profile M5 fused stages internally. For PP compare exact reply continuations with forks and time archive writes separately.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/{cold,pipe,nemo}* before rerunning. Keep Qwen4 broker at 6 GB.
 
 ## Journal
+
+### 2026-12-28 15:20 UTC — 2006382e328b succeeded. Nsight Systems confirms 5040 and 4560 custom gate and down calls and 240 native MTP pairs. All checks passed. Keep the unpromoted generator and runners under ignored build/ppmoe on both hosts for replication. No experimental PP or M5 settings deployed. 18 tests and Ruff passed.
+
+### 2026-12-28 15:18 UTC — Submitted worker-local expert profile for calls 17–36 of the first cached wave using Nsight Systems and graph node tracing.
+
+### 2026-12-28 15:18 UTC — Small-row candidate summed decode 14.301 → 14.078 s. Most of the cached timing delta was outside decode. Confirm actual PP kernel selection before drawing conclusions.
+
+### 2026-12-28 15:17 UTC — Control matched all 12288 IDs, prefix, draft and step checks vs stock. Total decode was 14.301 s vs 16.350 s before reboot. Compare only within the new pair. Full HTTP trace reports five explicit archive restores.
 
 ### 2026-12-28 15:15 UTC — f7dd0beb7b24 passed. Forcing 40 ahead gained only 1.58% then 0.67% on summed 2k prefill. All 3584 IDs matched. Retain auto. Original .nsys-rep files downloaded and SHA verified (5862). M5 CSVs and measurement limits in README.
 
