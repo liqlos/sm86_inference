@@ -17,7 +17,7 @@ from p0_direct import make_optional_readers, maybe_sync_device, read_stops, run_
 from p0_fixture import load_fixture
 
 
-def measure(output, cases, audit_logits, one_slot):
+def measure(output, cases, audit_logits, one_slot, native_cap=False):
     from engine import Engine
 
     model = Path(os.environ["MODEL"])
@@ -30,10 +30,13 @@ def measure(output, cases, audit_logits, one_slot):
         FLASH_DFLASH="0",
         FLASH_LOOKUP="0",
         FLASH_BATCH_LOOKUP="0",
-        FLASH_BATCH_K1_N="0",
         FLASH_MTP_K="2",
         QE_GEMM_TUNE="0",
     )
+    if native_cap:
+        os.environ.pop("FLASH_BATCH_K1_N", None)
+    else:
+        os.environ["FLASH_BATCH_K1_N"] = "0"
     if one_slot:
         if any(not case.endswith("-1-0") for case in cases):
             raise ValueError("The one-slot history replay requires one session and K=0")
@@ -53,19 +56,22 @@ def measure(output, cases, audit_logits, one_slot):
             for case in cases:
                 path, n, k = case.split("-")
                 n, k = int(n), int(k)
-                if path not in ("solo", "batch", "long", "batchlong") or (
-                    path != "batch" and n != 1
-                ):
+                if path in ("solo", "long") and n != 1:
+                    raise ValueError(case)
+                if path == "prefix":
+                    scenario, tier = "prefix_reuse", "prefix"
+                elif path in ("solo", "batch", "long", "batchlong"):
+                    scenario = "decode_sync"
+                    tier = "long" if path in ("long", "batchlong") else "short"
+                else:
                     raise ValueError(case)
                 trial = run_trial(
                     engine,
                     manifest,
                     tokens,
-                    scenario="decode_sync",
-                    tier="long" if path in ("long", "batchlong") else "short",
-                    arm="native_step_batch"
-                    if path in ("batch", "batchlong")
-                    else "native_step",
+                    scenario=scenario,
+                    tier=tier,
+                    arm="native_step" if path in ("solo", "long") else "native_step_batch",
                     k=k,
                     n=n,
                     repeat=0,
@@ -86,6 +92,12 @@ def measure(output, cases, audit_logits, one_slot):
                 prefill = sum(r["prefill_ms"] for r in trial["prefills"])
                 prompt = sum(r["prompt_tokens"] for r in requests)
                 cached = sum(r["cached_tokens"] for r in requests)
+                # The shared decode interval starts after the last serial admission.
+                rates = []
+                for r in requests:
+                    elapsed = r["arrival_ms"] + r["e2e_ms"] - run["decode_start_ms"]
+                    count = r["output_tokens"] - 1
+                    rates.append(round(1000 * count / elapsed, 3) if count else 0.0)
                 # Successful starts reset counters. All starts precede decode.
                 experts = read_experts()
                 record = dict(
@@ -99,6 +111,7 @@ def measure(output, cases, audit_logits, one_slot):
                     direct_ttft_ms=round(median(r["ttft_ms"] for r in requests), 4),
                     decode_ms=round(ms, 4),
                     decode_tps=round(1000 * (out - n) / ms, 3),
+                    session_tps=rates,
                     full_step_ms=median(full),
                     steps=len(steps),
                     accepted=sum(r["accepted_drafts"] for r in requests),
@@ -124,6 +137,8 @@ def measure(output, cases, audit_logits, one_slot):
                 )
                 if one_slot:
                     record["one_slot"] = True
+                if native_cap:
+                    record["native_cap"] = True
                 print(json.dumps(record), file=f, flush=True)
                 print(case, record["prompt"], out, record["decode_tps"], flush=True)
     finally:
@@ -181,11 +196,15 @@ if __name__ == "__main__":
         "--audit-logits", action="store_true", help="Untimed solo K=0 checks only"
     )
     run.add_argument(
-        "cases", nargs="+", help="solo-1-1, batch-8-1, long-1-1 or batchlong-1-0"
+        "--native-cap", action="store_true",
+        help="Keep Qwen4's default one-draft cap from four concurrent sessions",
+    )
+    run.add_argument(
+        "cases", nargs="+", help="solo-1-1, batch-8-1, long-1-1, batchlong-8-1 or prefix-8-1"
     )
     sub.add_parser("report").add_argument("paths", nargs="+", type=Path)
     args = parser.parse_args()
     if args.action == "run":
-        measure(args.output, args.cases, args.audit_logits, args.one_slot)
+        measure(args.output, args.cases, args.audit_logits, args.one_slot, args.native_cap)
     else:
         report(args.paths)

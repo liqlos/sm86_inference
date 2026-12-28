@@ -147,6 +147,8 @@ def main():
     p.add_argument("--head", type=int, default=0, metavar="ROWS", help="audit full greedy rows per turn with AUDIT_HEAD=1")
     p.add_argument("--vocab-digest", type=Path,
                    help="private prefix for every qe_debug_logits row, native writes and other arms verify")
+    p.add_argument("--verify-vocab", action="store_true",
+                   help="check an existing --vocab-digest with a native library instead of recording it")
     p.add_argument("--profile", choices=("decode", "prefill", "both"))
     p.add_argument("--profile-turn", type=int, default=0)
     args = p.parse_args()
@@ -161,6 +163,8 @@ def main():
     if args.head:
         require(args.head > 0 and (args.record or args.check) and not args.scores and not args.profile,
                 "head inspection needs a private reference and ordinary greedy decoding")
+    if args.verify_vocab:
+        require(args.vocab_digest and args.check, "--verify-vocab needs --vocab-digest and --check")
     if args.vocab_digest:
         require((args.record or args.check) and not (args.head or args.scores or args.profile or args.pair)
                 and args.blocks == 1, "single pass with token reference required")
@@ -205,7 +209,7 @@ def main():
                 headfile = Path(f"{args.check or args.record}.{turn}.head") if args.head else None
                 if args.vocab_digest:
                     headfile = Path(f"{args.vocab_digest}.{turn}.sha256")
-                    saving = arm == "native"
+                    saving = arm == "native" and not args.verify_vocab
                 dump = Path(f"{args.screen}.{turn}.screen") if args.screen else None
                 with (headfile.open("xb" if saving else "rb") if headfile else nullcontext()) as file, \
                         (dump.open("xb") if dump else nullcontext()) as screen:

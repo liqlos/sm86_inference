@@ -2,21 +2,21 @@
 
 ## Resume here
 
-- **Phase** — QEngine 2.7.1 SM86 on main. One upstream issue authorized. Three local PR topics, no PR publication.
-- **Current action** — Home Lab GPU 4966db77804b, 38b6e49601bb, 61907fa2a79d, 452ba668fb20, 78363c1a7529, 2919c793947b, c45787f9ab3e, b22e58b99b94, 3994edc5ac62, b73df00e0537, 71ba31b99511, 6d9dac1f5def, f3c18d5a13de. CPU 52080.
-- **Next action** — Collect single-card graph traces and compare Glimmer weight-copy controls. Prepare final C table and joint replay.
+- **Phase** — QEngine 2.7.1 SM86 on main. Recover the full single-session gain in two reviewable changes. Third topic is grouped MoE. Only issue #226 is public.
+- **Current action** — Home Lab GPU 78363c1a7529, 2919c793947b, b22e58b99b94, b73df00e0537, 6d9dac1f5def, f3c18d5a13de, 382adbe59209, 58f566dccd0a, b5367f8e539e. CPU 79933.
+- **Next action** — Check the 32-turn control and new A/B builds. Exercise merged test build 519dcaf independently. Full branch source and checks are in build/upstream, private traces remain ignored.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
 
-**One upstream discussion, three possible PRs.** The table tracks experiments, not separate submissions. The author decides what to take. No pushes or PRs authorized. Target [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). The [96-turn result](docs/QENGINE-271.md#single-session-regression-check-after-the-mtp-changes) belongs to the lab build. It includes more resident experts. Do not attribute it to any one row.
+**One upstream discussion, three proposed changes.** A and B target the main 96-turn speedup. Smaller isolates are controls. Each final diff must earn its own result on clean QEngine before submission. No pushes or PRs authorized. Target [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). The [96-turn result](docs/QENGINE-271.md#single-session-regression-check-after-the-mtp-changes) belongs to the lab build. It includes more resident experts. Do not attribute it to any one row.
 
 | Deliverable | Code and draft | Review and missing evidence |
 |---|---|---|
 | [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Confirmed the exact posted text. No further public actions authorized. |
-| A · One-session decode | qsa-pr ce6c8db, single-row QSA. Distinct from experimental attention a06dcb4 | Code and NCU review done. 1,536 K=0 logit rows per arm passed. K=1 and K=0 public controls passed. Verify graph dispatch, long history and final text |
-| B · Prompt processing | prefill-pr 4d589ca, stage raw FP8 K/V. Screen other prefill kernels separately | Packing, NCU, FP32 partials and K=0 logit checks passed. K=1 controls passed. Check noisy off arm and compare with patt59 before recommending |
-| C · Grouped MoE at 9–16 rows | grouped-pr cefd11d, shared dispatch and independent switches | Individual reviews and timings complete. Recheck combined timing and PP guard, then review the combined title, text and regression caveat |
+| A · One-session decode | Built `test/q35-sm86-decoder` 211458c. One guarded switch for HC, INT8 projections, GDN, QSA, index and expert work | Check all active paths against stock, exact outputs and the three 32-turn windows. Compare vector HC and index alternatives. H4 excluded |
+| B · Prompt processing | Built `test/q35-sm86-prompt` f1ae6b1. One switch for prefill, single-slot scratch reuse and skipping unused draft-only weights | Check B alone and in the assembled build. Separate memory placement from compute. Verify 320/512 boundaries, active paths and the three 32-turn windows |
+| C · Grouped MoE at 9–16 rows | grouped-pr cefd11d, shared dispatch and independent switches | CPU 78 + 24, CLI, single-device dispatch complete. Verify timing under the default cap and PP exclusions. Review the title, text and routing caveat |
 
 ### Isolation inventory
 
@@ -33,7 +33,7 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 | A | hc-proj 969c310 | Feed packed HC outputs directly into split projections | Built. Hold joined control fixed and preserve QSA and GDN ordering |
 | A | hc-solo 2c245fa | Single-row grouped HC down | Built, compare to overlap alone |
 | A | out daf116d | GDN output pack and projection | Extracted, check state and residuals |
-| A | head 3d41aa5 | H4 screening before BF16 rescore | Built. Check ties, overflow and logits |
+| A | head 3d41aa5 | H4 screening before BF16 rescore | Reject. Selector disagreed with stock for NaNs in cases 11 and 13. Disabled in portable tests |
 | A | attention a06dcb4 | Single-row QSA work sharing | Built, CLI and K=0 logit checks |
 | A | projection 119bb64 | Pack QKV input once | Built, CLI and K=0 logit checks |
 | A | hc aca696a | Overlap HC and norm | Built, CLI and K=0 logit checks |
@@ -57,9 +57,101 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 
 ### Separate research
 
-Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Test the weight-copy instruction and different input lengths before any IMMA work. No software cache, serving scheduler or speculative algorithm work in this series. Prioritize Qwen4 PR evidence while the cards are occupied.
+Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-28 19:38 UTC — Verified the 44-ref local control bundle against 6c62e6df. Added the immutable reference option for native vocabulary audits. All 18 local tests and the mock clock check passed. The Mac default Python lacks NumPy, so checked the replay CLI in the Home Lab venv. Preserved sanitized launch counts and control audits.
+
+### 2026-12-28 19:37 UTC — A 211458c and B f1ae6b1 built. On-host files matched local sources. Two independent workers will exercise each patch against stock with its switch disabled and enabled. Outputs are build/upstream/adec-*.jsonl and bprm-*.jsonl. Inspect gpuq and logs before retry. Job b5367f8e539e.
+
+### 2026-12-28 19:35 UTC — Started the 519dcaf three-way build. Removed the unstarted old-control PP, D3, partial history, one-slot and alternative timing jobs superseded by the large branches. Kept focused attribution, profiler and C jobs.
+
+### 2026-12-28 19:34 UTC — Both reviewed versions are building. A+B+C combined into 519dcaf without a conflict. The earlier A and B branches were compile-only.
+
+### 2026-12-28 19:34 UTC — Review found the batched Rsave_ copy requires the same null check as ordinary step after removing MTP weights. A now handles coalesced job counts and groups DeltaNet kernels together. First 32-turn early control (GPU1) held 39,452 groups and measured 151 to 180 decode, 7,677 to 8,335 prefill. Repeats still live.
+
+### 2026-12-28 19:32 UTC — Incremental B build submitted. The early 648b584 prefill build was compile-only. No speeds attributed to it.
+
+### 2026-12-28 19:32 UTC — The retained-only candidate completed 78 CTests, 24 Python scripts and Flash-Next compilation. B now checks deferred formats at trunk load, skips draft-only weights only at immutable K=0 and reuses scratch. All pairs of A, B and C merge cleanly. First stock 145K control has 39,452 resident routed groups.
+
+### 2026-12-28 19:29 UTC — Decoder d4bc255 build started on Home Lab. Two workers continue the 32-turn control.
+
+### 2026-12-28 19:29 UTC — Collected upstream-long-logits.csv and upstream-small-logits.csv. All 64 repeats matched 24,576 output IDs and FP32 vocabulary rows. Counts include neither stock reference set. The stock expert budget defers loading so both new switches now check deferred tags. The decoder incorporates four-load A/B and shared expert work. Kept H4 native due to unordered NaN behavior.
+
+### 2026-12-28 19:26 UTC — Owner deferred Muse Glimmer. Cancelled our queued repeat 3cce587ac14b before it took a card. Kept the existing measurements. All 18 cumulative loads now report matching outputs, shapes and FP32 logits across four cases each. Independent review of B, storage and additional A kernels in progress.
+
+### 2026-12-28 19:25 UTC — Started the clean SM86 Q35 prompt build on Home Lab. Uncommitted work is in build/upstream/decode-stack, bench, replay, results and this log.
+
+### 2026-12-28 19:25 UTC — Received independent candidate diffs for prompt compute (648b584), budget (5b6b18b), dense AB (e3b3789) and shared overlap (18de291). Decode worktree has eight isolates staged without H4. The first seven loads of both cumulative audits passed.
+
+### 2026-12-28 19:21 UTC — User explicitly confirmed the historical 96-turn gain, rather than the original three isolated probes, is the target. Issue #226 already discusses the entire result. No additional issue required for this scope. Work in build/upstream/decode-stack from 6c62e6df, with a single opt-in and a shared scratch buffer. Ensure the larger prefill and grouped changes remain separately applicable.
+
+### 2026-12-28 19:19 UTC — Raised the order of the two long-session jobs in the private queue. 8fbab94f2dc0 is running, 58f566dccd0a next. Both app replays da564f2a0ffd and 267ebc75d81c succeeded. Grouped PR remains separate. Local bounded work in build/upstream/{prompt-stack,budget-stack,dense-stack,overlap-stack} tracks prefill, placement, missing projections and shared expert overlap. No further Glimmer research scheduled. Upstream 6c62e6df, issue #226 open without replies.
+
+### 2026-12-28 19:18 UTC — The user clarified the 30–40% one-session result is the submission goal. Single-QSA and raw-only drafts are controls, not complete PRs. Keep three topics. PP guard remains necessary. Glimmer 4966db77804b stopped during its optional profiler-only step after saving timed and bitwise results. Replacements 267ebc75d81c and 753a7884e693 succeeded. GPU0 application replay da564f2a0ffd checking the same counters. No more Glimmer exploration ahead of Qwen4.
+
+### 2026-12-28 19:16 UTC — Queued equivalent GPU0 application replay of the Glimmer 512 and 2,048 inputs. No change to the source or counters. Job da564f2a0ffd.
+
+### 2026-12-28 19:16 UTC — GPU1 app replay collected the full same 24 launches in 109s across four builds/sizes. The 24-kernel profiler phase of 4966db77804b still has no CSV rows after nine minutes and would hold the two-GPU queue. Its unprofiled timings and bit checks are complete and already imported. End only this job's redundant profiling step and rerun with application replay in ../glimmer/build/l2zero*. Keep the first two time series separate.
+
+### 2026-12-28 19:15 UTC — Queued 32 turns for both integration trees, three rotations per card. H4 experiments stay disabled. Compare within each GPU only. Each new process must match the 145k original native reference. Job 58f566dccd0a.
+
+### 2026-12-28 19:15 UTC — Queued 9 public loads per GPU at fixed K=0 and K=1 including the single-row call. The two control flags are joined and packed HC together on one card and retained prefill on the other. Job 5125e63ea43d.
+
+### 2026-12-28 19:15 UTC — Home Lab altmeasure-* uses mc* and mr* for an independent joined/projection candidate on GPU1 and retained prefill on GPU0. fullhistory-* uses hj* and hl* with stock, flags off and on for the 145k full 32 turns on GPU0 review-stack and GPU1 long-stack. All logs under build/upstream. Check gpuq and traces before retry.
+
+### 2026-12-28 19:15 UTC — Queued separate Application Replay for both SASS variants at 512 tokens. Single GPU1, 24 launches per arm. Job 753a7884e693.
+
+### 2026-12-28 19:15 UTC — 267ebc75d81c finished. All 96 launches from app replay had the same output hashes per input. At 2,048 tokens, the 19,968 dimension read 527 to 631 MB, L2 hit rate 84.0% to 80.7%. Profiled duration nearly unchanged. Keep the hint off pending fresh loads. Record independent SM and Tensor Core counters in ../glimmer/build/chunkinstr-512-*.csv.
+
+### 2026-12-28 19:14 UTC — Queued mixed K=0 exact comparisons on both 3090s. No timing claims from logits runs. Job 8fbab94f2dc0.
+
+### 2026-12-28 19:14 UTC — Prepared Home Lab audmix-0.sh and audmix-1.sh under build/upstream. GPU1 laud stock/off then cumulative HC, projection, attention, recurrence, output, index, router, narrow and retained steps. GPU0 raud stock, current review-stack and the individual later controls. The rejected H4 flag stays off. Check *.jsonl on failure.
+
+### 2026-12-28 19:13 UTC — Queued matched application replays on GPU1 with clocks and cache controls off to capture admission counters at two sizes. Job 267ebc75d81c.
+
+### 2026-12-28 19:13 UTC — Long-stack df5f3d2 linked as d00edc8a9577 (74136). Racecheck 15d7ea0fdcce found zero reported hazards in joined, retained and raw tests. H4 5bb53fcdf0e8 failed the differential in NaN cases. Default head stays native. GPU0 kernel replay on a full 3090 uses substantial host memory. Use ncu --replay-mode application for the 512 and 2,048 crossover on GPU1. Write ../glimmer/build/l2app-*.csv. Check both jobs for overlap and completion independently.
+
+### 2026-12-28 19:12 UTC — Home Lab 91038 started native CPU tests and Flash-Next compile for the retained path.
+
+### 2026-12-28 19:12 UTC — Both paired-row benchmark modes compiled. Retained 640-entry test passed racecheck without reported hazards. Candidate B's larger optimization warrants the same upstream checks. Run JOBS=1 nice -n 19 bash build/upstream/cpu.sh retain on Home Lab, inspect retain.{cpu,python,flash}.log before retry.
+
+### 2026-12-28 19:12 UTC — Queued H4 differential against the existing selector on GPU1. Always check the case numbers. Job 5bb53fcdf0e8.
+
+### 2026-12-28 19:12 UTC — 59110 built head-probe. Run three iterations, writing build/upstream/head-edge-*.log. The two public prefill probes matched all 8 raw and 10 retained shapes including 640 and 641, zero HC race reports. Initial 512-row result 1556.4 to 1054.5 microseconds for the retained kernel. Verify NCU, exact outputs and inference separately.
+
+### 2026-12-28 19:11 UTC — Started H4 synthetic comparison build 59110. This uses the actual native and sampled selectors on finite ties, infinities, overflow and NaNs.
+
+### 2026-12-28 19:11 UTC — Backfill dc76409c1ef3 failed the pinning check as expected after stock only. Exclude cp1-stock.jsonl from timing. Replacement 382adbe59209 already queued. Compile qwen4_head_bench.cu into build/upstream/head-probe, keep separate head-probe.build.log. The isolated experimental H4 variant must pass boundary checks before any use.
+
+### 2026-12-28 19:11 UTC — Queued three rotations on both GPUs for default-capped K=2. Use n-gram memfd and load barriers for all 18 model loads. Job 382adbe59209.
+
+### 2026-12-28 19:11 UTC — 52080 completed grouped CTests, Python suite and Flash-Next compile. Static review found possible conflicting writes in the experimental H4 rank kernel for NaN. Keep this switch disabled for integration timing. The three PR candidates use the stock head. Local isolated selector probe in progress. Prepared Home Lab defcaps-{0,1}.sh and cap-sync.py for two independent pinned sessions, cg* C on GPU1 and cj* review-stack on GPU0.
+
+### 2026-12-28 19:10 UTC — Registered GPU1 racecheck and both paired-row shape sweeps during the profiler allocation. Job 15d7ea0fdcce.
+
+### 2026-12-28 19:10 UTC — The independent GPU1 backfill saw 25.8 GB at pinning time. QEngine used page cache. The first cp1-stock run cannot serve as a pinned reference. Keep the raw log and use synchronized replicas for a fresh series. Plan rowp-{common,boundary}.log and *.race.log in build/upstream. No model load for the race checks.
+
+### 2026-12-28 19:09 UTC — The broker could fit an additional task before PP. Changed dc76409c1ef3 queued limit from 45 to 28 minutes for nine loads. It began on GPU1 at 19:09 UTC while GPU0 was profiling Glimmer. Keep all rotations and check the n-gram placement.
+
+### 2026-12-28 19:09 UTC — 71ba31b99511 completed. results/nsys/qwen4-upstream-alternatives.csv shows 2,418 joined launches (78/step), 2,666 packed launches (86/step from 38 projections), 160 retained launches on the long prompt. All output hashes matched. Grouped 24/24 Python scripts completed with optional private-tool subchecks skipped. Glimmer is still in the NCU stage.
+
+### 2026-12-28 19:08 UTC — Queued independent C with default K=1 cap for four or more active sessions, three stock/off/on rotations on GPU1. Job dc76409c1ef3.
+
+### 2026-12-28 19:08 UTC — Prepared diagnostics-cap.py on Home Lab. The new --native-cap clears the override of FLASH_BATCH_K1_N. Results must identify the requested K and the cap from four active sessions. Fixture, 8 P0 tests and simulated long and warm cases passed. Inspect build/upstream/cp*.log and gpuq before retry.
+
+### 2026-12-28 19:07 UTC — Queued fresh Glimmer L2 512 and 2,048-token controls on GPU0, twelve loads with assistant and 108 unprofiled measurements. Job 3cce587ac14b.
+
+### 2026-12-28 19:07 UTC — Glimmer L2 initial results/workloads/glimmer-l2.csv. All 36 measurements and 19,968 generated tokens had the same group hashes and step count by size and concurrency. The bit check matched all 75,363,904 logits and overflow flags. Aggregate 512-token input rate improved by 5.7–12.2%, 10K within 0.5%. Only one load per cell. Repeat AB/BA/AB as ../glimmer/build/l2more-*.log. Inspect before relaunch.
+
+### 2026-12-28 19:06 UTC — Started native long-stack compilation 74136 with two low-priority jobs. No plan to publish the combined branch.
+
+### 2026-12-28 19:06 UTC — Grouped CPU CTest passed 78/78, Python checks running. Integrated GDN 66cfc6f and output daf116d, attention ce6c8db, index 67a1fd7, H4 3d41aa5, router c76bfeb, narrow c71fb84 and retained prefill 2bccb89 on hc-proj 969c310. Resolved step_rows dependencies and adjacent load checks. Keep this in build/upstream/long-stack, distinct from review-stack. Build log on Home Lab build/upstream/long-stack.log. Check before retry.
+
+### 2026-12-28 19:05 UTC — 38b6e49601bb succeeded. All 32 ranges matched stock outputs. Single GPU graph nodes in results/nsys/qwen4-upstream-solo.csv show 930 A tile and merge pairs, 160 raw B launches only on the 10K prompt, 1,240 gate and 1,240 down replacements on C. No altered unrelated down symbol appeared in those ranges. GPU1 began ctl traces while GPU0 continued Glimmer. Private long-stack bf4e72f adds GDN and packed output on top of 969c310, pending build and full logit checks.
+
+### 2026-12-28 19:04 UTC — The three independent diffs are small and cannot account for the complete lab profile. A private long-stack test on the pristine release will compare the HC feeds with the GDN recurrence and output, then the isolated QSA, exact index and MoE kernels if compatible. No additional PRs planned. Only build/upstream/long-stack is in use for the GDN port.
 
 ### 2026-12-28 19:03 UTC — Verified all 36 public medians for A and B against the two MTP series. Three independent patch diffs, links, command syntax and 78 earlier grouped medians also passed. The CLI summary is results/workloads/qwen4/upstream-cli.csv. Separate replay and microbench changes are in progress.
 
