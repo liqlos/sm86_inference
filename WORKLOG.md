@@ -3,8 +3,8 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. One upstream issue authorized. Three local PR topics, no PR publication.
-- **Current action** — Home Lab GPU 7e59b332b6f0, 8bc583e9f462, d4492581703f, 4966db77804b, 38b6e49601bb, 61907fa2a79d, 452ba668fb20. CPU 6596, 44386, 52080, 39584.
-- **Next action** — Monitor abl2-{gen,prmp}.log. Inspect CPU and CUDA results and queue grouped recheck when out links.
+- **Current action** — Home Lab GPU 8bc583e9f462, d4492581703f, 4966db77804b, 38b6e49601bb, 61907fa2a79d, 452ba668fb20, 78363c1a7529, 2919c793947b, c45787f9ab3e. CPU 52080, 98253, 10672, 84494.
+- **Next action** — Check joint library before scheduling the long, cached and repeated comparisons. Keep profile/placement results separate from clean-release evidence.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
@@ -29,8 +29,8 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 | A | router c76bfeb | Merge narrow router splits | Rebuilt after scope fix. Needs replay |
 | A | solo-gdn 66cfc6f | Fused convolution and recurrence for independent rows | Built. Six replay turns passed |
 | A | w8 6344dcc | GDN input W8 projection | K=0 public IDs matched. Confirm active path before inferring speed |
-| A | hc-joined 32e8b29 | Joined down, norm and warp up | f90b7b9 building. Include CP guard before testing |
-| A | hc-proj | Feed packed HC outputs directly into split projections | Hold joined control fixed, preserve QSA and GDN ordering |
+| A | hc-joined 32e8b29 | Joined down, norm and warp up | First build f90b7b9 passed. Rebuild with CP guard before testing |
+| A | hc-proj 969c310 | Feed packed HC outputs directly into split projections | Hold joined control fixed, preserve QSA and GDN ordering |
 | A | hc-solo 2c245fa | Single-row grouped HC down | Built, compare to overlap alone |
 | A | out daf116d | GDN output pack and projection | Extracted, check state and residuals |
 | A | head 3d41aa5 | H4 screening before BF16 rescore | Built. Check ties, overflow and logits |
@@ -41,7 +41,7 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 | A control | gdn d40a7e1 | Dependent row recurrence | Built, CLI match. Different path from solo |
 | A control | pipe ab6a3ac | Multiline QSA staging | Built. Requires 2–16 rows |
 | A control | side 0acede4 | Batched QSA projection overlap | Built |
-| B | retain | Exact historical two-stage attention variant | Isolate patt59 against raw-only B |
+| B | retain 2bccb89 | Exact historical two-stage attention variant | Isolate patt59 against raw-only B |
 | B | prefill 778eda6 | FP8 K/V in shared memory | Fixed ordering. Build alias raw passed short and long K=0 logits |
 | B | rows 61f3206 | W8 prefill tiles | Built and CLI match |
 | B | hcu 9021a82 | HC up split | Built |
@@ -60,6 +60,30 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Test the weight-copy instruction and different input lengths before any IMMA work. No software cache, serving scheduler or speculative algorithm work in this series. Prioritize Qwen4 PR evidence while the cards are occupied.
 
 ## Journal
+
+### 2026-12-28 18:50 UTC — Verified the eight medians, minima, maxima and 75,456-ID total in docs/QENGINE-271.md against results/workloads/qwen4/upstream-fixed.csv. The pf4096 selector changes H4 candidate screening. Both synchronized MTP workers completed seven stock cases with zero decode misses.
+
+### 2026-12-28 18:50 UTC — 7e59b332b6f0 completed with 288 verified turns and 75,456 generated IDs. All 48 profiles used 40,960 groups. Median full vs stock decode +35.89% GPU1, +34.03% GPU0, prefill +19.29% and +18.62%. Only +5.43% from single-row attention in isolation. See results/workloads/qwen4/upstream-fixed.csv. 8bc583e9f462 running. Python 24/24 and both Flash-Next artifacts passed for prefill-pr in 44386. qsa-pr 24/24 Python passed, Flash-Next link pending.
+
+### 2026-12-28 18:48 UTC — Queued 2919c793947b for retained attention and c45787f9ab3e for stock and each opt-in branch through the upstream two-device image-position test. Prepared joint-{0,1}.sh for C and the three-change integration on long and shared-prefix prompts after the joint library links.
+
+### 2026-12-28 18:48 UTC — hc-joined CP guard built (70313). Retain probe 8376 compiled at 255 registers for both kernels, no spills. prefill-pr completed 24 Python scripts. qsa-pr passed 78 CTest cases. The upstream replay now accepts parallel long and shared-prefix cases and records each session until completion. Fixture and eight harness tests passed. A mock check initially assumed a 10 ms step, corrected to the existing mock's 10 ms plus active session count. Verified all four cases. Last upstream check shows 6c62e6df and issue #226 open with no replies. Next Home Lab GPU runs write build/upstream/retain-{ab,memcheck,synccheck}* and d3-*.log. Inspect logs before retrying.
+
+### 2026-12-28 18:44 UTC — Home Lab 8376 compiling probe-retain.cu. Confirmed CPU venv contains PyTorch, Transformers and tokenizers. The QEngine QFN contributor checks also include tests/test_mm_tables.py on two Qwen4 cards. The native D3 case needs context-parallel workers and image positions, not an image encoder.
+
+### 2026-12-28 18:44 UTC — Retain microbench input generated from the verified paired-row probe under build/upstream/probe-retain.cu on both hosts. Use a 131,072-block stride matching the largest tested history and add 640/641-entry cases at the list boundary, nonzero KV base. Compile into build/upstream/probe-retain, inspect probe-retain.build.log on failure. No changes to the published comparison.
+
+### 2026-12-28 18:43 UTC — Queued 78363c1a7529 for C and eight additional isolated controls. First synchronized trial uses the stock library on both GPUs. No experimental branch is enabled by default.
+
+### 2026-12-28 18:43 UTC — CPU session 6596 completed qfn binaries, including head, hc-solo and out. All binaries for pair4 exist. GPU1 gc* is the final C comparison. GPU0 mini2-* includes eight isolation branches plus stock. Use build/upstream/pair4-{0,1}.sh with one shared INT8 table and the model readiness barrier. Inspect logs and queue status before retrying.
+
+### 2026-12-28 18:43 UTC — hc-joined rebuild 70313, hc-proj build 10672 and retain build 84494 started on Home Lab. The selection bitmap needs a stride covering every possible block ID. Use the actual context capacity, not a compact array containing only 512 IDs per row, in this new probe.
+
+### 2026-12-28 18:42 UTC — First six-turn path through 7e59b332b6f0 showed 153.3 → 208.3 tok/s with all groups resident. Await all orders. f90b7b9 linked. Launch Home Lab native hc-joined-fix.log with a CP dispatch guard, hc-proj.log (969c310), retain.log (2bccb89). The source's q16 flag affects only peer rows in rp_qfrag. Checking rank ownership instead keeps the local FP32 path eligible. Review smoke checks before any promotion. Keep all three experimental. Inspect logs before a retry.
+
+### 2026-12-28 18:41 UTC — Integration branch test/q35-sm86-series contains 621d1bd, 99b756e and 3045b0d. Its tree matches the six independent permutations. Native build started as Home Lab session 98253. No experimental HC or extra prefill variant enters this comparison.
+
+### 2026-12-28 18:40 UTC — All six orders of the three independent patches applied with git apply --cached --whitespace=error on 6c62e6df. Each produced tree 851aa45b9b45. Preserve the isolated measurement commits. Prepare an integration worktree build/upstream/review-stack with per-change contributor commit messages, then a native Home Lab build in review-stack-build. Inspect review-stack.log for errors and verify the tree before benchmarking. Glimmer static SASS shows interleaving of independent IMMA accumulations already present, ruling out a simple serial-chain assumption.
 
 ### 2026-12-28 18:39 UTC — Queued 38b6e49601bb (single), 61907fa2a79d (both GPUs, PP), 452ba668fb20 (paired repeated A/B measurements). One-card and PP measurements are launch and output checks only. Public draft remains in the existing upstream README. CLI, profiling and repeat rotations stay in separate runs.
 

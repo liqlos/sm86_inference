@@ -75,6 +75,32 @@ At 410,477 input tokens, [d1d790ceea8d](../results/qengine271/271-stock-410k.jso
 
 ## Separating the kernel changes
 
+The [fixed-placement replay](../results/workloads/qwen4/upstream-fixed.csv) starts at 144,999 tokens. Each pass covers the first six recorded turns, 148,438 uncached input tokens and 1,572 generated tokens. A process on each RTX 3090 loaded the same lab library once and kept all 40,960 expert groups on the card. Both processes used the native shared INT8 n-gram table. For each GPU, [session_replay.py](../replay/session_replay.py) ran eight profiles in sequence, in reverse, then in a different order. Each profile used its own graph key. All 288 turns matched the original reference on input hashes, cache lengths and all 75,456 generated IDs, counted with repetitions. Logits were not read in these runs.
+
+| GPU · link | Prefill tok/s | Decode tok/s | Six turns (s) |
+|---|---:|---:|---:|
+| 1 · PCIe 4.0 ×16 | 8,779 → 10,473 (+19.3%) | 153.3 → 208.3 (+35.9%) | 27.33 → 21.69 (−20.6%) |
+| 0 · PCIe 3.0 ×4 | 8,317 → 9,865 (+18.6%) | 153.3 → 205.4 (+34.0%) | 28.07 → 22.73 (−19.0%) |
+
+These are medians of three passes per profile, ordinary path → full lab profile in the **same library**. The two GPUs ran independent sessions. Prefill counts uncached input through first token. Decode counts the other 1,566 tokens. This short window spends more of its time in the initial prompt than the full 96-turn run. Compare within a GPU. The two cards and their PCIe links were not swapped.
+
+| GPU 1 · decode experiment | Median tok/s | Min–max |
+|---|---:|---:|
+| Stock paths | 153.3 | 150.3–154.3 |
+| Attention only, including split merge | 161.6 | 159.4–161.7 |
+| HC down, normalization, warp up and packed input | 164.6 | 164.5–164.9 |
+| Previous row plus split projections, stream overlap and fused attention merge | 176.1 | 175.7–176.3 |
+| Plus attention tiles, GDN recurrence, index and A/B projection changes | 187.8 | 187.5–188.0 |
+| Plus index selection, packed GDN output and H4 candidate screening | 199.2 | 197.5–199.2 |
+| Plus router and expert projections (full decode set) | 208.5 | 208.4–209.0 |
+| Full decode and prefill | 208.3 | 206.7–208.4 |
+
+The attention-only row is an independent comparison. The cumulative sequence starts again from stock with HC. Differences between adjacent rows depend on what was already running. A small standalone kernel change cannot claim the full gain. On GPU 0, paired-row attention with asynchronous FP8 staging (`patt59`) alone reached 9,036 prefill tok/s (+8.6%). The complete prefill set reached 9,833 (+18.2%). The smaller [raw staging proposal](../engine/patches/2.7.1/upstream/prefill.patch) changes only part of that kernel.
+
+To repeat the profile sweep with access to the private history, use the environment of [replay271.sh](../replay/replay271.sh) in fast mode, the same 2.7.1 gold file, and `--turns 6 --check "$gold" --arms` followed by the ordered `arm` column for one GPU in the CSV. Job `7e59b332b6f0` used the rebuilt lab library with SHA-256 prefix `66fb84cb`. The 96-turn result above comes from a different build. The public fixture below can be used without access to this session.
+
+### Initial screening
+
 The [first screen](../results/workloads/qwen4/upstream-attribution.csv) used the first four recorded turns at 145k. Each arm checked the prompt, prefix length and all 853 generated IDs against the original 2.7.1 reference. All 40,960 expert groups fit in VRAM on GPU 1. The rebuilt lab library (`66fb84cb`, SHA-256 prefix) ran each group of profiles in one process with separate graph keys. Here `stock` selects the ordinary path inside this library. The historical release comparison above uses a separate, pristine engine.
 
 The first group ran stock, the decode changes, the prefill changes, both groups, then stock again. Decode reached 208.5 tok/s with the decode changes and 208.9 with both. Stock varied from 140.9 to 154.1 tok/s. Concurrent model loads on GPU 0 disturbed the measurements. All 31 observations are retained, including slow controls. Use this screen to identify combinations worth repeating.
