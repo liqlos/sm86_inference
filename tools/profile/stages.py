@@ -57,7 +57,7 @@ def gap_report(db, phase, start, end, idle, events, writer):
     writer.writerow([phase, *[round(t / 1e6, 4) for t in durations]])
 
 
-def report(db, ranges, events, show_gaps):
+def report(db, ranges, events, show_gaps, graph_trace):
     writer = csv.writer(sys.stdout, lineterminator="\n")
     if show_gaps:
         writer.writerow(
@@ -91,6 +91,13 @@ def report(db, ranges, events, show_gaps):
                 else:
                     sizes[dev, op] += size
         if show_gaps:
+            if graph_trace:
+                for dev, a, b in db.execute(
+                    """SELECT deviceId, start, end FROM CUPTI_ACTIVITY_KIND_GRAPH_TRACE
+                       WHERE start < ? AND end > ?""",
+                    (end, start),
+                ):
+                    intervals[dev].append((max(start, a), min(end, b)))
             idle = list(gaps(intervals[0] + intervals[1], start, end))
             gap_report(db, phase, start, end, idle, events, writer)
             continue
@@ -128,6 +135,13 @@ def main():
     )
     args = parser.parse_args()
     db = sqlite3.connect(args.trace.resolve().as_uri() + "?mode=ro", uri=True)
+    graph_trace = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='CUPTI_ACTIVITY_KIND_GRAPH_TRACE'"
+    ).fetchone()
+    if graph_trace and not args.gaps:
+        parser.error(
+            "Graph envelopes only support --gaps. Use node tracing for kernel costs."
+        )
     events = list(
         db.execute("""SELECT text, start, end FROM NVTX_EVENTS
                                 WHERE end > start AND text IS NOT NULL ORDER BY start""")
@@ -151,14 +165,21 @@ def main():
     if not ranges:
         raise ValueError("Missing workload NVTX ranges")
     if args.clip_tail:
-        cutoff = db.execute("""SELECT max(t) FROM (
-            SELECT max(end) AS t FROM CUPTI_ACTIVITY_KIND_KERNEL
-            UNION ALL SELECT max(end) FROM CUPTI_ACTIVITY_KIND_MEMCPY)""").fetchone()[0]
+        if graph_trace:
+            cutoff = db.execute("""SELECT min(t) FROM (
+                SELECT max(end) AS t FROM CUPTI_ACTIVITY_KIND_GRAPH_TRACE
+                GROUP BY deviceId)""").fetchone()[0]
+        else:
+            cutoff = db.execute("""SELECT max(t) FROM (
+                SELECT max(end) AS t FROM CUPTI_ACTIVITY_KIND_KERNEL
+                UNION ALL SELECT max(end) FROM CUPTI_ACTIVITY_KIND_MEMCPY)""").fetchone()[
+                0
+            ]
         label, start, end = ranges[-1]
         if not label.endswith("-drain") or cutoff <= start:
             raise ValueError("Expected capture to end in the last PP drain")
         ranges[-1] = label, start, min(end, cutoff)
-    report(db, ranges, events, args.gaps)
+    report(db, ranges, events, args.gaps, graph_trace)
 
 
 if __name__ == "__main__":

@@ -3,11 +3,15 @@
 ## Resume here
 
 - **Phase** — Investigate Qwen4 PP cache and idle gaps, narrow gains and NemoChonk communication, main, QEngine 2.7.1.
-- **Current action** — Stock PP graph trace 7079c606cd22 running. Matched guard c46796a1beda queued using replay/pp_cache.py (0f687246). Pending PP patch and replay.
-- **Next action** — Inspect graph-level capture and control. Verify per-slot delta comparisons against matched return histories.
+- **Current action** — 7079c606cd22 verified, 2.23% outside graphs and other recorded work during full cached drain 1. c46796a1beda testing candidate now.
+- **Next action** — Verify matched replay, then use build/guardhttp.sh on both cards with persistent PP. Pending cache patch and replay.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/{cachepp,pipe,nemo}* before rerunning. Keep Qwen4 broker at 6 GB.
 
 ## Journal
+
+### 2026-12-28 15:46 UTC — Preserved graph control under results/nsys and build/long-ppbiggraphtrace.nsys-rep. Unlike node mode, graph envelopes hide internal gaps. Ruff and 18 tests passed.
+
+### 2026-12-28 15:45 UTC — Native 2.7.1 also changes responses after restoring a branch. Graph trace build/long-ppbiggraphtrace.sqlite ends at 74.78 s on GPU 1 vs 77.18 s NVTX. Require conservative clipping.
 
 ### 2026-12-28 15:42 UTC — 6adc15ef35c5 finished. Raw node-trace stage and gap unions reconcile on all six intervals. Corrected results and local chart to exclude unobserved tail. Replay checks and offline units pass.
 
