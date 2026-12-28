@@ -170,7 +170,8 @@ struct Sm86RowJob {
         count = list[0];
         row[0] = list[1 + 2 * t4];
         row[1] = list[2 + 2 * t4];
-        input(act, job, g);
+        // Unused MMA columns can share row zero's cache sectors.
+        input(act, job, g < count ? g : 0);
     }
 
     __device__ __forceinline__ void input(const __half* act, int job, int slot) {

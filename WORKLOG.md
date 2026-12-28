@@ -3,11 +3,21 @@
 ## Resume here
 
 - **Phase** — P1 real-model MTP validation and profiling on main (kernels c0f342b).
-- **Current action** — GPU 1 K0 575001633430 running, warm 4cffaeed43a8 and active ABBA 864de8f5fa34 queued. GPU 0 finished.
-- **Next action** — Check build/p1solo-*.log, then build/p1{aw,bw,old*,c*}*.jsonl. Compare against gold and native, adopt only if useful. No pending edits after checkpoint.
+- **Current action** — Qwen4 2.7.1 guard build Home Lab build/p1guard.log in progress, GPU 1 control e7a42ef455bc running.
+- **Next action** — Check actual guarded profile and rejection of PP and non-INT8 router. Uncommitted compatibility patch and solo measurements.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows, inspect queue status and build/p1*.log and build/p1*.jsonl before retrying. Broker unchanged.
 
 ## Journal
+
+### 2026-12-28 13:45 UTC — Job 864de8f5fa34 succeeded, [second ABBA](results/workloads/mtp-active.csv) confirms +1.85% K1 N8, no measurable change at N1/N4. [Warm control](results/workloads/mtp-warm.csv) did not reproduce cold TTFT difference. Adopt inactive-column reuse.
+
+### 2026-12-28 13:43 UTC — Put support checks at the serial Worker::set_serving lifecycle transition before sm86_arm selects kernels. Preserve 2.4.0 API. First two active N8 rates 1067.36 and 1069.15, vs 1047.98 for first baseline.
+
+### 2026-12-28 13:42 UTC — GitHub latest release v2.7.1 and HEAD both 6c62e6df. NCU 85ac2b64a2ac measured stock gate 157 registers, 24.33% active warps vs 80 and 47.34%. PP stage ngpu can be 1, so explicitly exclude p.pp(). Warm 4cffaeed43a8 completed, results to analyze.
+
+### 2026-12-28 13:38 UTC — Owner asks for mechanism and profiler data in commits, supported formats and PP applicability. PP stages call trunk_b and violate its first && last CHECK with a nonzero arm. Skip invalid PP launch. K0 259.141 s, all 30,885 IDs and cache lengths match.
+
+### 2026-12-28 13:36 UTC — First two windows 66.77 / 91.06 s, +34.3 / +37.6% throughput against historical native. Repeat previous fast for 259k (larger relative drift, +1.64% time).
 
 ### 2026-12-28 13:34 UTC — 6f03fa0e0508 succeeded. [NCU](results/ncu/mtp-down-reads.csv) confirms L1 load sectors −63%, L2 reads −45%, DRAM bytes −1.4%. [Report](docs/P1-DISPATCH.md) covers initial ABBA, both Nsight traces and microbenchmarks.
 
