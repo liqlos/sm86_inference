@@ -63,13 +63,38 @@ The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed
 **Flags** · Both default to off. Only grouped trunk decode on one GPU qualifies. The compact down path requires multi-warp floating-point accumulation. Prefill, the MTP layer, PP, sharded TP and context parallelism keep their native kernels.
 
 * `FLASH_MOE_GU_16=1` reduced registers per gate/up thread from 157 to 111 in a 16-row Nsight Compute probe.
-* `FLASH_MOE_DN_COMPACT=1` reduced L1 global-load sectors from 9.02M to 3.39M in the multi-warp floating-point down kernel. A concentrated ten-expert synthetic case slowed down.
+* `FLASH_MOE_DN_COMPACT=1` reduced L1 global-load sectors from 9.02M to 3.39M in the multi-warp floating-point down kernel. In a separate 16-row timing probe, down took 92.16 → 82.43 µs with a pool of 256 routed experts, but 21.12 → 21.50 µs with only ten.
 
 **Hardware** · GeForce RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `2e59141`.
 
 The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed only on RTX 3090. Both still need validation on other SM86 cards.
 
 **Docs** · `docs/advanced.md`.
+
+## Release validation
+
+Each proposal and the integration [passed 78 CTests and ran 24 model-free scripts](../../../../results/workloads/qwen4/upstream-checks.csv) from QEngine's CPU test lane on Linux. The scripts exit successfully with optional skips, including missing model assets, PEFT and private conversion tools. Qwen4 and Flash-Next libraries and runners built for SM86. Windows remains untested.
+
+The integration initially failed the two Mistral5 1- and 2-card layout tests while a large replay ran on the same host. Their archive kept two entries even at the test's 128 GiB nominal limit. It also [checks actual host headroom](https://github.com/bpx03/QEngine/blob/6c62e6df/src/models/mistral5/capi_archive.h#L250-L252). The executables matched the passing PR binaries byte for byte. Without the long replay all 78 tests passed on the unchanged build.
+
+With `FLASH_DETERMINISTIC=1 FLASH_LOOKUP=0 FLASH_DFLASH=0`, [the K=2 runner](../../../../results/workloads/qwen4/upstream-final-cli.csv) returned identical generated lines across stock and all four builds with flags off and on. The final step emitted 601 IDs for a 600-token request. The [K=0 scalar runner](../../../../results/workloads/qwen4/upstream-final-scalar-cli.csv) also matched all 128 IDs on the 10,238-token prompt for A, B and the integration. Check the batched path separately, since the CLI cannot exercise C.
+
+On the [private 96-turn replay](../../../../results/workloads/qwen4/upstream-96-logits.csv), stock, A, B and the integration each matched 30,885 output IDs and the recorded cache lengths. Each also matched a separate stock SHA-256 digest for every row of 248,320 FP32 logits returned by `qe_debug_logits`. This covers greedy K=0 on a single slot. Ignore timings in that file because every row was copied to the host.
+
+Each worker used one 3090 and a 6 GB archive. For simultaneous replays the workers shared the pinned INT8 n-gram table and used `FLASH_PREFIX_GB=0` to disable the separate system-prefix reserve. Two concurrent 410k replays had caused archive pressure on the 64 GB host. Pairing 410k with 145k, then reversing the cards, and pairing 259k with 259k removed the pressure warnings in all twelve loads.
+
+The [single-card trace](../../../../results/nsys/qwen4-upstream-review-solo.csv) covered the same eight shapes on GPU 1. The integration with all switches off matched the stock launch counts and shapes for all 182,475 launches. With switches on, A launched the attention tile kernel 930 times and its merge kernel 930 times. Its joined HC path ran only in the single-row batch case. B launched its paired FP8 attention kernel 160 times on the long prompt. Each C kernel ran 640 times at 8×K1 and 520 times at 4×K2. At 4×K1 it never ran. At 8×K2 the full batch has 24 rows, leaving only 80 launches per kernel as requests finished. All output hashes matched stock. The short traces use eight slots and do not exercise B's single-slot scratch reuse.
+
+With all four switches set, Nsight Systems showed no candidate kernel launches during two-card [pipeline parallel](../../../../results/nsys/qwen4-upstream-review-pp.csv) or [tensor parallel](../../../../results/nsys/qwen4-upstream-review-tp.csv) inference. For each mode, the integration matched stock output on eight 32-token cases. The traces covered both GPUs, with CUDA graph nodes enabled. Kernel launch counts by grid and block shape also matched on both cards in each case.
+
+| Mode | Layers or ranks | Total launches per build | Native grouped gate/up | Native grouped down |
+|---|---|---:|---:|---:|
+| PP | GPU 0 layers 0–20, GPU 1 layers 21–39 | 181,600 | 1,763 | 1,763 |
+| TP | Two ranks, context parallelism off | 453,728 | 3,526 | 3,526 |
+
+The cases were `batch-1-0 solo-1-0 long-1-0 solo-1-1 batch-4-1 batch-8-1 batch-4-2 batch-8-2`, with `FLASH_BATCH_K1_N=0`. For PP, `FLASH_PAR=pp FLASH_PPB_GROUPS=1 FLASH_PPB_PERSIST=1` kept the batch together. For TP we used `FLASH_PAR=tp FLASH_CP=0`. Each output appears on both device rows of the CSV. Count it once. These are dispatch checks, with no claim of multi-GPU speedup.
+
+The upstream [D3 worker check](../../../../results/workloads/qwen4/upstream-d3.csv) passed all nine assertions on stock, each candidate and the integration. Run `DEVICES=0,1 python3 tests/test_mm_tables.py "$MODEL" d3` with `QE_LIB` pointing to the build and the candidate flags set. Leave `FLASH_PAR` unset. During a 9,016-token context-parallel prefill, the other worker made four decode steps. All five IDs for the synthetic image chat matched its solo run, and the long text logits matched the isolated prompt.
 
 ## Reproduce the public timings
 
@@ -399,9 +424,25 @@ PY
 
 ## Grouped MoE probes
 
+The [combined C check](../../../../results/microbench/qwen4-grouped.csv) on GPU 0 used both `-DTEST_Q35_GU16` and `-DTEST_Q35_COMPACT` with the same bench command below. It compared 824,180,736 words across 48 synthetic shapes, including padding, with zero differences. The one-warp setting here tests the kernel directly. The actual release dispatch keeps compact down off in that mode.
+
+[Three Nsight Compute captures](../../../../results/ncu/qwen4-upstream-review-grouped.csv) of each projection confirmed the register and sector counts in C. Each row averages eight launches. At 16 rows with a 256-expert pool, the median time per launch across those captures was 174.62 → 140.43 µs for gate/up and 90.87 → 81.48 µs for down. Use the unprofiled data for speed estimates.
+
+Compute Sanitizer reported no errors or hazards in six filtered runs of the combined probe. The two filters select the new gate/up and compact down specializations. Use 16 launches with `--launch-skip 0` or `--launch-skip 2208` to check eight layers each at 9 rows and 10 experts or 16 rows and 256 experts, respectively.
+
+```bash
+for tool in memcheck synccheck racecheck; do
+    for skip in 0 2208; do
+        compute-sanitizer --tool "$tool" --error-exitcode 9 \
+            --kernel-name kns=k_moe_gu_gILi5ELi2E --kernel-name kns=k_moe_dn_gILb0ELi5ELb1E \
+            --launch-count 16 --launch-skip "$skip" build/bench-grouped 1
+    done
+done
+```
+
 [Gate/up](gate.patch) specializes the existing job loop to two eight-row tiles. [Down](down.patch) lets unused columns of the first tile read the first active column. Both preserve the job list, every routed expert, the output strides and the order of the contributing operations. They exclude PP, sharded TP and the MTP layer. The flags are off by default.
 
-Compile [the existing MoE bench](../../../../bench/moe_rows_bench.cu) against each patched source and generated include directory. Define `TEST_Q35_GU16` for gate/up or `TEST_Q35_COMPACT` for down. For example, from the lab root with `QE` pointing to the gate worktree, run
+Compile [the existing MoE bench](../../../../bench/moe_rows_bench.cu) against each patched source and generated include directory. Name the combined executable `build/bench-grouped` for the sanitizer commands above. Define `TEST_Q35_GU16` for gate/up or `TEST_Q35_COMPACT` for down. For example, from the lab root with `QE` pointing to the gate worktree, run
 
 ```sh
 nvcc -std=c++20 -arch=sm_86 --use_fast_math --expt-relaxed-constexpr -O3 -DNDEBUG \

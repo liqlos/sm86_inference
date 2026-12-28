@@ -3,9 +3,9 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Recover the full single-session gain in two reviewable changes. Third topic is grouped MoE. Only issue #226 is public.
-- **Current action** — Home Lab GPU zv145 5f976f32c678, zv259 5126e2a389d7, zv410 aeefcf6a04b4, zppfull 69a071e24406, ztpfull 03ed5fa23299, zqwd3 c96a8897afbb, zck c8497305b5ff, zcxcheck 08c443f861ba, zsfull 1c9cdca3d7e4, fcmpc f2b3422fdf75, fstdcap 6a21dee01f4b, fsingle 338e3bf4b683, fmtpr b50d0384eb40, flongpub c4dcd3970dd8, realq35 61377f536a29. CPU 55698 66279.
-- **Next action** — Check zv145, zv259 and zv410 against the recorded golden outputs, paying attention to archive pressure. Finish CPU sessions 55698 and 66279 before starting speed measurements.
-- **Local evidence** — Verified A warning cleanup, 6,400 fallback IDs and public checks. Current checkpoint covers decode.patch, upstream README and associated CSVs. Keep unsanitized logs under build/upstream. Open Glimmer files are outside this phase.
+- **Current action** — Home Lab GPU fcmpc f2b3422fdf75, fstdcap 6a21dee01f4b, fsingle 338e3bf4b683, fmtpr b50d0384eb40, flongpub c4dcd3970dd8, realq35 61377f536a29, r145a a79414f56314, r259a df6318221c77, r410a 565793ade651. CPU none.
+- **Next action** — Check fcmpc after all nine stock/off/on loads on both cards. Validate IDs and draft acceptance before reporting speed. Then test the native K cap, A, B and real contexts.
+- **Local evidence** — Release output and dispatch verified. Public stock/off/on timing in progress. No public changes beyond #226. Unsubmitted PR bodies live in the upstream README. Open Glimmer files are outside this phase.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
@@ -14,10 +14,10 @@
 
 | Deliverable | Code and draft | Review and missing evidence |
 |---|---|---|
-| [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Owner-requested GPU coverage added, live body verified. Reviewed drafts still stay local. |
-| A · One-session decode | `perf/qwen4-sm86-step` f789713 + a9cbf3c. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Sol and Terra reviewed the scheduling and native path changes. Recheck the one-line warning cleanup, speed, CPU, CLI and final evidence |
-| B · Context and prefill | `perf/qwen4-sm86-context` 99a9598 + 162a535 + 4979e81. Last commit covers Linux archive page faults | Selector passed 230 cases and three sanitizers. Archive checksum and full rows on six turns passed. Check 410k cost, final CPU, CLI and 96 turns |
-| C · Grouped MoE at 9–16 rows | `perf/qwen4-sm86-grouped` 2e59141. Same code as cefd11d with the hardware note | Previous C code passed CPU, CLI and dispatch. Repeat release CPU tests. Check default cap, PP exclusions, final text and routing caveat |
+| [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Title now identifies faster prefill and decode. RTX 3090-only testing disclosed. GitHub fields verified. PR drafts still local. |
+| A · One-session decode | `perf/qwen4-sm86-step` f789713 + a9cbf3c. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Output, all 96 FP32 turns, CPU, CLI and dispatch passed. Measure before/off/on and the contribution of both commits |
+| B · Context and prefill | `perf/qwen4-sm86-context` 99a9598 + 162a535 + 4979e81. Last commit covers Linux archive page faults | CPU, CLI, 96 turns of FP32 rows, archive and selector passed. Measure each change at 145k, 259k and 410k and public workloads |
+| C · Grouped MoE at 9–16 rows | `perf/qwen4-sm86-grouped` 2e59141. Same code as cefd11d with the hardware note | CPU, CLI, PP/TP guards, joint NCU and sanitizer checks passed. Measure explicit K, native cap and cached long inputs |
 
 ### Isolation inventory
 
@@ -61,6 +61,48 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-28 23:07 UTC — zsfull 1c9cdca3d7e4 passed. The off build matched stock in all 182,475 grid and block launches. Nsight Systems recorded 930 new attention launches in A, 160 paired attention launches in B and 1,240 each for the two grouped kernels. None of C ran at 4×K1. All eight cases returned stock hashes. Public unprofiled timing started after CPU builds and sanitizer jobs finished. All 18 local tests and the 97-file replay archive passed.
+
+### 2026-12-28 23:04 UTC — Final integrated CPU session 3200 passed all 78 CTests, 24 script exits and Flash-Next targets unchanged. The scalar CLI matched all 128 outputs on seven settings and all binary identities match. Combined C passed six filtered Compute Sanitizer runs with no errors or race warnings. Added the CPU prompt, optional skips and repeat caveat to the upstream README. Verified 12 shell excerpts and extracted the 96-file reproduction ZIP.
+
+### 2026-12-28 23:02 UTC — All 12 final logit loads used the pinned INT8 n-gram table, the stock INT4 screen and exact BF16 rescore. A and B initialization messages matched requested flags. The archive warnings from pairing two 410k runs have not recurred under the new window schedule. The first speed rotation maps each of the 11 arms to a verified library ID.
+
+### 2026-12-28 23:01 UTC — Full interleaved rotation 1 of stock, off, A and B commit levels, ABC and lab. Both GPUs run standalone C API workers sharing the n-gram table. Preserve a 6 GB archive and no system prefix reservation. Confirm cache hits, IDs and group residency before computing speed. 32 turns per process. GPU 0 145k paired with GPU 1 410k, r410a{l,r}-*.log. Job 565793ade651.
+
+### 2026-12-28 23:01 UTC — Full interleaved rotation 1 of stock, off, A and B commit levels, ABC and lab. Both GPUs run standalone C API workers sharing the n-gram table. Preserve a 6 GB archive and no system prefix reservation. Confirm cache hits, IDs and group residency before computing speed. 32 turns per process. GPU 0 259k paired with GPU 1 259k, r259a{l,r}-*.log. Job df6318221c77.
+
+### 2026-12-28 23:01 UTC — Full interleaved rotation 1 of stock, off, A and B commit levels, ABC and lab. Both GPUs run standalone C API workers sharing the n-gram table. Preserve a 6 GB archive and no system prefix reservation. Confirm cache hits, IDs and group residency before computing speed. 32 turns per process. GPU 0 410k paired with GPU 1 145k, r145a{l,r}-*.log. Job a79414f56314.
+
+### 2026-12-28 23:01 UTC — zck c8497305b5ff matched all 601 generated IDs at K=2 with 600 requested across nine build/flag settings. Verified every CLI SHA against the files, including the clean stock binary. Joint C probe b8be49cd0445 on GPU 0 matched 824,180,736 words. Three Nsight Compute runs each confirmed 157 to 111 gate/up registers and 9,024,576 to 3,388,480 down load sectors. Synthetic 16-row down timings at 10 and 256 experts gave opposite signs. Evidence in results/microbench/qwen4-grouped.csv and results/ncu/qwen4-upstream-review-grouped.csv.
+
+### 2026-12-28 22:59 UTC — Run memory, synchronization and race checks on both new C kernels from the final build. GPU 0 only. Filter the first 16 candidate launches at 9 rows and 10 routed experts, then 16 rows and 256 experts in build/upstream/pr-test-moe-<tool>-<skip>.log. Job 04fd508515f4.
+
+### 2026-12-28 22:59 UTC — GPU 0 is free during GPU 1 CLI checks. Compare C joint output buffers in all 48 synthetic cases, then take three 16-launch Nsight Compute captures per kernel. Home Lab build/upstream/pr-test-moe* on 2e59141. Job b8be49cd0445.
+
+### 2026-12-28 22:58 UTC — Compiling pr-test-moe on the exact 2e59141 headers, session 55582. Staged source d84e56f21fe2 matches the repository.
+
+### 2026-12-28 22:58 UTC — D3 c96a8897afbb passed nine assertions on each of the five builds. With 9,016 long text tokens the other worker made four steps and matched 5/5 synthetic image-chat tokens. Both previously failing unmodified Mistral archive checks passed on repeat, with the rest of the suite in progress. The older bench/moe_rows_bench.cu on the host has a different SHA. Stage the tracked source under a new name to avoid overwriting it.
+
+### 2026-12-28 22:52 UTC — Nsight profiles zppfull 69a071e24406 and ztpfull 03ed5fa23299 verified eight fixed shapes, 896 output IDs per mode and identical grid/block histograms for the two builds. No single-GPU specialization was observed. PP covered layers 0–20 and 21–39, 181,600 launches per build. TP had 453,728. The Nsight summary tables include both the candidate counts and all launches per device. Stock passed D3 with long text and image workers. Inspect per-head results before recording the suite.
+
+### 2026-12-28 22:49 UTC — CPU session 3200 for pr-combined started. The running broker profile stays unchanged.
+
+### 2026-12-28 22:49 UTC — Starting Home Lab build/upstream/cpu.sh for pr-combined. Per-target .cpu.log, .python.log and .flash.log files record the official CTest exclusions, model-free Python suite and non-Qwen build.
+
+### 2026-12-28 22:49 UTC — zv410 aeefcf6a04b4 passed and the three final checks in results/workloads/qwen4/upstream-96-logits.csv cover 123,540 output IDs and complete FP32 rows. All 12 loads were free of archive pressure warnings. CPU session 55698 passed. Session 66279 failed only on integration Mistral5 layout tests 52 and 53, which kept just two entries under a simulated 128 GiB archive. Both test executables are byte-identical across all four builds and passed on every individual PR. At this point only the integration needs a repeat without a large archive workload.
+
+### 2026-12-28 22:41 UTC — zv259 5126e2a389d7 matched 11,885 output IDs, logit rows and all cache offsets per arm with no pressure warnings. All three final PR heads passed the 78 CTests and 24 Python script exits and built both Flash-Next targets. The warning audit found no diagnostics on A's modified lines in either model build. The separate test integration is still running its CPU tests.
+
+### 2026-12-28 22:36 UTC — zv145 (5f976f32c678) verified 38,000 IDs plus logit rows across four loads. The 410k/145k pairing avoided all below-margin warnings. GPU 0 ran A and B, GPU 1 stock and integration. Confirmed B and C each completed all 78 CPU tests and all 24 model-free script exits with 12 optional skip messages. No compiler warnings on modified lines in either branch.
+
+### 2026-12-28 22:33 UTC — Sol and Terra separately found no objection to the new title. PATCH of the title field only on [QEngine #226](https://github.com/bpx03/QEngine/issues/226) succeeded at 22:33:21 UTC. A fresh GitHub read confirms “Qwen4 on one RTX 3090: opt-in SM86 kernels for faster prefill and decode”, byte-identical body, still open and zero comments. No PR or branch published.
+
+### 2026-12-28 22:33 UTC — The owner clarified that the scope of #226 extends beyond long sessions. The old title conflated the realistic workload requested in #142 with the activation conditions of the kernels. Keep the recorded 96-turn experiment and GPU disclaimer in the body. Field check before editing confirms the expected liqlos issue, original title and last verified body.
+
+### 2026-12-28 22:31 UTC — Rechecked the live #226 title and the maintainer's rationale in [#142](https://github.com/bpx03/QEngine/pull/142#issuecomment-8092508102). Long coding sessions describes the measured workload. Explain prefill and decode separately in all forthcoming evidence. The issue is still open with no comments. No public edit for a clarification question.
+
+### 2026-12-28 22:28 UTC — Checkpoint e582754 includes the cleaned CUDA source and output evidence. In C's draft, quantified the synthetic down-kernel trade-off for the same 16-row shape with routing pools of 256 vs 10 experts. Both values come from results/microbench/qwen4-down.csv, separate from serving rates.
 
 ### 2026-12-28 22:27 UTC — Fresh fallback job e4b4478bfe42 matched 6,400 IDs, including 2,304 FP32 rows and the 8×K1 fixed-point down run. Confirmed both activation logs and all 14 library hashes. Final single-slot public output CSVs, updated fallback table, cubin checks and cleaned A patch form a checkpoint. Extracted and validated the replay ZIP. Both GPU and CPU work continues.
 
