@@ -20,7 +20,13 @@ void qe_wd_register(void (*)(const QeWdDev&)) {}
 
 using namespace flash;
 static_assert(NQ == 16 && NKV == 2 && HD == 256 && IDX_R == 4);
-constexpr int MaxRows = 512, MaxSel = IDX_TOPB, Region = 4096, Capacity = 131072 + Region + MaxRows;
+#ifdef TEST_Q35_RETAIN
+constexpr int MaxRows = 512, MaxSel = IDX_TOPB, Region = 4096, Capacity = 524288 + Region, Stride = (Capacity - Region) / IDX_R;
+constexpr char candidate[] = "retain";
+#else
+constexpr int MaxRows = 512, MaxSel = IDX_TOPB, Region = 4096, Capacity = 131072 + Region + MaxRows, Stride = MaxSel;
+constexpr char candidate[] = "raw";
+#endif
 constexpr size_t Words = (size_t)NQ * (HD + 2);
 
 template<class T> T* alloc(size_t n) {
@@ -50,10 +56,14 @@ __global__ void fill(float* q, float* gate, uint8_t* k, uint8_t* v, float* ks, f
     }
 }
 
-struct Shape { int pos, rows; bool selected; };
+struct Shape { int pos, rows; bool selected; int limit = MaxSel; };
 constexpr Shape shapes[] = {
     {31, 1, false}, {1022, 4, false}, {8190, 5, true}, {65534, 127, true},
-    {65535, 128, true}, {65534, 129, true}, {131070, 511, true}, {131070, 512, true}
+    {65535, 128, true}, {65534, 129, true}, {131070, 511, true}, {131070, 512, true},
+#ifdef TEST_Q35_RETAIN
+    // Synthetic list boundary above the standard 512-block selection budget.
+    {524159, 129, true, RP_CAP}, {524160, 128, true, RP_CAP + 1},
+#endif
 };
 
 struct Probe {
@@ -66,7 +76,7 @@ struct Probe {
     int* rb = alloc<int>(MaxRows);
     int* pos = alloc<int>(1);
     int* counts = alloc<int>(MaxRows);
-    int* sel = alloc<int>((size_t)MaxRows * MaxSel);
+    int* sel = alloc<int>((size_t)MaxRows * Stride);
     float* partial[2] = {alloc<float>(MaxRows * Words), alloc<float>(MaxRows * Words)};
     bf16* out[2] = {alloc<bf16>((size_t)MaxRows * NQ * HD), alloc<bf16>((size_t)MaxRows * NQ * HD)};
     AttnDst dst[2]{};
@@ -84,10 +94,16 @@ struct Probe {
             xc[arm].scnt = nullptr;
         }
         CUDA_CHECK(cudaStreamCreate(&stream));
+#ifdef TEST_Q35_RETAIN
+        CUDA_CHECK(cudaFuncSetAttribute(k_qsa_rowp, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)QD_SMEM1));
+        CUDA_CHECK(cudaFuncSetAttribute(k_qsa_rowp_retain, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)QSA_RETAIN_SMEM));
+        CUDA_CHECK(cudaFuncSetAttribute(k_qsa_rowp, cudaFuncAttributePreferredSharedMemoryCarveout, (int)cudaSharedmemCarveoutMaxShared));
+#else
         CUDA_CHECK(cudaFuncSetAttribute(k_qsa_rowp<false>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)QD_SMEM1));
         CUDA_CHECK(cudaFuncSetAttribute(k_qsa_rowp<true>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)QD_SMEM1));
         CUDA_CHECK(cudaFuncSetAttribute(k_qsa_rowp<false>, cudaFuncAttributePreferredSharedMemoryCarveout, (int)cudaSharedmemCarveoutMaxShared));
         CUDA_CHECK(cudaFuncSetAttribute(k_qsa_rowp<true>, cudaFuncAttributePreferredSharedMemoryCarveout, (int)cudaSharedmemCarveoutMaxShared));
+#endif
         fill<<<4096, 256, 0, stream>>>(q, gate, k, v, ks, vs, rb);
         CUDA_CHECK(cudaGetLastError());
         CUDA_CHECK(cudaStreamSynchronize(stream));
@@ -96,14 +112,14 @@ struct Probe {
     void shape(Shape s) {
         CUDA_CHECK(cudaMemcpy(pos, &s.pos, sizeof(int), cudaMemcpyHostToDevice));
         if (!s.selected) return;
-        std::vector<int> ids((size_t)s.rows * MaxSel), ns(s.rows);
+        std::vector<int> ids((size_t)s.rows * Stride), ns(s.rows);
         for (int t = 0; t < s.rows; ++t) {
             const int blocks = (s.pos + t + 1) / IDX_R;
-            ns[t] = std::min(blocks, t % 3 == 1 ? MaxSel - 32 : MaxSel);
+            ns[t] = std::min(blocks, t % 3 == 1 ? s.limit - 32 : s.limit);
             for (int i = 0; i < ns[t]; ++i) {
                 int lo = (int)((long long)i * blocks / ns[t]);
                 int hi = (int)((long long)(i + 1) * blocks / ns[t]);
-                ids[(size_t)t * MaxSel + i] = lo + (int)(mix_host(t, i) % (unsigned)(hi - lo));
+                ids[(size_t)t * Stride + i] = lo + (int)(mix_host(t, i) % (unsigned)(hi - lo));
             }
         }
         CUDA_CHECK(cudaMemcpy(sel, ids.data(), ids.size() * sizeof(int), cudaMemcpyHostToDevice));
@@ -117,12 +133,21 @@ struct Probe {
 
     void attention(int arm, Shape s) {
         const int* ids = s.selected ? sel : nullptr;
+#ifdef TEST_Q35_RETAIN
+        if (arm == 0)
+            k_qsa_rowp<<<dim3(NKV, (s.rows + 1) / 2), 128, QD_SMEM1, stream>>>(
+                q, k, v, ks, vs, pos, dst[arm], plan, xq[arm], ids, counts, Stride, s.rows, rb, KvMap{}, true);
+        else
+            k_qsa_rowp_retain<<<dim3((s.rows + 1) / 2, NKV), 128, QSA_RETAIN_SMEM, stream>>>(
+                q, k, v, ks, vs, pos, dst[arm], plan, xq[arm], ids, counts, Stride, s.rows, rb);
+#else
         if (arm == 0)
             k_qsa_rowp<false><<<dim3(NKV, (s.rows + 1) / 2), 128, QD_SMEM1, stream>>>(
                 q, k, v, ks, vs, pos, dst[arm], plan, xq[arm], ids, counts, MaxSel, s.rows, rb, KvMap{}, false);
         else
             k_qsa_rowp<true><<<dim3(NKV, (s.rows + 1) / 2), 128, QD_SMEM1, stream>>>(
                 q, k, v, ks, vs, pos, dst[arm], plan, xq[arm], ids, counts, MaxSel, s.rows, rb, KvMap{}, false);
+#endif
     }
 
     void run(int arm, Shape s) {
@@ -177,7 +202,7 @@ struct Probe {
         }
         for (auto& t : times) std::sort(t.begin(), t.end());
         float a = times[0][times[0].size()/2], b = times[1][times[1].size()/2];
-        printf("TIME pos=%d rows=%d selected=%d stock_us=%.3f raw_us=%.3f speedup=%.3f\n", s.pos, s.rows, s.selected, a, b, a/b);
+        printf("TIME pos=%d rows=%d selected=%d stock_us=%.3f %s_us=%.3f speedup=%.3f\n", s.pos, s.rows, s.selected, a, candidate, b, a/b);
         for (int i = 0; i < 2; ++i) { CUDA_CHECK(cudaGraphExecDestroy(exec[i])); CUDA_CHECK(cudaGraphDestroy(graph[i])); }
         CUDA_CHECK(cudaEventDestroy(start)); CUDA_CHECK(cudaEventDestroy(stop));
     }
@@ -189,10 +214,10 @@ int main(int argc, char** argv) {
     if (prop.major != 8 || prop.minor != 6) { fprintf(stderr, "SM86 required.\n"); return 2; }
     constexpr int N = sizeof(shapes) / sizeof(shapes[0]);
     const bool profile = argc == 4 && !strcmp(argv[1], "--profile");
-    int arm = profile && !strcmp(argv[2], "raw") ? 1 : 0;
+    int arm = profile && !strcmp(argv[2], candidate) ? 1 : 0;
     int index = profile ? atoi(argv[3]) : 0;
-    if (argc != 1 && (!profile || (strcmp(argv[2], "stock") && strcmp(argv[2], "raw")) || index < 0 || index >= N)) {
-        fprintf(stderr, "Usage: %s [--profile stock|raw shape_index]\n", argv[0]); return 2;
+    if (argc != 1 && (!profile || (strcmp(argv[2], "stock") && strcmp(argv[2], candidate)) || index < 0 || index >= N)) {
+        fprintf(stderr, "Usage: %s [--profile stock|%s shape_index]\n", argv[0], candidate); return 2;
     }
     Probe p;
     if (profile) {

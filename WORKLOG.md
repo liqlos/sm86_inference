@@ -3,8 +3,8 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Recover the full single-session gain in two reviewable changes. Third topic is grouped MoE. Only issue #226 is public.
-- **Current action** — Home Lab GPU 78363c1a7529, 2919c793947b, b22e58b99b94, b73df00e0537, 6d9dac1f5def, f3c18d5a13de, 382adbe59209, 58f566dccd0a, b5367f8e539e. CPU 79933.
-- **Next action** — Check the 32-turn control and new A/B builds. Exercise merged test build 519dcaf independently. Full branch source and checks are in build/upstream, private traces remain ignored.
+- **Current action** — Home Lab GPU 78363c1a7529, b22e58b99b94, b73df00e0537, 6d9dac1f5def, 382adbe59209, 3278f6c5baf0, 2728dc7de620, bbdb19d7b006, a0b7fad254a4. CPU 21217 57093 38320 39120.
+- **Next action** — Check stage and selector probes, complete isolated measurement of 367f3f8, 45d84d1 and 73782e9. C has a bounded register trial on a private branch.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
@@ -14,8 +14,8 @@
 | Deliverable | Code and draft | Review and missing evidence |
 |---|---|---|
 | [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Confirmed the exact posted text. No further public actions authorized. |
-| A · One-session decode | Built `test/q35-sm86-decoder` 211458c. One guarded switch for HC, INT8 projections, GDN, QSA, index and expert work | Check all active paths against stock, exact outputs and the three 32-turn windows. Compare vector HC and index alternatives. H4 excluded |
-| B · Prompt processing | Built `test/q35-sm86-prompt` f1ae6b1. One switch for prefill, single-slot scratch reuse and skipping unused draft-only weights | Check B alone and in the assembled build. Separate memory placement from compute. Verify 320/512 boundaries, active paths and the three 32-turn windows |
+| A · One-session decode | Building `test/q35-sm86-a-candidate` 367f3f8. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Early public FP32 and six turns passed. Test packed routing. Keep native scalar HC and H4. Validate all 96 turns |
+| B · Context and prefill | Building `test/q35-sm86-context` 45d84d1. Includes exact long-context selection for both phases | Early public FP32 and six turns passed. Check counters, 320/512 boundaries, residency, all 96 turns, and 73782e9 integration |
 | C · Grouped MoE at 9–16 rows | grouped-pr cefd11d, shared dispatch and independent switches | CPU 78 + 24, CLI, single-device dispatch complete. Verify timing under the default cap and PP exclusions. Review the title, text and routing caveat |
 
 ### Isolation inventory
@@ -60,6 +60,70 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-28 20:13 UTC — Home Lab wave 256f4f0 and handoff 3a03c0b builds linked, source hashes and embedded revisions matched. Wrote early screening results and the single-row timing attribution in docs/QENGINE-271.md. Kept rejected H4 probe in ignored build/upstream. 18 local tests passed.
+
+### 2026-12-28 20:11 UTC — Started low-priority single-thread clean context and combined-model release builds. Both carry the candidate selector and stay out of timing until the synthetic probe passes.
+
+### 2026-12-28 20:11 UTC — B 45d84d1 and clean combined 73782e9 use native scoring, one exact selector, per-worker counters and the FLASH_Q35_SM86_CONTEXT switch. Removed edits to k_idx_sel1s. Source map conflict resolved in B. All six orders of one-line-context patches give Git tree 049a589b53d6, identical to merging the branches. Default raw patches have overlapping context in step_layer and step_rows.
+
+### 2026-12-28 20:09 UTC — GPU1 three-turn 410k residence pilot. Compare default staging and existing FLASH_PF_STAGE_MB=4 in stock and B under identical arguments. GPU0 scheduled for the selector probe. Job a0b7fad254a4.
+
+### 2026-12-28 20:09 UTC — Started 367f3f8 SM86 build in its own directory. Existing profile files remain intact. No service changes.
+
+### 2026-12-28 20:09 UTC — Execute native, one CTA and grid variants for ordered indices with persistent counters and native multi-row segments. Job bbdb19d7b006.
+
+### 2026-12-28 20:08 UTC — Decoder 367f3f8 drops the vector variant, experimental score and slow selector. Includes packed route and shared finish a9f158a. Original B passed 78/78 CPU tests. Selector probe built, ELF SHA-256 prefix 5b1983869d46.
+
+### 2026-12-28 20:07 UTC — Started combined selector probe compile. This job uses independently restored sources in the existing selector test tree.
+
+### 2026-12-28 20:07 UTC — Settled on A for one-row arithmetic and overlap, B for context work including one shared long-context selector, C for grouped decode. No extra PR or duplicated selector patch. Added per-worker admission trial using existing buffers. Probe alternates native and new paths without clearing arrival counters.
+
+### 2026-12-28 20:06 UTC — Home Lab 8b022b582f50 passed 140 selector cases in both layouts, including ties, NaN keys, short rows and 3584-entry overflow. For 320 rows, stock 306→93 us at 145k and 1262→369 us at 410k. 2b8ac00346cf failed only after scalar r and combined both completed six exact turns. The optional vector HC v diverged on row 1 after the uncached 144999-token input. Exclude it from A.
+
+### 2026-12-28 20:05 UTC — Home Lab NSYS 0e51f6f1614a verified three NSYS profiles, all 112 steps, private SQLite under build/upstream/haul-*. 145k early port sampled selection 542 us coverage/step vs lab 97+26 us, and prefill index selection 807 vs 351 ms. Routed and shared expert work also overlaps less. Measuring a dedicated overlap candidate. The exact retry of 0d0474c under lower pressure matched 1,572 FP32 logit rows including 147,801 cached tokens on turn 6. The early assembled build also matched. Initial mismatch cause unproven. Local unit suite 18/18.
+
+### 2026-12-28 20:02 UTC — Built synthetic selector test. Compare against the actual 1024-thread stock CTA for candidate-only tests including ordered ties and counters. Job 8b022b582f50.
+
+### 2026-12-28 20:01 UTC — Isolated 8b59f73 header selector compiles outside the engine release path. Test includes both output buffer layouts and 33/320 rows.
+
+### 2026-12-28 20:01 UTC — First NSYS stock and early 519dcaf profiles each cover 112 single-row steps. Nsight Systems sees prefill paired QSA 3174→1894 ms of kernel coverage and prefill selection 773→807 ms in the same 145k prompt. Trace results support evaluating a separate long-context selector. Do not use traced times as throughput.
+
+### 2026-12-28 19:59 UTC — GPU0 retain-ab 2919c793947b and joined-ab f3c18d5a13de passed. Zero FP32/BF16 differences in ten attention shapes, zero unequal bytes in 48 HC reads, memcheck and synccheck clean on subsets. CUDA events HC 14.400→9.365 us, 512-row attention 1540→1046 us. Results in results/{microbench/qwen4-{retain,joined},ncu/qwen4-upstream-core}.csv. NCU measured reduced shared store wavefronts and lower DRAM traffic.
+
+### 2026-12-28 19:58 UTC — Replace the interrupted pair in a fresh output namespace. Only unprofiled pilots, after vocabulary checks. Job 2728dc7de620.
+
+### 2026-12-28 19:58 UTC — Recheck the enhanced index variant 0d0474c with cache logging on GPU0. Verify integrated 519dcaf on GPU1 and compare native references. Job 2b8ac00346cf.
+
+### 2026-12-28 19:58 UTC — 23cc428c8bf5 cancelled during model load with 22 GB of swap in use. No OOM kill. RAM recovered to 54 GB available. Staggered jobs to protect independent work. Retained attention and NSYS profiles now active. Six-turn validation of A/B vs stock sanitized in upstream-pilot-bits-{l,r}.csv. Independent isolated index B 8b59f73 and zero-fill B 28309f4 await compilation.
+
+### 2026-12-28 19:57 UTC — Six-turn audit 6e49fcb97403 passed stock on both cards and standalone A/B. Additional optional index variant 0d0474c mismatched the first logit row of turn 6. The host limited its archive pinning to 0.8 GB. Need isolate cache length and score kernel before using. Paired off matched six turns then lost the peer. Host memory fell below 4 GB with >20 GB swap while an unrelated workload grew. No changes to that workload.
+
+### 2026-12-28 19:53 UTC — Built source trees 3a03c0b / 256f4f0 and started release compiles at nice 19, one thread per build. One BF16 projection shared by DeltaNet and the index, packed-only wait at the consumer. New 320-row wave variant keeps the <=32 final dispatch. GPU validation pending.
+
+### 2026-12-28 19:53 UTC — Independent stream review found that the packed QKV stream is independent of scoring until attention. Combine identical BF16 projection code. Test consecutive 320-row waves preserving the stock 1–32 row final dispatch. Exhaustive chunk counts passed before GPU tests. No new broker changes.
+
+### 2026-12-28 19:51 UTC — A/B exact b5367f8e539e succeeded. Each one-slot candidate and flag-off control matched all 1,536 stock FP32 logit rows, token IDs, prefix lengths and step shapes. Activation logs confirmed Qwen4 guards and 320-row scratch on B. See results/workloads/qwen4/upstream-{decode,prompt}-logits.csv. Treat these as correctness runs only.
+
+### 2026-12-28 19:50 UTC — Launch graph/eager edge audits of B and combined at public prompt cuts, including 320 and 512 boundaries. Job 3278f6c5baf0.
+
+### 2026-12-28 19:50 UTC — Sanitized both nine-load 32-turn controls in results/workloads/qwen4/upstream-{small,long}-145k.csv. 84,177 output IDs per GPU matched. Partial long-stack 150.96 to 180.34 decode and 7677 to 8335 prefill on GPU1. Both final rotations slowed with concurrent compiles. Not final perf evidence. Local mock passed all requested prompt lengths.
+
+### 2026-12-28 19:50 UTC — Trace stock, merged port and historical fast profile on GPU1 via Nsight Systems. Use timings only for bottleneck diagnosis. Job 0e51f6f1614a.
+
+### 2026-12-28 19:49 UTC — Rotate early A, B, B without residency, combined and clean controls for six turns on both GPUs. Job 23cc428c8bf5.
+
+### 2026-12-28 19:49 UTC — Home Lab native full-logit audits on the 145K six-turn fixture. Check logs and queue before retry. Job 6e49fcb97403.
+
+### 2026-12-28 19:49 UTC — Full history 58f566dccd0a succeeded, pending sanitization. Full and refine libraries linked. Matched changed source hashes and embedded commits 519dcaf and 0d0474c. Initial exact audits are still running.
+
+### 2026-12-28 19:40 UTC — Started CPU session 21217 on Home Lab for prompt-stack decode-stack.
+
+### 2026-12-28 19:40 UTC — Requested the upstream CTest selection, full model-free Python list and Flash-Next compilation for prompt-stack decode-stack.
+
+### 2026-12-28 19:39 UTC — Started refine-stack build. Compare the extra projection and HC paths separately before including them. No change to existing benchmarks.
+
+### 2026-12-28 19:39 UTC — Checkpoint 15373da saved the public logit and dispatch controls. Integrated the alternative exact index projection f2176af and vector HC d58f23e over 211458c for an independent comparison. The extra HC switch is test-only.
 
 ### 2026-12-28 19:38 UTC — Verified the 44-ref local control bundle against 6c62e6df. Added the immutable reference option for native vocabulary audits. All 18 local tests and the mock clock check passed. The Mac default Python lacks NumPy, so checked the replay CLI in the Home Lab venv. Preserved sanitized launch counts and control audits.
 

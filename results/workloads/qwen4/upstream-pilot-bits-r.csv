@@ -1,0 +1,3 @@
+run,gpu,build,flags,arm,resident,turns,new_tokens,output_checked,logits_checked,prefill_ms,decode_ms,total_ms,prefill_tps,decode_tps
+longbitsr-stock,1,stock,,stock,39452,6,148438,1572,1572,18552.084,13064.855,31616.991,8001.15,119.864
+longbitsr-b,1,prompt-stack,FLASH_Q35_SM86_PREFILL=1,b,40960,6,148438,1572,1572,16337.243,13849.715,30187.01,9085.866,113.071
