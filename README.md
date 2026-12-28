@@ -45,6 +45,27 @@ Single-request K=1 prefill uses the [median of 30 uncached repeats per build](do
 
 On a single 3090, [QEngine](https://github.com/bpx03/QEngine#readme) reports 298 tok/s on prose and 487 on code. [qwengine](https://github.com/satellitedown/qwengine#readme) reports 313–330 with MTP on two coding tasks using NVFP4. [A dual-3090 vLLM setup](https://github.com/lulakien/qwen4-35b-a3b-2x3090#readme) reports 1,026 aggregate on four coding streams using TP2 and DFlash2. Differences in prompts, quantization, speculation and concurrency preclude ranking these runs against the KF4 replay.
 
+## NemoChonk Nano 95B on two RTX 3090s
+
+[Initial native measurements](results/workloads/nemochonk-271.csv) for OpenUncensored/NemoChonk-Nano-95B-A7B-Uncensored, MXFP4, stock QEngine 2.7.1 Mistral 5 engine built with `NG=2 ARCHS=86`. The engine splits work within layers and KV positions across GPUs. The Qwen4 pipeline and fast profile do not apply. Two unprofiled starts after warm-up, in forward and reverse order. The first stopped during the eight-session case when the host went offline. The second ran after reboot, up to four sessions. Ranges show the two observations, with one measurement for the long input.
+
+| Sessions × input | Prefill tok/s | Decode tok/s | Decode tok/s divided by sessions |
+|---|---:|---:|---:|
+| 1 × 2,048 | 769–773 | 142–167 | 142–167 |
+| 2 × 2,048 | 770–777 | 174–191 | 87–96 |
+| 4 × 2,048 | 794–800 | 214–218 | 53–55 |
+| 1 × 16,384 | 1,827 | 126 | 126 |
+
+Greedy code review, 256 generated tokens including the first, ignore EOS, K up to 5 and lookup enabled. After resetting prefixes, admit requests serially and call step_batch for all active slots. Divide total input tokens by admission time and the remaining 255 tokens per session by the time until the last slot finishes. The last column is a group average. No HTTP or broker queue is included. All 1,792 output IDs matched between the two short-input runs. Slot draft counters varied and can include earlier requests. No logit comparison.
+
+With `M5_KV=split M5_ROWS=16 M5_SLOTS=16 M5_GDP=int8 M5_COLD_KEEP_GB=2.5 QE_KV_ARCHIVE_GB=2` and a 524,288-token context, the two shared pools held 653,312 and 669,696 tokens. GPU 0 had 154 of 512 expert partitions per layer in RAM and GPU 1 had 183 then 177. The engine chose P2P for prompt transfers and pinned host memory for decode collectives.
+
+[Nsight Systems](results/nsys/nemochonk-271.csv), separate run with 96 output tokens. All 576 prefix IDs matched the unprofiled outputs. At 2,048 tokens, GPU 0 spent 2.26 s in k_pf_exp1 and k_pf_exp2 compared with 0.46 s on GPU 1. With four admissions GPU 0 had kernels or copies for 97% of admission, GPU 1 for 35%. During the four-session decode both cards had activity for 98% of the time. The fused k_stageb and k_stage kernels include communication and waiting. Use the engine’s M5_PROF stage timestamps before attributing their cost to arithmetic.
+
+On the ×4 link, [ahead_count](https://github.com/bpx03/QEngine/blob/v2.7.1/src/models/mistral5/moe_cold.h#L25-L28) rounds the prefetch count to zero at 2,048 tokens. The trace records only 26 kB of host-to-device copies on GPU 0 versus 1.87 GB on GPU 1. Kernels can also read mapped host memory directly. Forcing 40 experts ahead on both GPUs (`M5_PF_X=2637815`, stock two-card flags plus 40 in bits 16–23) gave 18.30 → 18.01 s and 18.16 → 18.04 s summed admission across 1/2/4 sessions. All 3,584 output IDs matched. Different process histories and placement, plus a slower 512-token warm-up, preclude recommending this override. Keep automatic selection.
+
+In the CSV, nemohostbase and nemoreverse are unprofiled native measurements, nemoboundedtrace is the separate Nsight run and nemoahead40 is the override. matched_outputs counts matching sequences up to the output cap against the first native run of each size and concurrency. Reference rows are blank.
+
 ## Inspect the evidence
 
 Run this from the repository root with Python 3.11+ and Bash or Zsh. It reconstructs 18 comparisons from recorded client and engine logs without a GPU, model weights or a running server.

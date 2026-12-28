@@ -3,11 +3,37 @@
 ## Resume here
 
 - **Phase** — Qwen4 review and end-to-end PP, then NemoChonk baseline, main, QEngine 2.7.1.
-- **Current action** — 4e47c695d823 status unknown. Home Lab offline. Saved first three M5 rows pending commit.
-- **Next action** — If reachable check runtime and job status first. On Qwen, trace exact reply continuations vs edited histories.
+- **Current action** — M5 baseline and trace verified. 2cd97c1a9f59 running PP in bounded rounds. No profile changes.
+- **Next action** — Inspect build/long-ppbigfixedmoe{0,1}.log and compare against ppbigfixeddeepstockround before interpreting timings.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/{cold,pipe,nemo}* before rerunning. Keep Qwen4 broker at 6 GB.
 
 ## Journal
+
+### 2026-12-28 15:15 UTC — f7dd0beb7b24 passed. Forcing 40 ahead gained only 1.58% then 0.67% on summed 2k prefill. All 3584 IDs matched. Retain auto. Original .nsys-rep files downloaded and SHA verified (5862). M5 CSVs and measurement limits in README.
+
+### 2026-12-28 15:14 UTC — All 1792 IDs matched on the unprofiled M5 repeats and all 576 profiled prefix IDs matched. Draft counters are raw per-slot snapshots, not isolated per request. Pool size changed at restart.
+
+### 2026-12-28 15:13 UTC — Queued PP runs with the same library, transition via process restart and QE_Q35_PP_MOE=0 then 1. Bounded rounds and 6 GB archive.
+
+### 2026-12-28 15:13 UTC — CPU build 97226 succeeded (1c5309dd), verified both gate and down symbols and opt-in flag. PP uses worker activation scratch and untouched k_route_f. M5 16k solo passed.
+
+### 2026-12-28 15:12 UTC — Queued two 2048 passes with stock 40-expert prefetch override for both cards. PFX_DEF on two cards is 16375. Keep token outputs private.
+
+### 2026-12-28 15:12 UTC — results/nsys/nemochonk-271.csv shows 2260 vs 461 ms of k_pf_exp1+2 for one 2048 admission. GPU 0 copied only 25.6 kB H2D vs 1.87 GB on GPU 1. moe_cold.h rounds calculated ahead count below eight down to zero on the slow link. Test explicit prefetch in stock QEngine.
+
+### 2026-12-28 15:11 UTC — Queued unprofiled reverse 16k solo and n=4/2/1 x 2048, 256 output cap. Native library unchanged.
+
+### 2026-12-28 15:11 UTC — Trace start placed 155/177 expert partitions per layer on host vs initial 154/183. Different placement and instrumentation preclude attributing a throughput change to one cause.
+
+### 2026-12-28 15:10 UTC — 87919 failed because the isolated down kernel requires span. Extended generator segment through span. Verified local stock step_layer.cuh has exact remote SHA.
+
+### 2026-12-28 15:10 UTC — Launched low-priority single translation-unit PP build, worker-local scratch bound from load_alloc.cuh and engine.h. Output under build/ppmoe.
+
+### 2026-12-28 15:10 UTC — Native step_layer.cuh and gu.cu/down.cu SHA match between local and host. PP experiment is opt-in, default off. GPU power profile reports 300 W limit and 1590 MHz cores on both cards.
+
+### 2026-12-28 15:09 UTC — Use existing broker power policy. Keep n≤4 following unexpected reboot. No power or scheduling changes.
+
+### 2026-12-28 15:09 UTC — Home Lab back up. Prior boot ended at 15:04:27 UTC with no contemporaneous kernel OOM or Xid in the journal. Cause unknown. M5 library SHA unchanged. Local PP generator passed dry run on build/base271, uncompiled.
 
 ### 2026-12-28 15:08 UTC — The fixed follow-ups can fork the resident checkpoint in capi_prefill.inc. Mode B skips pre_archive during decode. Split causal tests by live end vs fork and retain original cache semantics.
 
