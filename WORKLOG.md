@@ -3,8 +3,8 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. One upstream issue authorized. Three local PR topics, no PR publication.
-- **Current action** — Home Lab GPU 8bc583e9f462, d4492581703f, 4966db77804b, 38b6e49601bb, 61907fa2a79d, 452ba668fb20, 78363c1a7529, 2919c793947b, c45787f9ab3e. CPU 52080, 98253, 10672, 84494.
-- **Next action** — Check joint library before scheduling the long, cached and repeated comparisons. Keep profile/placement results separate from clean-release evidence.
+- **Current action** — Home Lab GPU 4966db77804b, 38b6e49601bb, 61907fa2a79d, 452ba668fb20, 78363c1a7529, 2919c793947b, c45787f9ab3e, b22e58b99b94, 3994edc5ac62, b73df00e0537, 71ba31b99511, 6d9dac1f5def, f3c18d5a13de. CPU 52080.
+- **Next action** — Collect single-card graph traces and compare Glimmer weight-copy controls. Prepare final C table and joint replay.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
@@ -14,8 +14,8 @@
 | Deliverable | Code and draft | Review and missing evidence |
 |---|---|---|
 | [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Confirmed the exact posted text. No further public actions authorized. |
-| A · One-session decode | qsa-pr ce6c8db, single-row QSA. Distinct from experimental attention a06dcb4 | Code and NCU review done. 1,536 K=0 logit rows per arm passed. Verify active paths, K=1, long history and final text |
-| B · Prompt processing | prefill-pr 4d589ca, stage raw FP8 K/V. Screen other prefill kernels separately | Packing, NCU, FP32 partials and K=0 logit checks passed. Verify MTP, concentration of gains and compare with patt59 before recommending |
+| A · One-session decode | qsa-pr ce6c8db, single-row QSA. Distinct from experimental attention a06dcb4 | Code and NCU review done. 1,536 K=0 logit rows per arm passed. K=1 and K=0 public controls passed. Verify graph dispatch, long history and final text |
+| B · Prompt processing | prefill-pr 4d589ca, stage raw FP8 K/V. Screen other prefill kernels separately | Packing, NCU, FP32 partials and K=0 logit checks passed. K=1 controls passed. Check noisy off arm and compare with patt59 before recommending |
 | C · Grouped MoE at 9–16 rows | grouped-pr cefd11d, shared dispatch and independent switches | Individual reviews and timings complete. Recheck combined timing and PP guard, then review the combined title, text and regression caveat |
 
 ### Isolation inventory
@@ -29,8 +29,8 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 | A | router c76bfeb | Merge narrow router splits | Rebuilt after scope fix. Needs replay |
 | A | solo-gdn 66cfc6f | Fused convolution and recurrence for independent rows | Built. Six replay turns passed |
 | A | w8 6344dcc | GDN input W8 projection | K=0 public IDs matched. Confirm active path before inferring speed |
-| A | hc-joined 32e8b29 | Joined down, norm and warp up | First build f90b7b9 passed. Rebuild with CP guard before testing |
-| A | hc-proj 969c310 | Feed packed HC outputs directly into split projections | Hold joined control fixed, preserve QSA and GDN ordering |
+| A | hc-joined 32e8b29 | Joined down, norm and warp up | CP guard rebuilt. Check launch counts, exact logits and speed |
+| A | hc-proj 969c310 | Feed packed HC outputs directly into split projections | Built. Hold joined control fixed and preserve QSA and GDN ordering |
 | A | hc-solo 2c245fa | Single-row grouped HC down | Built, compare to overlap alone |
 | A | out daf116d | GDN output pack and projection | Extracted, check state and residuals |
 | A | head 3d41aa5 | H4 screening before BF16 rescore | Built. Check ties, overflow and logits |
@@ -41,7 +41,7 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 | A control | gdn d40a7e1 | Dependent row recurrence | Built, CLI match. Different path from solo |
 | A control | pipe ab6a3ac | Multiline QSA staging | Built. Requires 2–16 rows |
 | A control | side 0acede4 | Batched QSA projection overlap | Built |
-| B | retain 2bccb89 | Exact historical two-stage attention variant | Isolate patt59 against raw-only B |
+| B | retain 2bccb89 | Exact historical two-stage attention variant | Built. Compare stages and occupancy with raw-only B |
 | B | prefill 778eda6 | FP8 K/V in shared memory | Fixed ordering. Build alias raw passed short and long K=0 logits |
 | B | rows 61f3206 | W8 prefill tiles | Built and CLI match |
 | B | hcu 9021a82 | HC up split | Built |
@@ -60,6 +60,42 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Test the weight-copy instruction and different input lengths before any IMMA work. No software cache, serving scheduler or speculative algorithm work in this series. Prioritize Qwen4 PR evidence while the cards are occupied.
 
 ## Journal
+
+### 2026-12-28 19:03 UTC — Verified all 36 public medians for A and B against the two MTP series. Three independent patch diffs, links, command syntax and 78 earlier grouped medians also passed. The CLI summary is results/workloads/qwen4/upstream-cli.csv. Separate replay and microbench changes are in progress.
+
+### 2026-12-28 19:02 UTC — QEngine CLI control d4492581703f succeeded. All seven fresh deterministic runs on GPU1 used the INT4 screen, exact 766-token input, K=2, 600 requested and 601 generated. Each generated line matched stock (SHA-256 prefix 89bf286331ea). Checked NCU-independent cases in build/upstream/exact-eval-*.log. Nsight Systems running on GPU1.
+
+### 2026-12-28 19:02 UTC — Queued joined microbench, sanitizers and three NCU runs per arm on GPU0. Job f3c18d5a13de.
+
+### 2026-12-28 19:02 UTC — 19628 compiled joined-probe on Home Lab. Plan 48 layers, 30 alternating runs, memcheck and synccheck, three Nsight Compute launches per arm in build/upstream/joined-ab*. Inspect logs and job state before retry. Inserted stock/off/on tables for A and B. Script syntax, three worktree diffs and earlier 78 medians passed.
+
+### 2026-12-28 19:01 UTC — Home Lab build 19628 compiling the joined microbench. The test compares R, y, injection, inverse norm, BF16 and FP16 outputs before timing the captured kernels. It excludes the optional L2 weight prefetch.
+
+### 2026-12-28 19:01 UTC — 78951 linked both paired-row binaries. rowp-boundary 1665a4cfc6ea now supplies probe-retain. The original executable is retained as probe-retain-eight. Glimmer stock and hint both report zero failures in all 28 comparisons. Compile bench/qwen4_joined_bench.cu against hc-proj into build/upstream/joined-probe. Inspect *.build.log before retry.
+
+### 2026-12-28 18:59 UTC — Started 78951 on Home Lab. On successful retained build, preserve original probe-retain as probe-retain-eight and use rowp-boundary for the pending probe. Check both *.build.log files. No change in the upstream library.
+
+### 2026-12-28 18:59 UTC — The first probe-retain.cu actually declared eight cases despite accepting a list limit. Added explicit 640 and 641 cases with nonzero base at the 524,288 capacity boundary. Compile macro and default modes under build/upstream/rowp-*. Keep the old eight-case bench under its own name. Queue 2919c793947b still pending.
+
+### 2026-12-28 18:58 UTC — Home Lab 8bc583e9f462 succeeded. Both cards passed 63 cases, 73,728 IDs including references apiece, pinned n-gram and zero decode misses (results/workloads/qwen4/upstream-{qsa,prefill}-mtp.csv). A long K=0 168.5 to 175.4 tok/s, K=1 neutral. B long K=1 prefill 1131/1192/1117 ms, two disabled runs also slow on unrelated short admissions. Keep all rows and check a separate series before attributing prefill. clieval and gltest active.
+
+### 2026-12-28 18:57 UTC — Queued conditional alternatives with separate switches for joined and projected HC. Recheck actual launch counts and outputs before considering any upstream change. Job 6d9dac1f5def.
+
+### 2026-12-28 18:57 UTC — Prepared histhc-0.sh (raw, retain) and histhc-1.sh (joined and joined+projections) in Home Lab build/upstream. Compare 12 fresh loads per card with the same private six turns. Check hp-* and hr-* and queue before relaunch. Separate work on joined and retained microbench reproductions in bench/ is local only.
+
+### 2026-12-28 18:56 UTC — Queued ctl-stock, ctl-hc, ctl-proj, ctl-ret graph-node traces on GPU1 to check the paths exercised in one-row comparisons. Job 71ba31b99511.
+
+### 2026-12-28 18:56 UTC — Queued 10 exact-logit controls on both cards (hain-* on GPU1, hbin-* on GPU0). Job b73df00e0537.
+
+### 2026-12-28 18:56 UTC — Prepared build/upstream/audactive-{0,1}.sh. Hold FLASH_HC_JOINED_SM86 enabled for both projection arms. Compare retain, raw staging, stock. Profile ctl-* via final-solo.sh on GPU1. Keep private raw files on Home Lab. Check gpuq and logs before relaunching.
+
+### 2026-12-28 18:55 UTC — Queued stock/off/on on six turns of the 145k recording, three rotations per device. Source history-sync.py adds two process barriers outside measured intervals. Home Lab build/upstream/ha and hb logs. Job 3994edc5ac62.
+
+### 2026-12-28 18:55 UTC — QSA native CPU suite passed 78 CTests, 24 Python checks and Flash-Next link. The joined projection and retained prefill libraries both linked (4ef5d645d29c and 3d290aa1c1a8). Grouped CTests are running. Plan ha/hb under build/upstream, inspect queue and logs before retrying.
+
+### 2026-12-28 18:51 UTC — Queued joint run b22e58b99b94 on both GPUs. This is a local comparison of three opt-ins enabled together. The candidate is distinct from the lab library and the recorded 96 turns.
+
+### 2026-12-28 18:51 UTC — Home Lab 98253 linked 3045b0d, library SHA-256 prefix 84838d40c3ae. Schedule joint-0.sh for grouped-only cx* and joint-1.sh for the current three-patch stack jx*. Each has stock/off/on in three orders, 4×K2 and 8×K1 long and prefix controls. Use diagnostics-parallel.py with per-session completion times. Verify log files and paired exit status before retrying. Independent review found no static blocker in hc-proj or retain. Check actual launch signatures.
 
 ### 2026-12-28 18:50 UTC — Verified the eight medians, minima, maxima and 75,456-ID total in docs/QENGINE-271.md against results/workloads/qwen4/upstream-fixed.csv. The pf4096 selector changes H4 candidate screening. Both synchronized MTP workers completed seven stock cases with zero decode misses.
 
