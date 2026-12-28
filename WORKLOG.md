@@ -2,12 +2,34 @@
 
 ## Resume here
 
-- **Phase** — P1 long cached sessions then P2 stock PP, main, QEngine 2.7.1.
-- **Current action** — Complete. No pending experiment jobs. Broker configuration unchanged. Results and log in this checkpoint.
-- **Next action** — Keep TP1 for 8 × 18k. For PP test stage-local narrow MoE and W8 separately with fixed-step validation.
-- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/long* before rerunning. Broker unchanged.
+- **Phase** — Qwen4 broker archive and Nsight Compute TP1/PP, main, QEngine 2.7.1.
+- **Current action** — f3d7c9fe5c2f exited 0, d914f5e88aed running PP on both cards.
+- **Next action** — Validate PP results, trace and schedule. Keep TP1 wide conversion experimental.
+- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/deep* before rerunning. Restore Qwen4 archive to 2 GB and reload if needed.
 
 ## Journal
+
+### 2026-12-28 14:33 UTC — [TP1 ABBA](results/workloads/mtp-projections.csv) matched all four native references at +0.49% decode. [Kernel evidence](docs/P1-DISPATCH.md#gateup-and-int8-follow-up-on-sm86) includes negative results and prior art.
+
+### 2026-12-28 14:30 UTC — PP f01048b82d38 enables packed input only in the two-card experiment. Compare stock f1f1aded7b1f. First wide pair showed a sub-percent change.
+
+### 2026-12-28 14:30 UTC — Direct xpack plus gemv_w8p<1> matched all 15 narrow shapes. At m8 it improved both input projections but regressed on output. Test only m4–8 K2048 N12288/9216 using native per-device scratch in stock QEngine PP.
+
+### 2026-12-28 14:29 UTC — Slim W8 long loop cut registers to 72 but increased stalls and lost 8% on 12288 rows. First packing bench compile lacked the NT template, reusing the engine definition.
+
+### 2026-12-28 14:27 UTC — Candidate c45485b3b2cc for isolated wide output. For narrow PP test removal of the preload-all branch to cut registers without changing K grouping.
+
+### 2026-12-28 14:27 UTC — QEngine narrow W8 hoisting increased registers 116 to 138 and hurt 12288x2048. Shared-first MoE was slower than default. Relinked only gemv.cu for 2048x4096 wide candidate.
+
+### 2026-12-28 14:26 UTC — NCU: alternate byte conversion raised W8 registers 52 to 57. 128-block output took 20.47 to 19.26 us, large input almost unchanged. Narrow input regressed, keep separate. Gate fixed branches 90 to 91% DRAM, insufficient for adoption.
+
+### 2026-12-28 14:25 UTC — Build/deep*-perm.txt showed 19.936 to 18.208 us on 2048x4096 m16 but 40.032 to 40.672 on narrow 12288x2048 m8. Tile branch saved under 1% for 256 experts.
+
+### 2026-12-28 14:24 UTC — Live local response and QEngine logs report 6.0 GB, eight slots and 229376 tokens. Gate NCU on 8 matched layers shows 90% peak DRAM, 80 registers and 9.60 long scoreboard stalls per issue. Test fixed tile count and W8 dequantization or shape constants.
+
+### 2026-12-28 14:23 UTC — Only Qwen4 host archive changed. gpu config reload returned no restart required. Profile 16-row 256-expert case with clock and cache control off.
+
+### 2026-12-28 14:22 UTC — Source plan: inspect broker configuration and live model logs, QEngine source and Nsight counters. Search English SM80 W8A16, low-batch MoE and PP sources via Home Lab and gh. Require compatible layout, exact results and unprofiled gains. Watch cache state and stage ownership.
 
 ### 2026-12-28 14:19 UTC — a6d1449ed1c2 exited 0. [HTTP and PP results](docs/OPENCODE-MTP.md#eight-long-histories-with-prefix-reuse) checked 192 records, all 512 tokens. PP 855 vs guarded TP1 819 cached tok/s, overlapping wave times and higher median TTFT. No PP equivalence claim.
 

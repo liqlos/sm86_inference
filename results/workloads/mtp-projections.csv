@@ -1,0 +1,13 @@
+run,wave,cached,output,same_ids,same_drafts,same_prefix,same_steps,prefill_s,decode_s
+fastbigfixeddeepA1,0,0,4096,8,8,8,1,14.135432,4.195786
+fastbigfixeddeepA1,1,142927,4096,8,8,8,1,0.921227,4.122223
+fastbigfixeddeepA1,2,143159,4096,8,8,8,1,0.733504,4.13886
+fastbigfixeddeepperm1,0,0,4096,8,8,8,1,14.125342,4.176033
+fastbigfixeddeepperm1,1,142927,4096,8,8,8,1,0.797936,4.10574
+fastbigfixeddeepperm1,2,143159,4096,8,8,8,1,0.681684,4.118937
+fastbigfixeddeepperm2,0,0,4096,8,8,8,1,14.393504,4.171497
+fastbigfixeddeepperm2,1,142927,4096,8,8,8,1,0.889549,4.092834
+fastbigfixeddeepperm2,2,143159,4096,8,8,8,1,0.682298,4.113862
+fastbigfixeddeepA2,0,0,4096,8,8,8,1,14.388613,4.194684
+fastbigfixeddeepA2,1,142927,4096,8,8,8,1,0.910153,4.118223
+fastbigfixeddeepA2,2,143159,4096,8,8,8,1,0.697081,4.13162
