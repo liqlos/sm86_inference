@@ -2,12 +2,113 @@
 
 ## Resume here
 
-- **Phase** — Prepare local QEngine 2.7.1 SM86 PRs, isolated A/B and issue drafts on main. Single-3090 Muse Glimmer baseline in parallel.
-- **Current action** — Full reference clone and [inference source map](docs/METHOD.md#inference-references-for-qengine-271) checked. GPU1 CLI 8681815acc08 and CPU 18662 running. No publications.
-- **Next action** — Check the CLI and CPU runs. Start the seven-arm Qwen4 comparison. Keep the new screening-only dispatch rows separate from the two PR results.
+- **Phase** — QEngine 2.7.1 SM86 on main. One upstream issue authorized. Three local PR topics, no PR publication.
+- **Current action** — Home Lab paired K=0 d159cd9be817. CPU builds 24601, 6596, 71607 and prefill CPU tests 44386. No additional external actions.
+- **Next action** — Verify kernel probes, final model and guard tests. Monitor the new paired job via GPU queue and build/upstream. Rerun a full comparison on a stable power/clock window for any high spread.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
+## Workstreams
+
+**One upstream discussion, three possible PRs.** The table tracks experiments, not separate submissions. The author decides what to take. No pushes or PRs authorized. Target [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). The [96-turn result](docs/QENGINE-271.md#single-session-regression-check-after-the-mtp-changes) belongs to the lab build. It includes more resident experts. Do not attribute it to any one row.
+
+| Deliverable | Code and draft | Review and missing evidence |
+|---|---|---|
+| [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Confirmed the exact posted text. No further public actions authorized. |
+| A · One-session decode | qsa-pr ce6c8db, single-row QSA. Distinct from experimental attention a06dcb4 | Code review, active-path proof, register/traffic evidence, K=0 logit rows, K=1 and long-context controls, draft and title review |
+| B · Prompt processing | prefill-pr 4d589ca, stage raw FP8 K/V. Screen other prefill kernels separately | Check packed ordering and exact logits, short vs 10K and long prompts, include inactive decode controls. Review the smallest winning diff and text |
+| C · Grouped MoE at 9–16 rows | grouped-pr cefd11d, shared dispatch and independent switches | Individual reviews and timings complete. Recheck combined timing and PP guard, then review the combined title, text and regression caveat |
+
+### Isolation inventory
+
+Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Tests on the clean 2.7.1 base precede any grouping. A CLI match can cover an inactive path. A positive result needs stock/off/on on the **same** GPU, stable head, placement and accepted outputs. Keep timings separate from NCU and Nsight Systems. Measure single-session and aggregate rates in tok/s. Use the current upstream CPU lane, PP exclusions and independent code and text review before recommending submission.
+
+| Topic | Branch and commit | Purpose | Last verified step |
+|---|---|---|---|
+| A | narrow c71fb84 | 1–8 row KF down | Build and CLI match |
+| A | smallgu 0108680 | 1–8 row KF gate/up | Built |
+| A | router c76bfeb | Merge narrow router splits | Rebuild after scope fix |
+| A | solo-gdn 66cfc6f | Fused convolution and recurrence for independent rows | Built. Six replay turns passed |
+| A | w8 6344dcc | GDN input W8 projection | Built, verify activation on one-slot K=0 |
+| A | hc-solo 2c245fa | Single-row grouped HC down | Extracted, compare to overlap alone |
+| A | out daf116d | GDN output pack and projection | Extracted, check state and residuals |
+| A | head 3d41aa5 | H4 screening before BF16 rescore | Extracted. Check ties, overflow and logits |
+| A | attention a06dcb4 | Single-row QSA work sharing | Built, CLI and K=0 logit checks |
+| A | projection 119bb64 | Pack QKV input once | Built, CLI and K=0 logit checks |
+| A | hc aca696a | Overlap HC and norm | Built, CLI and K=0 logit checks |
+| A | index 67a1fd7 | Long-context exact index selection | Build and CLI match. Check active long rows |
+| A control | gdn d40a7e1 | Dependent row recurrence | Built, CLI match. Different path from solo |
+| A control | pipe ab6a3ac | Multiline QSA staging | Built. Requires 2–16 rows |
+| A control | side 0acede4 | Batched QSA projection overlap | Extracted |
+| B | prefill 778eda6 | FP8 K/V in shared memory | Fixed ordering. Build alias raw passed short and long K=0 logits |
+| B | rows 61f3206 | W8 prefill tiles | Built and CLI match |
+| B | hcu 9021a82 | HC up split | Built |
+| B | pdn 62db776 | KF prefill down layout | Built |
+| B | pgu a4f790f | KF gate/up with activation quantization | Built |
+| B | scatter 82b6958 | Split job construction and scatter | Extracted |
+| B | sum cdb8585 | Slot sum in routing order | Extracted separately from scatter |
+| B | pidx e655b74 | Stream prefill query fragments | Extracted |
+| Control | placement 32a1bce | Index workspace and expert residency | Built. Report separately from compute gains |
+| C | gate c339bbe | Two gate/up tiles | Reviewed. 8×K1 +5.7% aggregate decode |
+| C | down 9d23502 | Compact unused down columns | Reviewed. 8×K1 +2.1% alone. Concentrated routes can lose |
+| C combined | down-after-gate e3a4ad0 | Both changes, shared device check | CLI, CPU and builds passed. Seven-arm series passed. A later CP guard requires final retesting |
+
+### Separate research
+
+Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint and IMMA scheduling are untested. No software cache, serving scheduler or speculative algorithm work in this series. Prioritize Qwen4 PR evidence while the cards are occupied.
+
 ## Journal
+
+### 2026-12-28 18:17 UTC — Native CPU lane 44386 started for prefill-pr, one low-priority build worker. Prepared [three review topics](engine/patches/2.7.1/upstream/README.md) and [one public issue](https://github.com/bpx03/QEngine/issues/226). Distinct from the full lab benchmark.
+
+### 2026-12-28 18:17 UTC — All three clean patches match their local branches and apply independently. Parsed the reproducer blocks and recalculated all 78 gate/down and paired table medians. The public runner passed 18 model-free tests with one-slot mode added.
+
+### 2026-12-28 18:15 UTC — Started low-priority compiler job 86598 for lab probes including region replays and odd-row checks. Reviewed CPU and monitoring state. Sourced all three local patches from their clean PR worktrees.
+
+### 2026-12-28 18:15 UTC — First 145k four-turn split on GPU1 showed 154.1 tok/s in the closing stock path versus 208.9 with all kernels. It is an attribution screen inside the same library, not a stock-to-PR result. All three single-topic patches apply independently to 6c62e6df.
+
+### 2026-12-28 18:12 UTC — Single-worker build 71607 started on Home Lab qsa-pr (ce6c8db). Normal upstream CUDA launcher. Paired table and private reference verification passed on the initial groups.
+
+### 2026-12-28 18:11 UTC — CPU session 6596 started for prefill-pr, grouped-pr, head, hc-solo and out, two jobs at priority 18. QSA ce6c8db now respects CP links, KV1 forcing, disabled MCOMB and the MTP layer. No full-engine timing claimed for this revision yet.
+
+### 2026-12-28 18:11 UTC — 21 timed starts completed (07f84dc601a9). All 301,056 output IDs, cache lengths and step checks matched. Median 8×K1 930.1 → 997.5 tok/s, one slower combined run. CUDA probes f1c4d7e58794 passed on GPU1. 35eb7046aa73 passed all 7×6 private turns. Final grouped cefd11d and prefill 4d589ca exclude context parallelism linked after load, so remeasure the revised host dispatch. No publication beyond issue 226.
+
+### 2026-12-28 18:08 UTC — Submitted d159cd9be817 for two native one-GPU processes using core.replica and one memfd. Raw output in build/upstream/mini1-*.jsonl and abl1-*.log. Check GPU job state and prefix files before resubmitting.
+
+### 2026-12-28 18:08 UTC — First two paired rotations passed all 200,704 IDs and input, archive, shape and draft checks. Native replica shared memory is available and 31 lab configurations passed argument checks. Using independent GPU processes prevents PP from changing the computation.
+
+### 2026-12-28 18:05 UTC — Queued f1c4d7e58794 on GPU1, after the matched model time series. Independent stock and candidate warm probes and Nsight counters.
+
+### 2026-12-28 18:04 UTC — W8 build succeeded. Both kernel probes compiled against original source, zero spills reported for the two inspected functions. The public replay now supports one-slot K=0 and long batched cases. Ruff and 18 tests passed.
+
+### 2026-12-28 18:03 UTC — Started CUDA probe build 16691 with source from exact QEngine clean and isolated trees. No profiler attached to the model timing jobs.
+
+### 2026-12-28 18:03 UTC — Qwen4's core.replica.ngram_memfd and fill_memfd are available on Home Lab. Use native replica sharing to avoid a second 20.8 GB host table in the next parallel run. Prepared real QEngine kernel probes and narrowed research to GA102 instructions and occupancy.
+
+### 2026-12-28 18:02 UTC — GPU0 rerun 35eb7046aa73 submitted with fixed n-gram setting. No cross-GPU timing comparisons. Separate warm-up, generation and actual loss of a cached history.
+
+### 2026-12-28 18:01 UTC — Unlike the native CLI, the server still pinned 20.8 GB at K=0. Two loaded engines brought MemAvailable below the 8 GB reserve and the archive lost conversation 1, causing turn 2 to differ on stock. Stop was correct. No host limits or broker settings changed.
+
+### 2026-12-28 18:01 UTC — Submitted GPU0 c888a68b52e1 with hist-k0.sh and confirmed INT4 + BF16 on stock. 145k history, one slot, six turns, greedy, no MTP. Compare the same GPU before selecting a winner.
+
+### 2026-12-28 18:00 UTC — One issue only, checked author, state and exact content. Original 96 turns use step_batch([slot]) at K=0. The 13 GPU0 CLI controls matched all 512 IDs per load. Inactive changes varied 5.5–7.6 ms, so concurrent CLI rates are not evidence of speedups. Single GDN 66cfc6f build succeeded.
+
+### 2026-12-28 17:54 UTC — CPU build session 24601 started with two workers, priority 18. Existing branches and logs preserved.
+
+### 2026-12-28 17:54 UTC — Extracted solo GDN 66cfc6f, W8 GDN input 6344dcc. Fixed an extra trailing blank line in scatter identified by git diff --check. Both GPU jobs operating in parallel.
+
+### 2026-12-28 17:53 UTC — Submitted GPU0 c0d5f8cadce5, K=0 on a single RTX 3090 without the MTP n-gram table. Keep stock on the same card at both ends. No timing comparison with GPU1.
+
+### 2026-12-28 17:53 UTC — Found two missing solo paths, rec8 and GDN input W8. Separate worktrees in progress. Use one proposal and three coherent topics, not one PR per isolated toggle. GPU0 GDN microprobe completed, 15 cases and 48 NCU launches.
+
+### 2026-12-28 17:50 UTC — Submitted GPU0 GDN kernel capture f9aa72941238. Keep these synthetic results separate from Qwen timing. Existing CPU targets passed. No publication.
+
+### 2026-12-28 17:50 UTC — User wants simultaneous GPU work and prioritizes the sources of the full-build speedup. Reserve concurrent full-model runs for verified equivalent host modes. Keep GPU0 occupied with low-memory verification and profiling otherwise.
+
+### 2026-12-28 17:49 UTC — Research scope now excludes service cache and speculative decoding. Three focused agent checks target GA102 scheduling tools, Glimmer INT4×INT8 instructions and grouped Qwen4 gate register use. Use the existing Home Lab glimmer/build directory for isolated kernels. No PR publication.
+
+### 2026-12-28 17:47 UTC — Submitted 07f84dc601a9 for 21 loads. Outputs in build/upstream/pair{1,2,3}-*.jsonl. Do not pool with standalone PR measurements.
+
+### 2026-12-28 17:47 UTC — All seven CLI captures matched 601 reference IDs at INT4 screen with BF16 rescore. The stock-only mismatch disappeared with isolated model loading. Start three rotations of seven fresh loads.
 
 ### 2026-12-28 17:45 UTC — Glimmer 16be752d2cc6 matched the 24-bit reference hash. [Eight launches](results/ncu/glimmer-chunk.csv) showed at most 0.00174% load and 5.11% store bank conflicts per wavefront. The numbers do not warrant padding. Verified the local non-shallow handbook clone, all 80 tracked files, and checked the inference links against primary sources.
 

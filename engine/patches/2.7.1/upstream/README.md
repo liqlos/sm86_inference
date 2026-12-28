@@ -1,47 +1,92 @@
-# Independent Qwen4 patches for QEngine 2.7.1
+# Qwen4 kernel proposals for QEngine 2.7.1
 
-Local review material for [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). [Contributing](https://github.com/bpx03/QEngine/blob/6c62e6df/CONTRIBUTING.md) asks for an issue first. Send gate/up first if the maintainer is interested, then offer down separately. Link the actual issue in each PR once it exists. No upstream issue or PR has been filed.
+[Issue #226](https://github.com/bpx03/QEngine/issues/226) is open. These are local drafts for [6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). No pull request has been opened. The [contribution guide](https://github.com/bpx03/QEngine/blob/6c62e6df/CONTRIBUTING.md) asks for a discussion first and a small, opt-in change with stock, disabled and enabled results from the same session.
 
-| Change | Apply with `git apply` to | Patch | Local build |
+| Topic | Apply one patch to clean 2.7.1 | Local commit | Review scope |
 |---|---|---|---|
-| PR 1 | Clean QEngine 2.7.1 | [gate.patch](gate.patch) | `c339bbe` |
-| PR 2 without PR 1 | Clean QEngine 2.7.1 | [down.patch](down.patch) | `9d23502` |
-| PR 2 after PR 1 | Exact PR 1 tree | [down-after-gate.patch](down-after-gate.patch) | `e3a4ad0` |
+| A · Single-row decode | [attention.patch](attention.patch) | `ce6c8db` | Parallel work on one attention row |
+| B · Prompt processing | [prefill.patch](prefill.patch) | `4d589ca` | Delay FP8 expansion inside the existing two-row kernel |
+| C · Grouped decode | [grouped.patch](grouped.patch) | `cefd11d` | One dispatch change with independent gate/up and down switches |
 
-Choose one version of PR 2. The second version shares the device check and row eligibility with PR 1. If the maintainer ports the idea or changes the base, retest that revision before quoting numbers for it. Retain until accepted upstream, superseded or ruled out. Keep the measurements when retiring a candidate.
+The letters identify topics. Submit only changes supported by the measured workload and the maintainer's response. The [96-turn comparison](../../../../docs/QENGINE-271.md#measurements-without-a-profiler) includes several other changes and different expert residency. Its 42% aggregate gain cannot be assigned to these patches. Keep the independent controls for reproduction until the corresponding change is superseded.
 
-## Issue draft
+## A · Single-row decode
 
-### Qwen4: reduce grouped MoE decode work at 9–16 rows on SM86
+### qfn: parallelize single-row Qwen4 attention on SM86
 
-Would you be open to two small, independent changes to grouped Qwen4 decode? Eight conversations with one MTP draft per session reach 16 rows in a full step. On one RTX 3090 I measured the following aggregate decode rates in tok/s, testing each change separately against QEngine 2.7.1.
+Related to #226. A single decode row with two KV heads and eight splits launches only 16 thread blocks on a GPU with 82 SMs. The new kernel assigns the four original warp partitions of each split to separate blocks. Five warps per block work on key tiles. The merge follows the original accumulation order. The model reads the same keys and values.
 
-| Conversations × drafts | Stock | Gate/up only | Down only |
-|---|---:|---:|---:|
-| 8 × 1 | 927.4 | 980.2 (+5.7%) | 947.3 (+2.1%) |
-| 4 × 2 | 627.0 | 656.1 (+4.6%) | 638.0 (+1.8%) |
-| 4 × 1 | 677.3 | 678.1 | 678.0 |
+Set `FLASH_QSA_SM86_COHORT=1` to opt in. The default is off. The worker requires one full SM86 rank, a trunk attention layer, one row, eight splits and resident FP8 KV. It keeps the regular path for PP, sharded TP, context parallelism, streamed or 4-bit KV, forced KV1, disabled merge-and-combine, prefill and the MTP layer.
 
-At four sessions the default cap limits K to one, so the full batch has eight rows. I set `FLASH_BATCH_K1_N=0` to test two drafts. These are medians of three alternating runs per build and flag setting, using the same coding prompts. Output IDs and draft counts matched stock.
+**Local checks in progress.** Check the public prompt and the single-slot history using `step_batch([slot])` at K=0. Compare the regular `step` API separately. Include output IDs, full logit rows and cache-hit lengths. Use the original and optimized tile and merge kernels together when timing attention.
 
-* Each expert receives at most one entry per row. Using two gate/up tiles instead of four reduces register use from 157 to 111 per thread.
-* The first down tile can reuse column zero for discarded columns. In a 16-row probe, global-load sectors at L1 fell from 9.02M to 3.39M per launch. The kernel was slower with routes concentrated on ten experts.
+## B · Prompt processing
 
-I would send gate/up first. Each change has its own flag, off by default. Both reuse the current kernels and job lists, preserve every selected expert and exclude PP and sharded TP. Would you also want the down change given that tradeoff?
+### qfn: stage FP8 keys and values in Qwen4 prefill on SM86
 
-QEngine `6c62e6df`, gate/up `c339bbe`, down `9d23502`. Model `bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207`, Linux driver 615.71.09, CUDA 13.3.73, Release SM86.
+Related to #226. The current two-row attention kernel expands K/V to FP16 before writing shared memory. This specialization stages the FP8 values directly and expands them while forming the MMA operands. It keeps the same scales, selected blocks and per-output reduction order. The launch still reserves the original amount of dynamic shared memory.
 
-## PR 1 draft
+Set `FLASH_QSA_RAW_KV=1` to opt in, with the native `FLASH_QSA_ROWP` path enabled. The default is off. Only Qwen4 on a complete single SM86 rank with resident FP8 KV qualifies. PP, sharded TP and context-parallel workers use the original kernel.
 
-### qfn: specialize Qwen4 grouped gate/up for 9–16 rows on SM86
+**Local checks in progress.** Measure admission through first token on short, 10k and long prompts. Check odd and even tails, different selected blocks for adjacent rows, register pressure, shared-memory instructions and bitwise output. Check decode as a control.
 
-Each expert receives at most one entry per row, so two eight-row tiles cover this batch. On an RTX 3090 this lowers register use from 157 to 111 per thread. The existing kernel keeps four tiles by default. Only its template argument changes for eligible steps. Jobs, strides, arithmetic, workspace and launch count stay the same.
+## C · Grouped decode
 
-**Scope and flag** — Qwen4 KF4 with INT8 shared experts on a single SM86 GPU. Set `FLASH_MOE_GU_16=1` to opt in (default 0). The worker checks its parallel plan and GPU before graph capture. Only the grouped trunk path in batched decode can select two tiles. Prefill, solo decode, the MTP layer, other row counts, PP and sharded TP retain their original kernels. The switch is documented in `docs/advanced.md`.
+### qfn: reduce unused tile work in Qwen4 grouped MoE on SM86
 
-**Speed**
+Related to #226. Each expert receives at most one entry per row. For 9–16 rows, two eight-row gate/up tiles suffice. A down job with fewer than eight entries can load the first valid activation again for unused columns, as later tiles already do. The native router, job list, active columns, strides, accumulation order, workspace and launch count stay the same.
 
-With one MTP draft in each of eight conversations, aggregate decode improved by 5.7%. The range across runs was 924.8–930.3 tok/s before and 975.0–980.7 with the flag enabled.
+* `FLASH_MOE_GU_16=1` specializes the existing gate/up kernel. Nsight Compute measured 157 → 111 registers per thread and 72.8% → 88.6% of peak DRAM throughput in a synthetic 16-row probe.
+* `FLASH_MOE_DN_COMPACT=1` changes the first down tile in multi-warp floating-point mode. L1 global-load sectors fell from 9.02M to 3.39M per launch. The switch is independent because concentrating routes on ten experts made down slower, 20.22 → 21.89 µs.
+
+Both default to off. Only grouped trunk decode on a single SM86 card with Qwen4 KF4 routed experts and INT8 shared experts qualifies. PP, sharded TP, context parallelism, prefill and the MTP layer keep the original kernels. Four sessions with one MTP draft each have only eight rows, below the threshold.
+
+## Reproduce the one-slot comparison
+
+Use the build and environment below with `BASE` and `PATCHED` pointing to the stock and candidate Qwen4 libraries. Start with `FLAG=FLASH_QSA_SM86_COHORT` for A. For B set `FLAG=FLASH_QSA_RAW_KV` and use a fresh output directory. Both use the same 766- and 10,238-token public inputs. The first two cases use the 96-turn replay's `step_batch([slot])` call. The last two use `step`. The public inputs test a different history from the private replay. Use a fresh process per arm. Measure speed without the logit reader.
+
+```bash
+set -euo pipefail
+mkdir -p build
+cases=(batch-1-0 batchlong-1-0 solo-1-0 long-1-0)
+for mode in timing audit; do
+    opts=(--one-slot)
+    if [[ $mode == audit ]]; then opts+=(--audit-logits); fi
+    files=()
+    for arm in base off on; do
+        lib=$PATCHED
+        if [[ $arm == base ]]; then lib=$BASE; fi
+        enabled=0
+        if [[ $arm == on ]]; then enabled=1; fi
+        run="build/$FLAG-$mode-$arm"
+        env QE_LIB="$lib" "$FLAG=$enabled" python3 replay/upstream.py run "${opts[@]}" \
+            "$run.jsonl" "${cases[@]}" > "$run.log" 2>&1
+        grep -Fq 'verify head: INT4 screen' "$run.log"
+        grep -Fq 'n-gram table INT8 pinned' "$run.log"
+        files+=("$run.jsonl")
+    done
+    python3 replay/upstream.py report "${files[@]}"
+done
+```
+
+## Isolation evidence for C
+
+[Three seven-arm rotations](../../../../results/workloads/qwen4/upstream-pair.csv) on one RTX 3090. Each column is the median of three fresh loads. Decode is aggregate tok/s after the first token per session. The last row is prefill time. The columns for the gate-only tree use `c339bbe`. Both switches in the joint tree use `e3a4ad0`. The later `cefd11d` revision also excludes CP workers linked after load and updates the settings table.
+
+| Sessions × drafts | Stock | Gate tree off | Joint off | Down only | Gate tree on | Gate only | Both |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 × K1 | 279.5 | 279.0 | 280.2 | 280.1 | 280.1 | 279.4 | 279.7 |
+| 4 × K1 | 674.6 | 679.6 | 677.6 | 677.1 | 673.3 | 676.7 | 675.9 |
+| 8 × K1 | 930.1 | 934.5 | 930.4 | 946.9 | 979.8 | 981.0 | 997.5 |
+| 4 × K2 | 627.6 | 629.7 | 629.4 | 637.8 | 655.5 | 655.6 | 665.9 |
+| 8 × K2 | 922.5 | 923.5 | 924.3 | 923.9 | 924.1 | 920.5 | 923.2 |
+| 10,238-token prefill (s) | 1.015 | 1.018 | 1.017 | 1.014 | 1.018 | 1.020 | 1.021 |
+
+At 8×K1 the combined median improved 7.2% over stock. With gate/up already enabled, compact down moved the joint tree from 981.0 to 997.5 tok/s. The three combined runs were 997.5, 932.7 and 998.9 tok/s. In the slow middle run, median full-step time stayed near 14.9 ms. Other work ran on this host, including a separate model on the other GPU. No run has been dropped. All 189 cases matched the reference for inputs, output IDs, prefix lengths, draft counts and step sizes (301,056 output tokens). MTP logits were not compared. All 21 loads used the pinned INT8 n-gram table and the INT4 head with BF16 rescoring. All reported decode misses were zero.
+
+The gate-only and down-only controls below were built independently. Apply [gate.patch](gate.patch) or [down.patch](down.patch) to the pristine release. To reproduce the joint control, apply gate.patch and then [down-after-gate.patch](down-after-gate.patch). Do not apply these on top of grouped.patch. Compare within each series. The upstream build can emit different device code between separate compilations of the same source.
+
+### Gate/up in isolation
 
 | Point | Cards | Before | After, flag off | After, flag on | Runs |
 |---|---|---:|---:|---:|---:|
@@ -52,42 +97,9 @@ With one MTP draft in each of eight conversations, aggregate decode improved by 
 | 8 conversations, K=2 | 1×3090 | 922.0 | 920.1 | 923.1 | 3 each |
 | 10,238-token prefill, K=1 (s) | 1×3090 | 1.017 | 1.016 | 1.015 | 3 each |
 
-Medians from three alternating runs per arm. Decode is aggregate tok/s after the first token per session. Fresh process per run, fixed coding prompts, 512 tokens per short reply, direct QEngine calls without profiling, lookup or DFlash. `FLASH_BATCH_K1_N=0` allows two MTP drafts per session at 4×K2. By default four sessions get one each. All measured loads pinned the 20.8 GB n-gram table. I repeated a full rotation after two loads fell back to the page cache.
-
-For 14,336 output tokens per load across nine cases, hashes of generated IDs, prefix lengths, draft counts and step sizes matched stock with the flag off and on. MTP logits were not compared.
-
-**Why the kernel is faster**
-
 In a synthetic 16-row probe with a pool of 256 experts, eight Nsight Compute samples per build showed 24.3% → 32.4% achieved occupancy and 72.8% → 88.6% of peak DRAM throughput. DRAM reads stayed near 113 MB per launch. Mean kernel duration fell from 174.5 to 140.3 µs. Lower register pressure leaves room for more resident warps to cover load latency. Unprofiled CUDA events gave 171.52 → 140.45 µs.
 
-<details>
-<summary>Numerical checks, dispatch and builds</summary>
-
-
-* All 22,118,400 active FP16 activations and 9,830,400 FP32 outputs matched bit for bit in 48 synthetic cases with 9–16 rows, three routing pools, two down-reduction modes and eight layers.
-* The single-conversation CLI is an inactive-path check. At deterministic K=2, all 601 generated IDs matched stock with the flag off and on.
-* In the tested SM86 library all 1,240 existing device code sections and 1,482 constant sections matched stock byte for byte. One specialization was added.
-* Nsight Systems counted 640 specialized launches at 8×K1 and 520 at 4×K2 with `FLASH_BATCH_K1_N=0` for 32 output tokens per session. There were none at 4×K1. At 8×K2 only the shrinking tail qualified.
-* On two RTX 3090s with `FLASH_PAR=pp FLASH_PPB_GROUPS=1` and the flag enabled, Nsight Systems recorded only the original kernels on both stages. All 384 generated IDs matched stock PP.
-* All 78 CPU CTest cases and the 24 model-free Python scripts in the Dockerfile passed. Built both Qwen4 and Flash-Next CLIs and libraries on Linux. Flash-Next was compile-tested only.
-
-</details>
-
-**Setup** — QEngine `6c62e6df` → `c339bbe`, `bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207`. One RTX 3090, Linux driver 615.71.09, CUDA 13.3.73, Release SM86.
-
-## PR 2 draft
-
-### qfn: reuse the first activation for unused Qwen4 MoE down columns on SM86
-
-When fewer than eight rows select an expert, the first tile still loads eight activation columns. This patch redirects unused columns to the first valid slot, as later tiles already do. The job builder emits only nonempty jobs. Valid columns keep their original inputs, output positions and reduction order.
-
-**Scope and flag** — grouped Qwen4 KF4 with INT8 shared experts on a single SM86 GPU. Set `FLASH_MOE_DN_COMPACT=1` to opt in (default 0). Only batched trunk decode with 9–16 rows and multi-warp floating-point sums qualifies. One-warp and fixed-point reductions, prefill, the MTP layer, PP and sharded TP keep the original path. The switch is documented in `docs/advanced.md`.
-
-**Tradeoff.** At 16 rows, unprofiled CUDA event times improved from 90.62 to 82.69 µs with routes drawn from 256 experts. Concentrating routes on ten experts left fewer unused columns and increased time from 20.22 to 21.89 µs. The switch does not predict routing concentration.
-
-**Speed**
-
-With one MTP draft in each of eight conversations, aggregate decode improved by 2.1%. The range across runs was 924.8–930.3 tok/s before and 944.9–948.0 with the flag enabled.
+### Down in isolation
 
 | Point | Cards | Before | After, flag off | After, flag on | Runs |
 |---|---|---:|---:|---:|---:|
@@ -98,30 +110,11 @@ With one MTP draft in each of eight conversations, aggregate decode improved by 
 | 8 conversations, K=2 | 1×3090 | 922.0 | 921.4 | 922.6 | 3 each |
 | 10,238-token prefill, K=1 (s) | 1×3090 | 1.017 | 1.013 | 1.016 | 3 each |
 
-Medians from three alternating runs per arm. Decode is aggregate tok/s after the first token per session. Fresh process per run, fixed coding prompts, 512 tokens per short reply, direct QEngine calls without profiling, lookup or DFlash. `FLASH_BATCH_K1_N=0` allows two MTP drafts per session at 4×K2. By default four sessions get one each. All measured loads pinned the 20.8 GB n-gram table. I repeated a full rotation after two loads fell back to the page cache.
-
-For 14,336 output tokens per load across nine cases, hashes of generated IDs, prefix lengths, draft counts and step sizes matched stock with the flag off and on. MTP logits were not compared.
-
-**Why the kernel is faster on sparse jobs**
-
 In a synthetic 16-row probe with a pool of 256 experts, eight Nsight Compute samples per build showed 9.02M → 3.39M global-load sectors at L1, 4.05M → 2.24M read sectors at L2 and 57.15 → 56.44 MB read from DRAM. Fewer cache transactions help even though weight traffic changes little. Mean kernel duration fell from 90.1 to 82.2 µs.
 
-<details>
-<summary>Numerical checks, dispatch and builds</summary>
+The original gate/up and down branches both passed 78 CPU tests and 24 model-free Python scripts. The Qwen4 and Flash-Next CLIs and libraries built. Flash-Next was compile-tested only. The deterministic K=2 CLI matched 601 stock IDs with the flags off and on. It exercises the inactive path. The active-path checks below use batched calls.
 
-
-* All 4,915,200 active FP32 outputs matched bit for bit in 24 eight-warp synthetic cases with eight layers each. Another 24 cases forced the candidate with one warp and matched too. The engine leaves that mode unchanged.
-* The single-conversation CLI is an inactive-path check. At deterministic K=2, all 601 generated IDs matched stock with the flag off and on.
-* In the tested SM86 library all 1,240 existing device code sections and 1,482 constant sections matched stock byte for byte. One specialization was added.
-* Nsight Systems counted 640 specialized launches at 8×K1 and 520 at 4×K2 with `FLASH_BATCH_K1_N=0` for 32 output tokens per session. There were none at 4×K1. At 8×K2 only the shrinking tail qualified.
-* On two RTX 3090s with `FLASH_PAR=pp FLASH_PPB_GROUPS=1` and the flag enabled, Nsight Systems recorded only the original kernels on both stages. All 384 generated IDs matched stock PP.
-* All 78 CPU CTest cases and the 24 model-free Python scripts in the Dockerfile passed. Built both Qwen4 and Flash-Next CLIs and libraries on Linux. Flash-Next was compile-tested only.
-
-</details>
-
-**Setup** — QEngine `6c62e6df` → `9d23502`, `bpx03/Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207`. One RTX 3090, Linux driver 615.71.09, CUDA 13.3.73, Release SM86. Both builds use stock gate/up.
-
-## How to reproduce the comparison
+## Reproduce the grouped comparison
 
 The [isolated results](../../../../results/workloads/qwen4/upstream-moe.csv) contain 15 model loads in two allocations on the same card. Stock was shared between the two independent comparisons. Each load ran nine cases and generated 14,336 tokens. Per patch, the three rotations were stock/off/on, on/stock/off and off/on/stock. The first nine rows are the reference. Blank logit checks mean MTP logit rows were unavailable or not requested. All 126 subsequent cases matched the reference for the other checks.
 
@@ -150,7 +143,8 @@ for arm in base off on; do
     if [[ $arm == on ]]; then enabled=1; fi
     FLASH_MOE_GU_16=$enabled FLASH_DETERMINISTIC=1 FLASH_LOOKUP=0 FLASH_DFLASH=0 \
         "$(dirname "$lib")"/flash_run_q35 --model "$MODEL" --dev 0 --ids @build/t0.ids \
-        --gen 600 --k 2 --ctx 32768 > "build/$arm.log"
+        --gen 600 --k 2 --ctx 32768 > "build/$arm.log" 2>&1
+    grep -Fq 'verify head: INT4 screen' "build/$arm.log"
     grep '^generated' "build/$arm.log" > "build/$arm.ids"
     cmp build/base.ids "build/$arm.ids"
 done
@@ -167,7 +161,9 @@ for run in 1-base 1-off 1-on 2-on 2-base 2-off 3-off 3-on 3-base; do
     enabled=0
     if [[ $run == *-on ]]; then enabled=1; fi
     files+=("build/$run.jsonl")
-    QE_LIB="$lib" FLASH_MOE_GU_16=$enabled python3 replay/upstream.py run "build/$run.jsonl" "${cases[@]}"
+    QE_LIB="$lib" FLASH_MOE_GU_16=$enabled python3 replay/upstream.py run "build/$run.jsonl" "${cases[@]}" > "build/$run.log" 2>&1
+    grep -Fq 'verify head: INT4 screen' "build/$run.log"
+    grep -Fq 'n-gram table INT8 pinned' "build/$run.log"
 done
 python3 replay/upstream.py report "${files[@]}"
 ```

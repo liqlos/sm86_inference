@@ -134,6 +134,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("trace", type=Path)
     p.add_argument("--arm", default="native")
+    p.add_argument("--arms", nargs="+", help="Replay lab profiles in order in one process, with separate CUDA graph keys")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--record", type=Path)
     g.add_argument("--check", type=Path)
@@ -165,6 +166,10 @@ def main():
                 and args.blocks == 1, "single pass with token reference required")
     if args.pair:
         require(args.arm not in ("native", "stock") and args.check and args.blocks == 1, "pair needs a candidate and reference")
+    if args.arms:
+        require(args.check and args.arm == "native" and args.blocks == 1 and not args.pair and not args.vocab_digest,
+                "profile sweep requires a single reference check")
+        require("native" not in args.arms, "use stock for the unmodified path inside the lab library")
     history = data.get("history")
     if history is None:
         require(len(data["initial"]) + sum(map(len, data["inc"])) + sum(data["caps"]) +
@@ -181,11 +186,14 @@ def main():
     engine = Engine(model, devices="0", max_t=pool)
     try:
         require(engine.max_t >= pool, "shorter actual max context")
-        arms = ("stock", args.arm, args.arm, "stock") if args.pair else [args.arm] * args.blocks
+        arms = args.arms or (("stock", args.arm, args.arm, "stock") if args.pair else [args.arm] * args.blocks)
+        # Distinct profiles must not reuse the first profile's captured kernels.
+        graph_ids = {}
         for block, arm in enumerate(arms):
             engine.reset()
             if arm != "native":
-                require(engine.lib.sm86_arm(config(arm, 1, 0)) == 0, "selector")
+                graph_id = graph_ids.setdefault(arm, len(graph_ids) + 1) if args.arms else 1
+                require(engine.lib.sm86_arm(config(arm, graph_id, 0)) == 0, "selector")
             ids = list(data["initial"])
             recorded, previous = [], 0
             for turn, cap in enumerate(data["caps"][:turns]):

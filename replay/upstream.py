@@ -17,7 +17,7 @@ from p0_direct import make_optional_readers, maybe_sync_device, read_stops, run_
 from p0_fixture import load_fixture
 
 
-def measure(output, cases, audit_logits):
+def measure(output, cases, audit_logits, one_slot):
     from engine import Engine
 
     model = Path(os.environ["MODEL"])
@@ -34,6 +34,10 @@ def measure(output, cases, audit_logits):
         FLASH_MTP_K="2",
         QE_GEMM_TUNE="0",
     )
+    if one_slot:
+        if any(not case.endswith("-1-0") for case in cases):
+            raise ValueError("The one-slot history replay requires one session and K=0")
+        os.environ.update(FLASH_MAX_SEQS="1", FLASH_MTP_K="0", FLASH_MOE_DN_1W="0")
     # t2_idx is the public 10K input. Keep its complete chat template.
     long = manifest["scenarios"]["decode_sync"]["long"]["1"]["requests"][0]
     long.update(
@@ -49,7 +53,7 @@ def measure(output, cases, audit_logits):
             for case in cases:
                 path, n, k = case.split("-")
                 n, k = int(n), int(k)
-                if path not in ("solo", "batch", "long") or (
+                if path not in ("solo", "batch", "long", "batchlong") or (
                     path != "batch" and n != 1
                 ):
                     raise ValueError(case)
@@ -58,8 +62,10 @@ def measure(output, cases, audit_logits):
                     manifest,
                     tokens,
                     scenario="decode_sync",
-                    tier="long" if path == "long" else "short",
-                    arm="native_step_batch" if path == "batch" else "native_step",
+                    tier="long" if path in ("long", "batchlong") else "short",
+                    arm="native_step_batch"
+                    if path in ("batch", "batchlong")
+                    else "native_step",
                     k=k,
                     n=n,
                     repeat=0,
@@ -116,6 +122,8 @@ def measure(output, cases, audit_logits):
                     ],
                     shape=[[r["active_segments"], r["tokens_out"]] for r in steps],
                 )
+                if one_slot:
+                    record["one_slot"] = True
                 print(json.dumps(record), file=f, flush=True)
                 print(case, record["prompt"], out, record["decode_tps"], flush=True)
     finally:
@@ -165,14 +173,19 @@ if __name__ == "__main__":
     run = sub.add_parser("run")
     run.add_argument("output", type=Path)
     run.add_argument(
+        "--one-slot",
+        action="store_true",
+        help="Use the 96-turn replay's K=0, slot count and MoE reduction settings",
+    )
+    run.add_argument(
         "--audit-logits", action="store_true", help="Untimed solo K=0 checks only"
     )
     run.add_argument(
-        "cases", nargs="+", help="solo-1-1, batch-8-1 or long-1-1 (path-sessions-K)"
+        "cases", nargs="+", help="solo-1-1, batch-8-1, long-1-1 or batchlong-1-0"
     )
     sub.add_parser("report").add_argument("paths", nargs="+", type=Path)
     args = parser.parse_args()
     if args.action == "run":
-        measure(args.output, args.cases, args.audit_logits)
+        measure(args.output, args.cases, args.audit_logits, args.one_slot)
     else:
         report(args.paths)
