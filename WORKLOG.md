@@ -3,8 +3,8 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Recover the full single-session gain in two reviewable changes. Third topic is grouped MoE. Only issue #226 is public.
-- **Current action** — Home Lab GPU 78363c1a7529, 0eba10c2da8b, ffe873deffca. CPU 21217 59554 70412 72811 94847.
-- **Next action** — Watch C, exact2 and edges2. Add a native-cap C/integration pairing and start three 96-turn windows on the reviewed builds.
+- **Current action** — Home Lab GPU stdcap e419061d66c7, w145x 93be9bcd6209, publicbits a434b79c029c, mtpr e7fbbd1f69d1, single 010b8d06ea10, ppfull 83a24bc09d8c, tpfull fa46e102f222, qwd3 ce80b5ca4578, sfull c7542420ebc1, cmpc 7ff08dee7c5c, w259x ebf41bae42b4, w410x df0deab4b17e, v145 48d708524a0a, v259 28b076c19514, v410 c522509fcbb4, longpub f020d7be32e8, clik2 195271f4f448, clik0 c4c550ebed4c. CPU 21217 72811 94847.
+- **Next action** — Verify Home Lab w145x, w259x and w410x in order. Output build/upstream/w*tokens{l,r}-*.log. Use programmatic hashes and median per arm. CPU 21217 is the earlier shared build lane.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
@@ -14,8 +14,8 @@
 | Deliverable | Code and draft | Review and missing evidence |
 |---|---|---|
 | [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Confirmed the exact posted text. No further public actions authorized. |
-| A · One-session decode | `perf/q35-sm86-decode` fb6ab3a + 12fbdd7. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Early public FP32 and six turns passed. Test packed routing. Keep native scalar HC and H4. Validate all 96 turns |
-| B · Context and prefill | `perf/q35-sm86-context` 99a9598 + 162a535. Includes exact long-context selection for both phases | Early public FP32 and six turns passed. Selector passed 230 cases plus three sanitizers. Check 320/512 boundaries, residency, all 96 turns and f6a80f7 integration |
+| A · One-session decode | `perf/q35-sm86-decode` fb6ab3a + 12fbdd7. One guarded switch for HC, INT8 projections, GDN, QSA and experts | 1,572 private FP32 rows passed on A and integration. Router probe passed. Validate all 96 turns |
+| B · Context and prefill | `perf/q35-sm86-context` 99a9598 + 162a535. Includes exact long-context selection for both phases | 1,572 private FP32 rows passed on B and integration. Selector passed 230 cases plus three sanitizers. Check 320/512 boundaries, residency, all 96 turns and f6a80f7 integration |
 | C · Grouped MoE at 9–16 rows | grouped-pr cefd11d, shared dispatch and independent switches | CPU 78 + 24, CLI, single-device dispatch complete. Verify timing under the default cap and PP exclusions. Review the title, text and routing caveat |
 
 ### Isolation inventory
@@ -26,13 +26,13 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 |---|---|---|---|
 | A | narrow c71fb84 | 1–8 row KF down | Public K=0 IDs match. 28.16 → 26.90 µs synthetic pair only |
 | A | smallgu 0108680 | 1–8 row KF gate/up | Reject on serial path. Separate shared-expert launch loses time |
-| A | router c76bfeb | Merge narrow router splits | Rebuilt after scope fix. Needs replay |
+| A | router c76bfeb | Merge narrow router splits | Four public cases matched. Router probe passed, including ties |
 | A | solo-gdn 66cfc6f | Fused convolution and recurrence for independent rows | Built. Six replay turns passed |
 | A | w8 6344dcc | GDN input W8 projection | K=0 public IDs matched. Confirm active path before inferring speed |
 | A | hc-joined 32e8b29 | Joined down, norm and warp up | CP guard rebuilt. Check launch counts, exact logits and speed |
 | A | hc-proj 969c310 | Feed packed HC outputs directly into split projections | Built. Hold joined control fixed and preserve QSA and GDN ordering |
-| A | hc-solo 2c245fa | Single-row grouped HC down | Built, compare to overlap alone |
-| A | out daf116d | GDN output pack and projection | Extracted, check state and residuals |
+| A | hc-solo 2c245fa | Single-row grouped HC down | Public smoke match on all four cases |
+| A | out daf116d | GDN output pack and projection | Public smoke match on all four cases |
 | A | head 3d41aa5 | H4 screening before BF16 rescore | Reject. Selector disagreed with stock for NaNs in cases 11 and 13. Disabled in portable tests |
 | A | attention a06dcb4 | Single-row QSA work sharing | Built, CLI and K=0 logit checks |
 | A | projection 119bb64 | Pack QKV input once | Built, CLI and K=0 logit checks |
@@ -41,7 +41,7 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 | A control | gdn d40a7e1 | Dependent row recurrence | Built, CLI match. Different path from solo |
 | A control | pipe ab6a3ac | Multiline QSA staging | Built. Requires 2–16 rows |
 | A control | side 0acede4 | Batched QSA projection overlap | Built |
-| B | retain 2bccb89 | Exact historical two-stage attention variant | Built. Compare stages and occupancy with raw-only B |
+| B | retain 2bccb89 | Exact historical two-stage attention variant | Retained K/V NCU and CUDA events verified |
 | B | prefill 778eda6 | FP8 K/V in shared memory | Fixed ordering. Build alias raw passed short and long K=0 logits |
 | B | rows 61f3206 | W8 prefill tiles | Built and CLI match |
 | B | hcu 9021a82 | HC up split | Built |
@@ -60,6 +60,50 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-28 20:45 UTC — Public410 smoke matched 410,477 prompt and 512 generated positions, the chat control tokens and input digest. All eight local replay tests passed. Cross-mode logits and outputs matched for each edge case in addition to within-mode comparisons. CPU checks 72811 and 94847 continue. No PRs published.
+
+### 2026-12-28 20:43 UTC — Single-row CLI with 10,238 public IDs in a 150,528-token context at K=0. Test the actual compact split-buffer layout and the non-batched selector. Check cxcheck-*.log. Job c4c550ebed4c.
+
+### 2026-12-28 20:43 UTC — Canonical Qwen4 CLI comparison of 766 public input IDs and 600 requested tokens at K=2. Check ck-*.log and generated lines against current stock. Job 195271f4f448.
+
+### 2026-12-28 20:42 UTC — Both first commits fb6ab3a and 99a9598 built with matching source hashes. 29 prompt cuts × 3 builds × graph/eager passed ffe873deffca, 1,392 generated positions including controls. New public410 reproduces the longest input length with public fixture bodies. Mock outputs and special-token order checked. Frozen input SHA-256 6babcf1918d620a8792074a0f2927b713ef2c48c6de790089ad4838df7a29732.
+
+### 2026-12-28 20:42 UTC — Reproducible synthetic 410,477-token prefill plus 512 fixed output tokens from eight public source excerpts. No private inputs. Fresh rotations of B vs its own baseline and integration vs its own baseline at published{l,r}*.jsonl. Job f020d7be32e8.
+
+### 2026-12-28 20:39 UTC — Full FP32 target-row hashes against the private native reference. A/B on GPU0, clean/integration on GPU1. 32 turns per load at 410k, v410{l,r}-*.log. Job c522509fcbb4.
+
+### 2026-12-28 20:39 UTC — Full FP32 target-row hashes against the private native reference. A/B on GPU0, clean/integration on GPU1. 32 turns per load at 259k, v259{l,r}-*.log. Job 28b076c19514.
+
+### 2026-12-28 20:39 UTC — Full FP32 target-row hashes against the private native reference. A/B on GPU0, clean/integration on GPU1. 32 turns per load at 145k, v145{l,r}-*.log. Job 48d708524a0a.
+
+### 2026-12-28 20:39 UTC — First joint comparison against laboratory and clean at the longest context. 32 turns per load at 410k, w410x{l,r}-*.log. Job df0deab4b17e.
+
+### 2026-12-28 20:39 UTC — First joint comparison against clean, disabled and lab. 32 turns per load at 259k, w259x{l,r}-*.log. Job ebf41bae42b4.
+
+### 2026-12-28 20:39 UTC — 0eba10c2da8b compared 6,288 output IDs and full rows of 248,320 FP32 logits over the first six turns on A, B and integration (both GPUs) against the immutable reference. All matched, including prompt and cache lengths. Upstream-review-logits-{l,r}.csv holds audit counts. Ignore throughput with vocabulary readback.
+
+### 2026-12-28 20:37 UTC — 9daa59b contains the combined patches and draft text. 78363c1a7529 verified 129,024 C-series IDs, drafts, prefixes, shapes and 13,824 isolate IDs. C 8×K1 median full-step latency 15.96 → 15.03 ms but total 923.8 → 904.7 tok/s under CPU contention, including a 12.4% loss on inactive K=0. Recheck matched workloads and keep both series. CUBIN compare on Home Lab found changed upstream DeltaNet codegen in independent builds. A also changes k_idx_prep_b and templates the native router. Check flag-off performance directly.
+
+### 2026-12-28 20:37 UTC — Repeat the full C rotation with an equal workload on the other device, after CPU builds. Earlier gc rotations are retained as a noisy screen. Record cmpcl/r*.jsonl including all ten cases, no timing filter. Job 7ff08dee7c5c.
+
+### 2026-12-28 20:36 UTC — Capture graph dispatch for stock and all opt-in combinations on one card at sfull-*.sqlite. Verify output hashes and graph nodes. Job c7542420ebc1.
+
+### 2026-12-28 20:36 UTC — Run QEngine tests/test_mm_tables.py d3 on both cards with stock, A, B, C and the integration. Check qwd3-*.log. Job ce80b5ca4578.
+
+### 2026-12-28 20:36 UTC — Nsight Systems capture on both 3090s, sharded TP, stock and all flags. Check tpfull-{stock,abc}.{log,sqlite} for IDs and both device streams. Job fa46e102f222.
+
+### 2026-12-28 20:36 UTC — Nsight Systems capture on both 3090s, PP, stock and all flags, eight shapes. Inspect ppfull-{stock,abc}.{log,sqlite} and both device streams. Job 83a24bc09d8c.
+
+### 2026-12-28 20:35 UTC — Separate one-slot K=0 timings on public 766/10238-token prompts with direct and batched paths. Check singlel/r*.jsonl against the public reference. Job 010b8d06ea10.
+
+### 2026-12-28 20:35 UTC — Individual final A and B against stock on 1/4/8 sessions with explicit K and long single-context controls. Compare mtprl/mtprr logs within each card only. Job e7fbbd1f69d1.
+
+### 2026-12-28 20:35 UTC — Public 1,536-row reference per load via stock, A or B off/on and integration off/on on both cards. Keep qb/qa logs and timing comparisons separate. QA via qabits-*.jsonl and qbbits-*.jsonl. Job a434b79c029c.
+
+### 2026-12-28 20:34 UTC — First 32-turn 145k window on both cards. Rotate stock, integration disabled/enabled and prior laboratory arm. All three sets of private reference digest lengths verified. Check w145x{l,r}-*.log for 32 turns, fixed input and cache hits. Job 93be9bcd6209.
+
+### 2026-12-28 20:33 UTC — Native default draft cap on GPU1 C and GPU0 integration, 9 fresh loads × 8 cases per card. Check stdcapl and stdcapr outputs. Job e419061d66c7.
 
 ### 2026-12-28 20:32 UTC — B and combined CPU, Python and shared Flash-Next lane 94847.
 

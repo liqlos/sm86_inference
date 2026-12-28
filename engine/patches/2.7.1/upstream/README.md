@@ -65,6 +65,49 @@ Nsight Compute measured 656 → 134 MB of DRAM reads for a 320-row selector laun
 
 **Docs** · `docs/advanced.md`.
 
+## Reproduce the long input and boundary checks
+
+The [runner](../../../../replay/upstream.py) creates `public410` by inserting the interiors of eight [public code prompts](../../../../replay/p0_fixture.py) into `t2_idx`. It keeps one chat wrapper, repeats the excerpts to reach 410,477 input tokens and requests 512 greedy outputs with EOS ignored. Its pool has 475,136 tokens. The length matches the longest first prompt in #226. The original conversation and its cached continuations remain private. SHA-256 over little-endian uint32 input IDs is `6babcf1918d620a8792074a0f2927b713ef2c48c6de790089ad4838df7a29732`.
+
+Use a clean and patched build as [below](#reproduce-the-grouped-comparison). From the replay root, set `QE` to the clean checkout, `MODEL` to the local checkpoint and `BASE` and `PATCHED` to absolute paths of the respective `libqflash_q35.so` files.
+
+```bash
+set -euo pipefail
+export MODEL PYTHONPATH="$QE/server" FLASH_PAR=tp FLASH_K0_SINGLE=0
+python3 replay/p0_fixture.py verify
+out=$(mktemp -d)
+flags=(FLASH_Q35_SM86_CONTEXT)
+# For the integration use the combined library and add the other flags.
+# flags+=(FLASH_Q35_SM86_DECODE FLASH_MOE_GU_16 FLASH_MOE_DN_COMPACT)
+cases=(public410-1-0)
+opts=(--one-slot)
+files=()
+for run in 1-base 1-off 1-on 2-on 2-base 2-off 3-off 3-on 3-base; do
+    lib=$PATCHED
+    if [[ $run == *-base ]]; then lib=$BASE; fi
+    enabled=0
+    if [[ $run == *-on ]]; then enabled=1; fi
+    files+=("$out/$run.jsonl")
+    env QE_LIB="$lib" "${flags[@]/%/=$enabled}" python3 replay/upstream.py run "${opts[@]}" \
+        "$out/$run.jsonl" "${cases[@]}" > "$out/$run.log" 2>&1
+    grep -Fq 'verify head: INT4 screen' "$out/$run.log"
+done
+python3 replay/upstream.py report "${files[@]}"
+```
+
+For the FP32 checks use the following settings in the same loop. Repeat with `FLASH_GRAPH=0` and `FLASH_GRAPH=1` exported. One pass per build suffices for output checks.
+
+```bash
+opts=(--one-slot --audit-logits)
+cases=(cut{2047,2048,2049,2051,2052,2367,2368,2369,2370,2399,2400,2401,2402,2559,2560,2561,2562,2592,2593,2687,2688,2689,2690,4095,4096,4097,8191,8192,8193}-1-0)
+```
+
+All 29 cases matched for stock, B and the integration under [eager execution](../../../../results/workloads/qwen4/upstream-cuts-eager.csv) and [CUDA Graphs](../../../../results/workloads/qwen4/upstream-cuts-graph.csv). Output and logit digests also matched across modes. These cuts exercise the transition at 512 selected blocks and prefill tails around 320- and 512-row boundaries. On the first six private turns [A](../../../../results/workloads/qwen4/upstream-review-logits-l.csv), [B](../../../../results/workloads/qwen4/upstream-review-logits-r.csv) and their integration matched all 1,572 full FP32 vocabulary rows. Ignore timings with logit readback.
+
+## Timings under host contention
+
+During an [early C run](../../../../results/workloads/qwen4/upstream-grouped.csv) the other GPU ran [shorter controls](../../../../results/workloads/qwen4/upstream-screen2.csv) and CPU builds were active. The workers waited for each other at both ends of each load. All 129,024 C-series IDs including references matched, as did draft counts and step shapes. At 8×K1, median full-step time improved from 15.96 to 15.03 ms while aggregate decode fell from 923.8 to 904.7 tok/s. The inactive 10K K=0 control also fell from 166.6 to 146.0 tok/s. This series is retained in full. Step latency alone cannot establish a throughput gain.
+
 ## Early attention-only controls
 
 The following A and B results isolate [single-row attention](attention.patch) at `ce6c8db` and [raw FP8 staging](prefill.patch) at `4d589ca`. They predate the full proposals. Apply each control by itself to the clean release.
@@ -81,7 +124,7 @@ Use the grouped reproduction loop below with the corresponding library and switc
 
 ### Attention probes
 
-Build [qsa](../../../../bench/qwen4_qsa_bench.cu) with patch A and [rowp](../../../../bench/qwen4_rowp_bench.cu) with patch B in separate trees. Set `QE` to the source root with its CMake build under `build`. Run from the replay root. For B use `probe=rowp`, `arm=raw`, `point=7` and `check=5`.
+Build [qsa](../../../../bench/qwen4_qsa_bench.cu) with the attention-only control and [rowp](../../../../bench/qwen4_rowp_bench.cu) with the raw FP8 control in separate trees. Set `QE` to the source root with its CMake build under `build`. Run from the replay root. For B use `probe=rowp`, `arm=raw`, `point=7` and `check=5`.
 
 ```bash
 probe=qsa arm=cohort point=4 check=4

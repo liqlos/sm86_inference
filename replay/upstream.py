@@ -14,7 +14,16 @@ from pathlib import Path
 from statistics import median
 
 from p0_direct import make_optional_readers, maybe_sync_device, read_stops, run_trial
-from p0_fixture import load_fixture
+from p0_fixture import load_fixture, sha256_ids
+
+
+def public_410k(tokens):
+    """Match the longest replay's first prompt length using only public code."""
+    src = tokens["long"]["t2_idx"]
+    body = [tid for ids in tokens["long"].values() for tid in ids[128:-128]]
+    needed = 410477 - len(src)
+    copies, tail = divmod(needed, len(body))
+    return src[:128] + body * copies + body[:tail] + src[128:]
 
 
 def measure(output, cases, audit_logits, one_slot, native_cap=False):
@@ -41,6 +50,11 @@ def measure(output, cases, audit_logits, one_slot, native_cap=False):
         if any(not case.endswith("-1-0") for case in cases):
             raise ValueError("The one-slot history replay requires one session and K=0")
         os.environ.update(FLASH_MAX_SEQS="1", FLASH_MTP_K="0", FLASH_MOE_DN_1W="0")
+    if "public410-1-0" in cases:
+        if not one_slot:
+            raise ValueError("public410 requires --one-slot")
+        kv["pool_tokens"] = 475136
+        os.environ["FLASH_KV_POOL_TOKENS"] = str(kv["pool_tokens"])
     # t2_idx is the public 10K input. Keep its complete chat template.
     long = manifest["scenarios"]["decode_sync"]["long"]["1"]["requests"][0]
     long.update(
@@ -58,7 +72,23 @@ def measure(output, cases, audit_logits, one_slot, native_cap=False):
                 n, k = int(n), int(k)
                 if path in ("solo", "long") and n != 1:
                     raise ValueError(case)
-                if path == "prefix":
+                cut = path.startswith("cut") and path[3:].isdigit()
+                fixed = cut or case == "public410-1-0"
+                if fixed:
+                    if cut:
+                        size = int(path[3:])
+                        src = tokens["long"]["t2_idx"]
+                        if not (one_slot and audit_logits and 16 <= size <= len(src)):
+                            raise ValueError("cut<N> requires a public one-slot logit audit")
+                        # Vary prefill length while retaining the chat suffix.
+                        ids = src[: size - 16] + src[-16:]
+                    else:
+                        ids = public_410k(tokens)
+                    scenario, tier = "decode_sync", path
+                    tokens[tier] = {path: ids}
+                    req = dict(long, task_id=path, prompt_tokens=len(ids), max_tokens=8 if cut else 512)
+                    manifest["scenarios"][scenario][tier] = {"1": {"requests": [req]}}
+                elif path == "prefix":
                     scenario, tier = "prefix_reuse", "prefix"
                 elif path in ("solo", "batch", "long", "batchlong"):
                     scenario = "decode_sync"
@@ -76,7 +106,7 @@ def measure(output, cases, audit_logits, one_slot, native_cap=False):
                     n=n,
                     repeat=0,
                     order_label="forward",
-                    stop_policy="eos_or_max_tokens",
+                    stop_policy="ignore_eos_to_max_tokens" if fixed else "eos_or_max_tokens",
                     stops=stops,
                     audit_logits=audit_logits,
                     sync_fn=maybe_sync_device,
@@ -121,7 +151,7 @@ def measure(output, cases, audit_logits, one_slot, native_cap=False):
                     cold_groups=experts["ncold"],
                     ngram_pinned=ngram_pinned,
                     inputs=[
-                        manifest["tokens_file_sha256"],
+                        sha256_ids(tokens[tier][path]) if fixed else manifest["tokens_file_sha256"],
                         run["sampling"],
                         [r["task_id"] for r in requests],
                     ],
@@ -200,7 +230,7 @@ if __name__ == "__main__":
         help="Keep Qwen4's default one-draft cap from four concurrent sessions",
     )
     run.add_argument(
-        "cases", nargs="+", help="solo-1-1, batch-8-1, long-1-1, batchlong-8-1 or prefix-8-1"
+        "cases", nargs="+", help="solo-1-1, batch-8-1, long-1-1, batchlong-8-1, prefix-8-1, cut2369-1-0 or public410-1-0"
     )
     sub.add_parser("report").add_argument("paths", nargs="+", type=Path)
     args = parser.parse_args()
