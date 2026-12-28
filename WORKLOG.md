@@ -3,11 +3,33 @@
 ## Resume here
 
 - **Phase** — P1 real-model MTP validation and profiling on main (kernels c0f342b).
-- **Current action** — GPU 1 d31d468fb33c ABBA running. K1/2 direct checks passed for 26/26 requests.
-- **Next action** — Profile N8 K1 with 775cb69bda61 (build/p1trace-1-all.sqlite), then cold prefill. Uncommitted docs, telemetry, runner, log.
+- **Current action** — GPU 1 K0 575001633430 running, warm 4cffaeed43a8 and active ABBA 864de8f5fa34 queued. GPU 0 finished.
+- **Next action** — Check build/p1solo-*.log, then build/p1{aw,bw,old*,c*}*.jsonl. Compare against gold and native, adopt only if useful. No pending edits after checkpoint.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows, inspect queue status and build/p1*.log and build/p1*.jsonl before retrying. Broker unchanged.
 
 ## Journal
+
+### 2026-12-28 13:34 UTC — 6f03fa0e0508 succeeded. [NCU](results/ncu/mtp-down-reads.csv) confirms L1 load sectors −63%, L2 reads −45%, DRAM bytes −1.4%. [Report](docs/P1-DISPATCH.md) covers initial ABBA, both Nsight traces and microbenchmarks.
+
+### 2026-12-28 13:33 UTC — Use Nsight Compute to distinguish fewer activation reads from a change in bandwidth. Capture 8 launches following 8 cases × 24 matching launches. Disable clock and cache control.
+
+### 2026-12-28 13:33 UTC — Candidate bf4be1d8 compiled. compare_cubin.py shows only sm86_down_rows changed among 1809 text and 2090 constant sections. K0 145k matched in 66.77 s. No changes to the live service.
+
+### 2026-12-28 13:31 UTC — be2c12f43ad7 prefill matched, largest exclusive costs gate 15.35%, dense 13.59%, HC down 9.8%. ad01ab2f7412 passed all 48 bitwise cases. Normal down gained 11% at 48/256 experts, lost 3% at 10. Debug 1-warp path slower by 21–30%. Dense b747c6e01d8e passed 9/9 but large layers 17–20% slower.
+
+### 2026-12-28 13:30 UTC — 775cb69bda61 trace confirms 259 steps of 16 rows, gate 23.6%, down 15.1%, W8 14.9% exclusive. c85d7bf8e76f active-row reuse 81.9 → 72.6 µs for 16/256, pitch neutral. 550dcb4eea17 invalid benchmark warp cap, rerun corrected.
+
+### 2026-12-28 13:29 UTC — Dense 10b0062b8041 had a macro compile failure, fixed in build/p1w16* for 550dcb4eea17. Add reversed BA K1 runs with repeated N1/N4 to test whether first-token effect persists.
+
+### 2026-12-28 13:29 UTC — ABBA K1 N8 +14.34% decode, −10.12% total duration. N1 and N4 +1.37% and +1.35% decode. N1 first-token time +12.7 ms across two cold starts, needs more checks. All 24 records validated against stock.
+
+### 2026-12-28 13:27 UTC — B1/B2 at 8 sessions: 1050.73 and 1048.58 tok/s, A1 917.58. Check possible cold start cost separately. Test wide INT8 weight lookahead with unchanged warp ranges alongside MoE experiments.
+
+### 2026-12-28 13:27 UTC — A1 and B1 both match. Test 24-float shared pitch (reduce row bank aliasing) and duplicate row zero for inactive activation lanes (reduce unnecessary reads). No production kernel edits.
+
+### 2026-12-28 13:26 UTC — Owner prioritizes multi-session improvements while preserving single-session throughput. Verified original fast library equals 66fb84cb, gold files present and replay script source matches.
+
+### 2026-12-28 13:24 UTC — Checkpoint 8a581cc. Use the same short prompts and isolated telemetry library for both traces. No broker or live image changes.
 
 ### 2026-12-28 13:24 UTC — Both draft depths matched 13,312 generated tokens by request hash, cache lengths (all zero), draft counters and step aggregates. At K2 N8 full batches took 19.38 vs 19.43 ms; 24 rows stay stock. K1 N8 throughput +14.7% vs native, single check.
 

@@ -70,3 +70,29 @@ The packed-input dense, router and HC kernels hold eight rows and stay stock. Ab
 On the RTX 3090 (GPU 0), [GDN](../results/microbench/gdn-rows-gpu0.txt) matched both reference paths across 15 shapes and 24 steps per shape, including state, history and partial acceptance. [MoE](../results/microbench/moe-rows-gpu0.csv) matched activations and outputs in 48 nonzero cases. The gate alone slowed down with a pool of 10 experts. Both suites use synthetic inputs.
 
 The optional [telemetry patch](../engine/patches/2.7.1/telemetry271.patch) reports shape eligibility only. Code 3 denotes 9–16 rows. Check the actual kernel names in Nsight Systems to verify dispatch.
+
+### Direct replay, 2026-12-28
+
+[Measurements](../results/workloads/mtp-rows.csv) on Home Lab GPU 1 (RTX 3090, PCIe ×16), QEngine 2.7.1, Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207. Use [p0_direct.run_trial](../replay/p0_direct.py), short decode_sync, greedy, EOS or 512 output tokens, one process per library and K. In each process run 1, 4 and 8 requests in order, resetting prefixes between trials. Use the fixture pool of 229,376 tokens (448 periods), 8 slots, 6 GB archive, 96 MB graphs, no lookup, DFlash or one-warp summation. Use the fast arm from [switch_ab.sh](../broker/switch_ab.sh) without changing the broker. The first trial includes first-use costs. Direct prefill is serial, and generation starts once all requests have their first token. There is no client or broker queue in this measurement.
+
+The native reference (f1f1aded) and candidate (bfc69727, source c0f342b) matched all 26 requests at K=1 and K=2. Checks covered hashes of 13,312 output IDs, draft counters, cache lengths (all zero), and step-by-step batch sizes and token counts. This does not check full MTP logits or prefix reuse. At K=2 with eight sessions the full batch has 24 rows and still uses stock kernels. Its median step was 19.43 ms vs native 19.38 ms.
+
+At K=1, ABBA used the previous fast library (A, 66fb84cb) and candidate (B), two fresh processes each. Each run also passed the reference checks. Both builds kept all required expert groups available during decode. The engine resets expert counters on every successful start. For these grouped trials the CSV sums consecutive decode-miss deltas within a process to recover each trial's count. No start occurred during generation.
+
+| Sessions | A → B decode tok/s | Change | A → B full batch step, ms | A → B total, s | A → B last first token, ms |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 309.1 → 313.3 | +1.37% | 5.93 → 5.85 | 1.747 → 1.738 | 94 → 107 |
+| 4 | 787.3 → 797.9 | +1.35% | 9.42 → 9.30 | 3.029 → 3.005 | 433 → 443 |
+| 8 | 918.0 → 1049.7 | +14.34% | 16.18 → 14.08 | 5.471 → 4.917 | 1018 → 1023 |
+
+Means of two trials. Decode throughput excludes the first token of each request. Full batch step is the mean of per-trial medians before any request leaves. The CSV p95 gap is between successive step returns for a request, excluding the first gap that can contain other prefills. A step may emit multiple tokens.
+
+### Nsight Systems
+
+Separate runs with the optional telemetry patch, K=1, eight sessions. Both matched the same reference. Of 281 steps, 259 had 16 rows, 13 had 10–14 and nine had ≤8. [Decode](../results/nsys/mtp-rows-decode.csv) captured steps 64–83 via FLASH_PROF_STEPS, CUDA Graph node tracing. In 309.92 ms there were 800 calls each to sm86_gate_rows and sm86_down_rows. Their exclusive shares were 23.6% and 15.1%, followed by gemv_w8p_kernel at 14.9%. [Prefill](../results/nsys/mtp-rows-prefill.csv) captured all eight admissions before step zero. Largest contributors were sm86_prefill_gu (15.4%), sm86_rows_tile (13.6%), k_hcd_pf1 (9.8%) and pp_moe_dn_q2 (9.7%). Percentages exclude overlap with other kernels and use first kernel start to last kernel end as denominator. Profiling overhead prevents treating these durations as uninstrumented times.
+
+### Isolated follow-ups on GPU 0
+
+- [Wide dense](../results/microbench/w16-lookahead.csv), b747c6e01d8e. One group of weight lookahead in gemv_w8p_kernel<2> with the same warp ranges. All nine cases matched. The upper median of 14 samples (index 7, eight layers repeated eight times) rose from 35.50 to 41.52 µs for 12,288 × 2048 at 16 rows. The 9216 × 2048 projection also lost time and 2048 × 4096 was essentially flat. Reject.
+- [MoE down](../results/microbench/moe-rows-memory.csv), c85d7bf8e76f. Compare the current two-job pipeline, shared pitch 24 instead of 16, and inactive lanes reusing activation row zero. Run these in forward and reverse order on the same routing data. Padding was neutral. Reuse took 72.58 vs 81.79–81.92 µs for 16 rows and a 256-expert pool. In [all 48 cases](../results/microbench/moe-rows-active.csv), ad01ab2f7412, outputs and activations matched stock. Compared with the [original benchmark](../results/microbench/moe-rows-gpu0.csv), eight-warp down gained about 11% in duration for pools of 48 and 256 experts, but took about 3% longer for 10. The internal debug mode FLASH_MOE_DN_1W=1 took 21–30% longer by pool median.
+- [Nsight Compute](../results/ncu/mtp-down-reads.csv), 6f03fa0e0508. GPU 0, eight matching down launches, 16 rows, pool of 256 experts, normal eight-warp mode, clock and cache control off. Mean global-load sectors at L1 fell from 8.87M to 3.27M, L2 read sectors from 4.14M to 2.26M, but DRAM reads only from 56.52 to 55.74 MB. Kernel duration fell from 82.62 to 73.97 µs. Inactive columns do not participate in any stored accumulator. The change lets them share the first valid column's memory transactions.
