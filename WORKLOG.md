@@ -2,12 +2,86 @@
 
 ## Resume here
 
-- **Phase** — Assess Qwen4 PP claims, automatic selection and upstream scope, main. Evaluate single-3090 Glimmer next.
-- **Current action** — Review complete on main. No active jobs, service changes or public submission. No kernel changes in this review.
-- **Next action** — Propose isolated single-3090 Q35 grouped gate/up selection before porting. Preserve the full lab baseline for comparison. Next model candidate is Glimmer INT4 on one card.
-- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. No jobs or deployment. Keep Qwen4 broker at 6 GB.
+- **Phase** — Prepare local QEngine 2.7.1 SM86 PRs, isolated A/B and issue drafts on main. Single-3090 Muse Glimmer baseline in parallel.
+- **Current action** — GPU1 exact 7af615c5899b then audit 6b213ec5565a. Glimmer GPU0 3ee6b9532fc0. Host builds 69876/88923/71119/67445. Keep uploads and publication disabled.
+- **Next action** — Inspect results in build/upstream and finish timing before proposing publication. Add remaining patches after checks.
+- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Journal
+
+### 2026-12-28 16:38 UTC — Both independent patches apply cleanly to 6c62e6df. Lab tests 18/18 and Ruff passed. [MoE counters](results/ncu/qwen4-upstream-moe.csv) and [graph counts](results/nsys/qwen4-upstream.csv) checked. New [patch collection](engine/patches/2.7.1/upstream/) includes reproduction instructions.
+
+### 2026-12-28 16:38 UTC — Queued second clean lib and independent revisions. The direct report separates token hashes, prefix lengths, draft counts, logit hashes (K=0 only) and step occupancy. Local-only first evidence checkpoint.
+
+### 2026-12-28 16:38 UTC — Inventory identified distinct 2–16 row attention, narrow router/overlap and prefill HCU as remaining independent operations. Keep tiny or coupled pieces out of PRs without standalone evidence.
+
+### 2026-12-28 16:38 UTC — Narrow 82883 succeeded, SHA ea8a1a9a. First seven CLI variants match all 601 IDs. Glimmer pilot 3747773aecee stopped in favor of repeated trials per load. Collected trace counts and exported clean gate/down patches with apply checks.
+
+### 2026-12-28 16:36 UTC — Started CTest list of 78 without GPU-only vmm_range_unit and d8_unit. The Python test list is taken directly from the QEngine Dockerfile.
+
+### 2026-12-28 16:35 UTC — Python 3.12 environment installed with CPU-only torch and upstream development requirements. Compare exact raw output for all 601 generated tokens rather than silently trimming overshoot.
+
+### 2026-12-28 16:35 UTC — Correction to RawKV maps even/odd paired channels back to their native indices at output. Old binary kept only for negative evidence.
+
+### 2026-12-28 16:35 UTC — The installed qengine:sm86-271-batch runtime has no transformers or PyTorch. CPU tests need these modules. The first reference runner line contains 601 generated IDs for --gen 600, which includes its final step.
+
+### 2026-12-28 16:35 UTC — Projection and HC built. K=0 audit 0aa243b3ae03 attention matched 768 logit rows. Original 89975b6 changed both logits and IDs on the 10,238-token prompt. Found and fixed the raw FP8 V-channel permutation in 778eda6. No speed credit for that version.
+
+### 2026-12-28 16:32 UTC — CLI reads public 766-token t0_replay through @t0.ids. Compare the entire generated line to native at K=2, context 32768. No private material outside ignored build.
+
+### 2026-12-28 16:32 UTC — Glimmer 42f08495d2fc completed all 36 DFlash cases and matched first 128 IDs with drafts off/on. GPU0 profiling c87a9d7520ab and assistant controls follow. Microbench rebuild 8719 succeeded.
+
+### 2026-12-28 16:31 UTC — Read-only review found competing stock TC2 and PFSEL paths for the RawKV candidate. Verify actual usage before interpreting speed.
+
+### 2026-12-28 16:30 UTC — GPU1 stock logged 512 + 256 tokens with full logit hashes. Two new clean worktrees 680099a and 1628fe1 cover INT8 and down prefill.
+
+### 2026-12-28 16:30 UTC — Stock runner exports qe_debug_logits. Attention SHA f0437322 and prefill 6dec22e3. The rows6 port 680099a uses native W8, so it needs independent validation.
+
+### 2026-12-28 16:30 UTC — Nsys a02f43e7594a exported narrow and GDN traces. Compiled attention and prefill. NCU 3d986d2ec08b: gate occupancy 24.33 to 32.42%, down global-load sectors 9.02M to 3.39M. Narrow c71fb84 adds idle probe hook.
+
+### 2026-12-28 16:29 UTC — Synchronized replay/upstream.py with actual expert counters, separate summed admission time and median direct TTFT. SHA verification is opt-in and untimed.
+
+### 2026-12-28 16:29 UTC — Astra identified bypass of batch QKV and an HC null-injection contract. Projection 119bb64 now covers batch trunk only plus solo trunk. Additional isolated worktrees cover prefill W8, gate/up, down, small gate and placement.
+
+### 2026-12-28 16:27 UTC — Queued GDN and KF down traces on eight shapes. Separate read-only review requested from Astra and another reviewer.
+
+### 2026-12-28 16:27 UTC — Nsys shows exactly 520 fast calls at 4×K2, 640 at 8×K1, 0 at 4×K1 for each grouped variant. At 8×K2, 480 stock calls plus 80 fast in the shrinking tail. Reuse these negative controls.
+
+### 2026-12-28 16:26 UTC — Started independent 6c62e6df builds a06dcb4 and 89975b6. No modifications to the broker.
+
+### 2026-12-28 16:26 UTC — GDN 54557 and narrow 85606 compiled. Nsys and NCU jobs succeeded. Astra confirmed the native grouped MoE bounds, conflicts when stacked, and a cache-counter reset in the direct harness. Use per-trial counts and label direct TTFT separately.
+
+### 2026-12-28 16:23 UTC — Queued 16 NCU launches per change after 46 × 48 launches on the 9–16 row sweep. Both final cases use 16 rows, 256 experts, multiwarp down. Review graph and PCIe eligibility before PR selection.
+
+### 2026-12-28 16:23 UTC — dc76c20fbccd passed. Per candidate 48 cases × 8 layers, 824,180,736 32-bit words, zero mismatches. Ptxas gate 157 → 111 registers, 8 → 4 KiB shared. Down 99 → 98. These differ from the full prototype.
+
+### 2026-12-28 16:22 UTC — Queued both independent probes from the rebuilt headers. Probe-only timings excluded.
+
+### 2026-12-28 16:22 UTC — Both native-header MoE probes compiled in SSH 99737. Reuse existing synthetic sparse and dense routing tests at 9–16 rows. Nsys runs use 32 output tokens per session.
+
+### 2026-12-28 16:21 UTC — All seven native scenarios completed. Stock/off/on use the same server module and public prompts. No timing from periods of shared load in final table.
+
+### 2026-12-28 16:20 UTC — Stock engine loads without broker wrappers, native solo step and batch working. Gate library SHA 64a5980e. Glimmer GPU0 native code baseline started successfully.
+
+### 2026-12-28 16:19 UTC — Qwen smoke selects automatic one-card TP. Reported overlap to Glimmer worker. In-flight candidates use individual worktrees and binaries.
+
+### 2026-12-28 16:19 UTC — Fixed Glimmer --many separator. First successful code samples on 1 session. Reused P0 fixture and stock server paths in replay/upstream.py with no broker wrapper.
+
+### 2026-12-28 16:18 UTC — 749f72f446a6 failed from shell quoting before inference. New runner starts. Native fixture and measurement sources agree by SHA256 on both hosts. Read 10K fixture t2_idx = 10,238 tokens.
+
+### 2026-12-28 16:17 UTC — Glimmer native compilation succeeded. Queued 36 text/code tests plus draft controls. Candidate branches narrow 2410065, GDN a4264ff, prefill a6fa914. No published work.
+
+### 2026-12-28 16:16 UTC — Astra recommends grouping only tightly coupled changes. Defer placement, avoid forced solo batching and process-wide mutable selection. Use immutable Worker flags and the existing graph key. Glimmer weights verified all 17+8 files and native build 32098 compiling.
+
+### 2026-12-28 16:16 UTC — Native build 85541 succeeded (39a04c47). Astra recommends keeping native k_jobs, templating two tiles and testing compact down independently. Added default-off per-worker TP1 SM86 flags on pristine branches. Four workers isolating narrow MoE, GDN, QSA and prefill.
+
+### 2026-12-28 16:12 UTC — Initial git archive from the lab subdirectory returned a subtree. Corrected to host QEngine root and started pristine Q35 runner and library. No change to broker.
+
+### 2026-12-28 16:12 UTC — Astra confirms the grouped MoE template can reduce tile bound within existing dispatch and keep the graph topology. Need matched 4×K2 and 8×K1 active, 8×K2 fallback.
+
+### 2026-12-28 16:10 UTC — Both upstream main and the lab host have 6c62e6df. Use isolated local branches and stock native code in each, no global arm. Download of both pinned Glimmer checkpoints started. Astra reviewing split.
+
+### 2026-12-28 16:09 UTC — User requested Astra review of integration and split, isolated clean baselines and local drafts. GPU status idle. Delegate Glimmer with assistant on GPU 0, Qwen experiments use GPU 1. Do not overlap final timings.
 
 ### 2026-12-28 16:05 UTC — Checked Home Lab qengine/state/m5-asym with summary.py on upstream-2048.log and sample-2432a.log. QEngine 2.7.0 experiment b0a1038, 131.4 → 225.9 weighted decode tok/s but kl.txt reports only 497/512 top-1 matches. Keep separate from equivalent-output work. No Glimmer INT4 weights in the broker model store. [Native setup](https://github.com/bpx03/QEngine/blob/v2.7.1/docs/models/muse-glimmer-1.5.md) supports a 24 GB card with assistant.
 

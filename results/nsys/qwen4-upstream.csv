@@ -1,0 +1,49 @@
+variant,case,kernel,launches
+gate,batch-4-1,"k_moe_gu_g<5, 4>",0
+gate,batch-4-1,"k_moe_gu_g<5, 2>",0
+gate,batch-4-2,"k_moe_gu_g<5, 4>",0
+gate,batch-4-2,"k_moe_gu_g<5, 2>",520
+gate,batch-8-1,"k_moe_gu_g<5, 4>",0
+gate,batch-8-1,"k_moe_gu_g<5, 2>",640
+gate,batch-8-2,"k_moe_gu_g<5, 4>",480
+gate,batch-8-2,"k_moe_gu_g<5, 2>",80
+gate,solo-1-0,"k_moe_gu_g<5, 4>",0
+gate,solo-1-0,"k_moe_gu_g<5, 2>",0
+gate,batch-1-1,"k_moe_gu_g<5, 4>",0
+gate,batch-1-1,"k_moe_gu_g<5, 2>",0
+down,batch-4-1,"k_moe_dn_g<0, 5, 0>",0
+down,batch-4-1,"k_moe_dn_g<0, 5, 1>",0
+down,batch-4-2,"k_moe_dn_g<0, 5, 0>",0
+down,batch-4-2,"k_moe_dn_g<0, 5, 1>",520
+down,batch-8-1,"k_moe_dn_g<0, 5, 0>",0
+down,batch-8-1,"k_moe_dn_g<0, 5, 1>",640
+down,batch-8-2,"k_moe_dn_g<0, 5, 0>",480
+down,batch-8-2,"k_moe_dn_g<0, 5, 1>",80
+down,solo-1-0,"k_moe_dn_g<0, 5, 0>",0
+down,solo-1-0,"k_moe_dn_g<0, 5, 1>",0
+down,batch-1-1,"k_moe_dn_g<0, 5, 0>",0
+down,batch-1-1,"k_moe_dn_g<0, 5, 1>",0
+narrow,batch-4-1,k_moe_dn_kf_sm86,640
+narrow,batch-4-2,k_moe_dn_kf_sm86,40
+narrow,batch-8-1,k_moe_dn_kf_sm86,40
+narrow,batch-8-2,k_moe_dn_kf_sm86,40
+narrow,solo-1-0,k_moe_dn_kf_sm86,1240
+narrow,solo-1-1,k_moe_dn_kf_sm86,640
+narrow,batch-1-1,k_moe_dn_kf_sm86,640
+narrow,batch-2-1,k_moe_dn_kf_sm86,640
+gdn,batch-4-1,sm86_conv_rows,480
+gdn,batch-4-1,sm86_rec_rows,480
+gdn,batch-4-2,sm86_conv_rows,420
+gdn,batch-4-2,sm86_rec_rows,420
+gdn,batch-8-1,sm86_conv_rows,510
+gdn,batch-8-1,sm86_rec_rows,510
+gdn,batch-8-2,sm86_conv_rows,90
+gdn,batch-8-2,sm86_rec_rows,90
+gdn,solo-1-0,sm86_conv_rows,0
+gdn,solo-1-0,sm86_rec_rows,0
+gdn,solo-1-1,sm86_conv_rows,0
+gdn,solo-1-1,sm86_rec_rows,0
+gdn,batch-1-1,sm86_conv_rows,480
+gdn,batch-1-1,sm86_rec_rows,480
+gdn,batch-2-1,sm86_conv_rows,480
+gdn,batch-2-1,sm86_rec_rows,480

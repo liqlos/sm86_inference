@@ -1,0 +1,165 @@
+"""Run one clean QEngine library per process on the shareable coding fixture.
+
+Set MODEL, QE_LIB and PYTHONPATH=<upstream>/server. Use a fresh output path.
+Compare summaries only within a series using the same case order and settings.
+"""
+
+import argparse
+import csv
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+from statistics import median
+
+from p0_direct import make_optional_readers, maybe_sync_device, read_stops, run_trial
+from p0_fixture import load_fixture
+
+
+def measure(output, cases, audit_logits):
+    from engine import Engine
+
+    model = Path(os.environ["MODEL"])
+    manifest, tokens = load_fixture()
+    kv = manifest["kv_settings"]
+    os.environ.update(
+        FLASH_MAX_SEQS=str(kv["max_seqs"]),
+        FLASH_KV_ARCHIVE_GB=str(kv["archive_gb"]),
+        FLASH_GRAPH_MB=str(kv["graph_mb"]),
+        FLASH_DFLASH="0",
+        FLASH_LOOKUP="0",
+        FLASH_BATCH_LOOKUP="0",
+        FLASH_BATCH_K1_N="0",
+        FLASH_MTP_K="2",
+        QE_GEMM_TUNE="0",
+    )
+    # t2_idx is the public 10K input. Keep its complete chat template.
+    long = manifest["scenarios"]["decode_sync"]["long"]["1"]["requests"][0]
+    long.update(
+        task_id="t2_idx", prompt_tokens=len(tokens["long"]["t2_idx"]), max_tokens=256
+    )
+    sha = hashlib.sha256(Path(os.environ["QE_LIB"]).read_bytes()).hexdigest()
+    stops = read_stops(model)
+    engine = Engine(str(model), devices="0", max_t=kv["pool_tokens"])
+    try:
+        read_experts = make_optional_readers(engine)["expert_cache_stats"]
+        with output.open("x") as f:
+            for case in cases:
+                path, n, k = case.split("-")
+                n, k = int(n), int(k)
+                if path not in ("solo", "batch", "long") or (
+                    path != "batch" and n != 1
+                ):
+                    raise ValueError(case)
+                trial = run_trial(
+                    engine,
+                    manifest,
+                    tokens,
+                    scenario="decode_sync",
+                    tier="long" if path == "long" else "short",
+                    arm="native_step_batch" if path == "batch" else "native_step",
+                    k=k,
+                    n=n,
+                    repeat=0,
+                    order_label="forward",
+                    stop_policy="eos_or_max_tokens",
+                    stops=stops,
+                    audit_logits=audit_logits,
+                    sync_fn=maybe_sync_device,
+                )
+                requests = trial["requests"]
+                steps = trial["steps"]
+                run = trial["run"]
+                if run["proposed_drafts_basis"] != "qe_draft_stats":
+                    raise RuntimeError("Need native draft counters for comparison")
+                ms = run["total_duration_ms"] - run["decode_start_ms"]
+                out = sum(r["output_tokens"] for r in requests)
+                full = [r["step_ms"] for r in steps if r["active_segments"] == n]
+                prefill = sum(r["prefill_ms"] for r in trial["prefills"])
+                prompt = sum(r["prompt_tokens"] for r in requests)
+                cached = sum(r["cached_tokens"] for r in requests)
+                record = dict(
+                    case=case,
+                    lib=sha,
+                    prompt=prompt,
+                    output=out,
+                    cached=cached,
+                    prefill_ms=round(prefill, 4),
+                    prefill_tps=round(1000 * (prompt - cached) / prefill, 3),
+                    direct_ttft_ms=round(median(r["ttft_ms"] for r in requests), 4),
+                    decode_ms=round(ms, 4),
+                    decode_tps=round(1000 * (out - n) / ms, 3),
+                    full_step_ms=median(full),
+                    steps=len(steps),
+                    accepted=sum(r["accepted_drafts"] for r in requests),
+                    proposed=sum(r["proposed_drafts"] for r in requests),
+                    # Successful starts reset the counters. All starts precede decode.
+                    misses=read_experts()["dec_miss"],
+                    inputs=[
+                        manifest["tokens_file_sha256"],
+                        run["sampling"],
+                        [r["task_id"] for r in requests],
+                    ],
+                    outputs=[r["output_sha256"] for r in requests],
+                    logits=[r["logit_row_sha256"] for r in requests]
+                    if audit_logits
+                    else None,
+                    prefixes=[r["cached_tokens"] for r in requests],
+                    drafts=[
+                        [r["accepted_drafts"], r["proposed_drafts"]] for r in requests
+                    ],
+                    shape=[[r["active_segments"], r["tokens_out"]] for r in steps],
+                )
+                print(json.dumps(record), file=f, flush=True)
+                print(case, record["prompt"], out, record["decode_tps"], flush=True)
+    finally:
+        engine.close()
+
+
+def report(paths):
+    ref = {}
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    checks = ["inputs", "outputs", "logits", "prefixes", "drafts", "shape"]
+    first = True
+    for path in paths:
+        for line in path.read_text().splitlines():
+            row = json.loads(line)
+            key = row["case"]
+            if path == paths[0] and key not in ref:
+                ref[key] = row.copy()
+                same = [""] * len(checks)
+            else:
+                if key not in ref:
+                    raise ValueError(f"{key} missing in reference {paths[0]}")
+                same = [
+                    ""
+                    if row[c] is None and ref[key][c] is None
+                    else int(row[c] == ref[key][c])
+                    for c in checks
+                ]
+            for c in checks:
+                del row[c]
+            if first:
+                writer.writerow(["run", *row, *["same_" + c for c in checks]])
+                first = False
+            writer.writerow([path.stem, *row.values(), *same])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(required=True, dest="action")
+    run = sub.add_parser("run")
+    run.add_argument("output", type=Path)
+    run.add_argument(
+        "--audit-logits", action="store_true", help="Untimed solo K=0 checks only"
+    )
+    run.add_argument(
+        "cases", nargs="+", help="solo-1-1, batch-8-1 or long-1-1 (path-sessions-K)"
+    )
+    sub.add_parser("report").add_argument("paths", nargs="+", type=Path)
+    args = parser.parse_args()
+    if args.action == "run":
+        measure(args.output, args.cases, args.audit_logits)
+    else:
+        report(args.paths)

@@ -19,7 +19,11 @@ void qe_fatal_check() { std::abort(); }
 void qe_wd_register(void (*)(const QeWdDev&)) {}
 
 namespace flash {
+#if defined(TEST_Q35_GU16) || defined(TEST_Q35_COMPACT)
+constexpr int Sm86MoeRows = 16;
+#else
 #include "moe_rows.cuh"
+#endif
 
 constexpr int Layers = 8, Rows = Sm86MoeRows, MaxJobs = NGRP * (Rows * TOPK + 1), Wf = 5;
 constexpr size_t ActBytes = (size_t)MaxJobs * MAXM * GRP * 2, OutBytes = (size_t)Rows * H * 4;
@@ -155,15 +159,35 @@ struct Result {
 
 static void gate(bool fast, const Step& s, Result& r, int m) {
     const int maxj = NGRP * (m * TOPK + 1);
+    const dim3 grid(2 * GRP / 16, std::min(maxj, 320));
+#ifdef TEST_Q35_GU16
+    if (fast) {
+        k_moe_gu_g<Wf, 2><<<grid, 128>>>(s.jobs, s.count, s.rows, s.weight, s.input, r.act);
+        return;
+    }
+#elif !defined(TEST_Q35_COMPACT)
     if (fast) {
         sm86_shared_rows_launch(s.shared, s.input, m, 0);
         sm86_gate_rows_launch(s.jobs, s.count, s.rows, s.weight, s.input, r.act, maxj, m, 0);
-    } else k_moe_gu_g<Wf><<<dim3(2 * GRP / 16, std::min(maxj, 320)), 128>>>(s.jobs, s.count, s.rows, s.weight, s.input, r.act);
+        return;
+    }
+#endif
+    k_moe_gu_g<Wf><<<grid, 128>>>(s.jobs, s.count, s.rows, s.weight, s.input, r.act);
 }
 
 static void down(bool fast, const Step& s, Result& r, int m) {
-    if (fast) sm86_down_rows_launch(s.jobs, s.count, s.rows, r.act, r.out, m, 0);
-    else k_moe_dn_g<false, Wf><<<H / 16, 256>>>(s.jobs, s.count, s.rows, r.act, r.out, m);
+#ifdef TEST_Q35_COMPACT
+    if (fast) {
+        k_moe_dn_g<false, Wf, true><<<H / 16, 256>>>(s.jobs, s.count, s.rows, r.act, r.out, m);
+        return;
+    }
+#elif !defined(TEST_Q35_GU16)
+    if (fast) {
+        sm86_down_rows_launch(s.jobs, s.count, s.rows, r.act, r.out, m, 0);
+        return;
+    }
+#endif
+    k_moe_dn_g<false, Wf><<<H / 16, 256>>>(s.jobs, s.count, s.rows, r.act, r.out, m);
 }
 
 static float median(std::vector<float> v) {
