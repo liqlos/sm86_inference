@@ -3,8 +3,8 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. One upstream issue authorized. Three local PR topics, no PR publication.
-- **Current action** — Home Lab paired K=0 d159cd9be817. CPU builds 24601, 6596, 71607 and prefill CPU tests 44386. No additional external actions.
-- **Next action** — Verify kernel probes, final model and guard tests. Monitor the new paired job via GPU queue and build/upstream. Rerun a full comparison on a stable power/clock window for any high spread.
+- **Current action** — GPU pair cb66f36c7cae running, 7e59b332b6f0 queued. CPU 24601, 6596, 44386 and 52080. HC-joined in progress.
+- **Next action** — Check aggregate medians and logit evidence after all three rotations. Prepare final CLI, Nsight Systems and grouped controls.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
@@ -24,11 +24,12 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 
 | Topic | Branch and commit | Purpose | Last verified step |
 |---|---|---|---|
-| A | narrow c71fb84 | 1–8 row KF down | Build and CLI match |
-| A | smallgu 0108680 | 1–8 row KF gate/up | Built |
-| A | router c76bfeb | Merge narrow router splits | Rebuild after scope fix |
+| A | narrow c71fb84 | 1–8 row KF down | Public K=0 IDs match. 28.16 → 26.90 µs synthetic pair only |
+| A | smallgu 0108680 | 1–8 row KF gate/up | Reject on serial path. Separate shared-expert launch loses time |
+| A | router c76bfeb | Merge narrow router splits | Rebuilt after scope fix. Needs replay |
 | A | solo-gdn 66cfc6f | Fused convolution and recurrence for independent rows | Built. Six replay turns passed |
-| A | w8 6344dcc | GDN input W8 projection | Built, verify activation on one-slot K=0 |
+| A | w8 6344dcc | GDN input W8 projection | K=0 public IDs matched. Confirm active path before inferring speed |
+| A | hc-joined | Joined down, norm and warp up | Port the actual hd184 path independent of router packing |
 | A | hc-solo 2c245fa | Single-row grouped HC down | Extracted, compare to overlap alone |
 | A | out daf116d | GDN output pack and projection | Extracted, check state and residuals |
 | A | head 3d41aa5 | H4 screening before BF16 rescore | Extracted. Check ties, overflow and logits |
@@ -44,9 +45,9 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 | B | hcu 9021a82 | HC up split | Built |
 | B | pdn 62db776 | KF prefill down layout | Built |
 | B | pgu a4f790f | KF gate/up with activation quantization | Built |
-| B | scatter 82b6958 | Split job construction and scatter | Extracted |
-| B | sum cdb8585 | Slot sum in routing order | Extracted separately from scatter |
-| B | pidx e655b74 | Stream prefill query fragments | Extracted |
+| B | scatter 82b6958 | Split job construction and scatter | Built |
+| B | sum cdb8585 | Slot sum in routing order | Built independently from scatter |
+| B | pidx e655b74 | Stream prefill query fragments | Built |
 | Control | placement 32a1bce | Index workspace and expert residency | Built. Report separately from compute gains |
 | C | gate c339bbe | Two gate/up tiles | Reviewed. 8×K1 +5.7% aggregate decode |
 | C | down 9d23502 | Compact unused down columns | Reviewed. 8×K1 +2.1% alone. Concentrated routes can lose |
@@ -54,9 +55,27 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 
 ### Separate research
 
-Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint and IMMA scheduling are untested. No software cache, serving scheduler or speculative algorithm work in this series. Prioritize Qwen4 PR evidence while the cards are occupied.
+Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Test the weight-copy instruction and different input lengths before any IMMA work. No software cache, serving scheduler or speculative algorithm work in this series. Prioritize Qwen4 PR evidence while the cards are occupied.
 
 ## Journal
+
+### 2026-12-28 18:29 UTC — Router c76bfeb rebuild 70175 passed. Verified exact candidate diffs, clean application of the two negative-control patches, links, shell syntax and 78 prior medians. Added timing scope and profiler findings to the existing comparison pages. QSA used 64 vs 16 blocks, 160 vs 255 registers and 10.85 vs 31.49 µs including merge at 410k. Raw prefill saved only 1% in the 512-row probe. Keep isolated timing separate from inference.
+
+### 2026-12-28 18:28 UTC — GPU0 d159cd9be817 complete. All 17 one-slot loads matched across 68 cases, 26,112 generated IDs including references. GPU1 214b791dc011 passed six QSA and eight prefill probes, four nonzero-offset graph replays and all 18 NCU launches. GPU0 d438246c504d found no memcheck or synccheck errors on one shape per kernel. Timed rotations cb66f36c7cae running. Long paired profiles 7e59b332b6f0 queued. Static review of all three diffs found no blocking issues. Saved isolated narrow controls for bench reproduction.
+
+### 2026-12-28 18:25 UTC — Home Lab d159cd9be817 GPU1 complete. Checked 31 profiles, 26,443 exact outputs and identical cache lengths with 40,960 groups on device. See results/workloads/qwen4/upstream-attribution.csv. Stock drift and concurrent loads preclude isolated effect estimates. Queue abl2-{prmp,gen}.log on both cards with one model load per worker, 8 profiles × 3 directions × 6 turns each. Independent source review of the active hd184 path found that hc-solo misses joined RMS and warp up, so test this one combination under build/upstream/hc-joined. No new PR topic.
+
+### 2026-12-28 18:23 UTC — QSA build 71607 linked, grouped-pr linked while 6596 continues with isolates. Home Lab native checks 52080 started (qsa-pr and grouped-pr, .cpu/.python/.flash logs). Router rebuild 70175. Queued cb66f36c7cae with private per-GPU output labels qa*, pb*, 9 fresh unprofiled loads and 3 audited loads each. Use gpuq status and output logs before retrying any leg.
+
+### 2026-12-28 18:23 UTC — Glimmer CPU build 5015 finished both binaries under ../glimmer/build/l2_{stock,hint}_main. Plan three rotated stock/off/on one-slot loads and a separate logit audit per GPU using the shared table in build/upstream/dual.py. Rebuild router c76bfeb from 23927d5 under build/upstream/router-build, check router-fix.log before retrying. Run native CPU checks there once QSA and grouped builds finish.
+
+### 2026-12-28 18:19 UTC — Queued 214b791dc011 Nsight Compute plus unprofiled probes and d438246c504d Compute Sanitizer checks on separate cards. Check specific counters and CUDA errors before accepting timings.
+
+### 2026-12-28 18:19 UTC — Final probes compiled and accepted source review. NCU and CUDA event timings remain separate. Selected GPU0 sanitizer points cover sparse QSA at 410k and an odd 129-row prefill. CPU lane on prefill-pr running.
+
+### 2026-12-28 18:18 UTC — Glimmer matched build session 5015 started under glimmer/build. It uses a fresh archive and unchanged CLI objects, so the broker and baseline binary remain unchanged.
+
+### 2026-12-28 18:18 UTC — Proposed low-level Glimmer L2 hint is limited to 16-byte weight copies. CUDA 13.3 QSA and row-p probes compiled in 86598. Corrections for the review text include the common test combine for prefill and original inactive MMA skipping in gate/up.
 
 ### 2026-12-28 18:17 UTC — Native CPU lane 44386 started for prefill-pr, one low-priority build worker. Prepared [three review topics](engine/patches/2.7.1/upstream/README.md) and [one public issue](https://github.com/bpx03/QEngine/issues/226). Distinct from the full lab benchmark.
 

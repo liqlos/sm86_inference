@@ -1,0 +1,198 @@
+diff --git a/docs/advanced.md b/docs/advanced.md
+index 2382d73..17dbbb5 100644
+--- a/docs/advanced.md
++++ b/docs/advanced.md
+@@ -292,6 +292,7 @@ write Chinese sends those ids with `0`, or goes to a server without the list.
+ | `FLASH_XLLQ3` | `1` | With `FLASH_XLL` on 3 or 4 cards (an even split of the 24 query heads): the query exchange uses the tagged words too, and the query / partial-result sends are done by the kernels that produce them. Results are bit-identical. | `0`: on 3 or 4 cards the query exchange keeps the flag protocol and the sends run as separate kernels. |
+ | `FLASH_DNF` | `1` | Prefill: the DeltaNet front end (convolution, q / k norms, decay) is computed inside the chunk preparation instead of separate passes. Results are bit-identical. | `0`: separate kernels. |
+ | `FLASH_RQ_MB` | `1` | Prefill: the INT8 row GEMMs (DeltaNet and attention projections) use a pipelined block (per-stage barriers instead of block-wide ones). Results are bit-identical. | `0`: the previous block. |
++| `FLASH_KF_DOWN_SM86` | `0` | Qwen4 KF decode: use the SM86 small-row expert down projection for 1–8 rows on one unsharded GPU with INT8 shared records. Other configurations keep the standard kernel. | Opt in to compare decode speed and output on an RTX 3090. |
+ | `FLASH_MOE_DN_FX` | follows `FLASH_ATTN_CHUNK` | Decode expert sums in exact fixed point, part of what `FLASH_ATTN_CHUNK=1` does. | Rarely on its own. |
+ | `FLASH_GRAPH_PRIO` | `0` | Opt-in: CUDA graph replays keep their stream priorities. `1`: prefill batches of at least `FLASH_GRAPH_PRIO_MIN` rows (`4096`); `2`: every graph. Off by default: long prefills get faster, but in the server the decode after them stayed about 20 % slower. | Only when you serve long prompts one at a time and decode speed does not matter. |
+ | `FLASH_LOAD_THREADS` | `8` | Threads that gather the expert rows from the model files at load. | Rarely; a slow or fast disk may prefer another count. |
+diff --git a/src/models/qfn/engine.h b/src/models/qfn/engine.h
+index 888cc1d..aea7853 100644
+--- a/src/models/qfn/engine.h
++++ b/src/models/qfn/engine.h
+@@ -2278,6 +2278,9 @@ private:
+     void ple(Layer& L, int pos, int m, const bf16* rows);
+
+     Plan p_;
++#ifdef QE_Q35
++    bool kf_down_sm86_ = false;
++#endif
+     bool dev_first_ = true;  // the first worker on its card (per-card registrations, see the constructor)
+     int card_workers_ = 1;
+     double card_share_ = 1.0;  // the part of the card's free memory this worker's expert cache takes (several stages on a card)
+diff --git a/src/models/qfn/kernels/moe.cuh b/src/models/qfn/kernels/moe.cuh
+index 432f0ac..28f57f8 100644
+--- a/src/models/qfn/kernels/moe.cuh
++++ b/src/models/qfn/kernels/moe.cuh
+@@ -472,6 +472,128 @@ __global__ void __launch_bounds__(256, NT == 1 ? 2 : 0) k_moe_dn(const MoeJob* _
+     if constexpr (PUSH && NT == 1) { if (fz.tail) fz_tail(fz, m); else if (fz.sig) fz_signal(fz); }  // [q35-arl] / [q35-ear]
+ }
+
++#ifdef QE_Q35
++// The KF small-row path uses the same two MMA flushes and warp reduction as k_moe_dn.
++template<bool Shared>
++struct KfDownFrag {
++    uint4 w[Shared ? 4 : 2], x[4];
++    float s0, s8;
++
++    __device__ __forceinline__ void load(const uint4* dq, const __half* row, int r, int lane, bool stream) {
++        const int g = lane >> 2;
++        const uint4* q = dq + r * (Shared ? 128 : 64) + lane;
++#pragma unroll
++        for (int i = 0; i < (Shared ? 4 : 2); ++i) {
++            if (stream) {
++                uint4& v = w[i];
++                asm("ld.global.nc.L1::no_allocate.v4.u32 {%0,%1,%2,%3}, [%4];"
++                    : "=r"(v.x), "=r"(v.y), "=r"(v.z), "=r"(v.w) : "l"(q + i * 32));
++            } else w[i] = __ldg(q + i * 32);
++        }
++        if constexpr (Shared) {
++            const bf16* s = reinterpret_cast<const bf16*>(dq + SH8_DQ / 16) + r * 16 + g;
++            s0 = __bfloat162float(s[0]) * (16.f * kXhScale);
++            s8 = __bfloat162float(s[8]) * (16.f * kXhScale);
++        } else {
++            const __half* s = reinterpret_cast<const __half*>(dq + GD_Q / 16) + r * 16 + g;
++            s0 = __half2float(s[0]) * kXhScale;
++            s8 = __half2float(s[8]) * kXhScale;
++        }
++        const uint4* a = reinterpret_cast<const uint4*>(row + (lane & 3) * 16);
++        x[0] = a[0]; x[1] = a[1]; x[2] = a[8]; x[3] = a[9];
++    }
++
++    __device__ __forceinline__ void accumulate(float sum[4]) const {
++#pragma unroll
++        for (int c = 0; c < 2; ++c) {
++            uint32_t h[2] = {};
++#pragma unroll
++            for (int i = 0; i < 4; ++i) {
++                uint32_t a[4];
++                if constexpr (Shared) {
++                    const uint4 p = w[2 * c + i / 2];
++                    xh_dequant_w8(i % 2 ? p.z : p.x, i % 2 ? p.w : p.y, a);
++                } else {
++                    const uint4 p = w[c];
++                    const uint32_t q[4] = {p.x, p.y, p.z, p.w};
++                    xh_dequant_kf(q[i], a);
++                }
++                const uint4 b = x[2 * c + i / 2];
++                xh_mma(h, a, i % 2 ? b.z : b.x, i % 2 ? b.w : b.y);
++            }
++            xh_flush(sum, h, s0, s8);
++        }
++    }
++};
++
++template<int Depth, bool Shared, bool Shuffle>
++__device__ __forceinline__ void kf_down_span(const MoeJob* jobs, const __half* act, int begin, int end,
++                                            int r, int lane, float sum[4], bool stream) {
++    for (int j = begin; j < end; j += Depth) {
++        KfDownFrag<Shared> f[Depth];
++        const auto ptr = Shuffle && j + lane < end ? reinterpret_cast<unsigned long long>(jobs[j + lane].dq) : 0ull;
++#pragma unroll
++        for (int i = 0; i < Depth; ++i) {
++            if (j + i < end) {
++                const uint4* dq = Shuffle ? reinterpret_cast<const uint4*>(__shfl_sync(0xffffffffu, ptr, i))
++                                          : jobs[j + i].dq;
++                f[i].load(dq, act + (size_t)(j + i) * MAXM * GRP, r, lane, stream);
++            }
++        }
++#pragma unroll
++        for (int i = 0; i < Depth; ++i)
++            if (j + i < end) f[i].accumulate(sum);
++    }
++}
++
++template<bool Single>
++__global__ void __launch_bounds__(256, Single ? 3 : 2) k_moe_dn_kf_sm86(
++        const MoeJob* __restrict__ jobs, const int* __restrict__ count,
++        const __half* __restrict__ act, float* __restrict__ out, int m) { QE_IDLE_PROBE_SITE;
++    static_assert(H == 2048 && GRP == 128 && NGRP == 4 && TOPK == 8);
++    const int r = blockIdx.x, warp = threadIdx.x >> 5, lane = threadIdx.x & 31, g = lane >> 2;
++    float sum[4] = {};
++    if constexpr (Single) {
++        const int begin = warp * 36 / 8;
++        const int end = warp == 7 ? 32 : (warp + 1) * 36 / 8;
++        kf_down_span<2, false, false>(jobs, act, begin, end, r, lane, sum, false);
++        if (warp == 7) kf_down_span<1, true, false>(jobs, act, 32, 36, r, lane, sum, false);
++        __shared__ float2 part[8][8];
++        if (!(lane & 3)) part[warp][g] = make_float2(sum[0], sum[2]);
++        __syncthreads();
++        if (warp || (lane & 3)) return;
++#pragma unroll
++        for (int w = 1; w < 8; ++w) {
++            const float2 v = part[w][g];
++            sum[0] += v.x; sum[2] += v.y;
++        }
++        out[r * 16 + g] = sum[0] + 0.f;
++        out[r * 16 + g + 8] = sum[2] + 0.f;
++    } else {
++        const int n = *count, begin = warp * n / 8, end = (warp + 1) * n / 8;
++        int split = end;
++        while (split > begin && job_s8<5>(jobs[split - 1].gq)) --split;
++        const __half* row = act + (g < m ? g : 0) * GRP;
++        kf_down_span<2, false, true>(jobs, row, begin, split, r, lane, sum, true);
++        kf_down_span<1, true, false>(jobs, row, split, end, r, lane, sum, false);
++        __shared__ float4 partial[8][32];
++        partial[warp][lane] = make_float4(sum[0], sum[1], sum[2], sum[3]);
++        __syncthreads();
++        if (warp) return;
++#pragma unroll
++        for (int w = 1; w < 8; ++w) {
++            const float4 v = partial[w][lane];
++            sum[0] += v.x; sum[1] += v.y; sum[2] += v.z; sum[3] += v.w;
++        }
++#pragma unroll
++        for (int i = 0; i < 4; ++i) {
++            const int t = (lane & 3) * 2 + (i & 1);
++            if (t < m) out[t * H + r * 16 + g + (i / 2) * 8] = sum[i] + 0.f;
++        }
++    }
++}
++#endif
++
+ #ifdef QE_Q35
+ __device__ __forceinline__ int ld_nc_opaque(const int* p) {  // [q35-gug-spill] a load the compiler cannot hoist or CSE
+     int v;
+diff --git a/src/models/qfn/load.cuh b/src/models/qfn/load.cuh
+index b0a2067..cc560f8 100644
+--- a/src/models/qfn/load.cuh
++++ b/src/models/qfn/load.cuh
+@@ -1252,6 +1252,14 @@ static std::mutex& gemm_hook_mu() { static std::mutex* m = new std::mutex; retur
+ static std::map<int, std::vector<Worker*>>& gemm_hook_card() { static auto* v = new std::map<int, std::vector<Worker*>>; return *v; }
+ Worker::Worker(const Plan& p, int device, const Comm& comm, int max_ctx) : p_(p), dev_(device), max_ctx_(max_ctx), comm_(comm) {
+     CUDA_CHECK(cudaSetDevice(dev_));
++#ifdef QE_Q35
++    if (env_int("FLASH_KF_DOWN_SM86", 0) && !env_int("FLASH_MOE_DN_1W", 0) && p_.ngpu == 1 && !p_.pp()) {
++        int major = 0, minor = 0;
++        CUDA_CHECK(cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev_));
++        CUDA_CHECK(cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev_));
++        kf_down_sm86_ = major == 8 && minor == 6;
++    }
++#endif
+     gctx_ = green_ctx_for(dev_, &gsms_);  // (TP ranks sharing this card: its SM share; else null)
+     if (!gctx_ && s_cp_res > 0) gpart_ = cp_green_ctx(dev_, s_cp_res);  // [q4cp-smres] (D3 C workers; gsms_ stays 0)
+     mkstream(&st_, cudaStreamNonBlocking, p_.ngpu > 1 ? s_tp_st_prio : 0);  // [q4cp-prio] (TP ranks only; 0 unless D3 sets it)
+diff --git a/src/models/qfn/step_layer.cuh b/src/models/qfn/step_layer.cuh
+index ae39b0b..63ad069 100644
+--- a/src/models/qfn/step_layer.cuh
++++ b/src/models/qfn/step_layer.cuh
+@@ -1748,6 +1748,15 @@ void Worker::moe(Layer& L, int m) {
+             else if (nt == 3) k_moe_dn<3, true, false, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);
+             else k_moe_dn<4, true, false, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);
+         } else {
++            if constexpr (WF == 5) {
++                if (kf_down_sm86_ && !pf_ && !views() && &L != &mtp_ && m >= 1 && m <= 8 &&
++                    L.shr && L.sh8[0] && L.sh8[1] && L.sh8[2] && L.sh8[3]) {
++                    if (m == 1) k_moe_dn_kf_sm86<true><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);
++                    else k_moe_dn_kf_sm86<false><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);
++                    KCHK("k_moe_dn_kf_sm86");
++                    return;
++                }
++            }
+             if (nt == 1) k_moe_dn<1, false, false, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);
+             else if (nt == 2) k_moe_dn<2, false, false, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);
+             else if (nt == 3) k_moe_dn<3, false, false, WF><<<H / 16, 256, 0, st_>>>(jobs_, njobs_, acth_, part_, m);

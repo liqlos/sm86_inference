@@ -18,7 +18,7 @@ Related to #226. A single decode row with two KV heads and eight splits launches
 
 Set `FLASH_QSA_SM86_COHORT=1` to opt in. The default is off. The worker requires one full SM86 rank, a trunk attention layer, one row, eight splits and resident FP8 KV. It keeps the regular path for PP, sharded TP, context parallelism, streamed or 4-bit KV, forced KV1, disabled merge-and-combine, prefill and the MTP layer.
 
-**Local checks in progress.** Check the public prompt and the single-slot history using `step_batch([slot])` at K=0. Compare the regular `step` API separately. Include output IDs, full logit rows and cache-hit lengths. Use the original and optimized tile and merge kernels together when timing attention.
+[CUDA events](../../../../results/microbench/qwen4-qsa.csv) at position 410,479 with 512 selected blocks gave 31.49 → 10.85 µs for attention including the merge. [Nsight Compute](../../../../results/ncu/qwen4-upstream-single.csv) measured 255 → 160 registers per thread in the tile kernel. The median share of active warp cycles stalled on a long scoreboard fell from 42.6% to 20.0%. DRAM reads stayed near 2.2 MB. Splitting the work lets more SMs handle a single row.
 
 ## B · Prompt processing
 
@@ -28,18 +28,47 @@ Related to #226. The current two-row attention kernel expands K/V to FP16 before
 
 Set `FLASH_QSA_RAW_KV=1` to opt in, with the native `FLASH_QSA_ROWP` path enabled. The default is off. Only Qwen4 on a complete single SM86 rank with resident FP8 KV qualifies. PP, sharded TP and context-parallel workers use the original kernel.
 
-**Local checks in progress.** Measure admission through first token on short, 10k and long prompts. Check odd and even tails, different selected blocks for adjacent rows, register pressure, shared-memory instructions and bitwise output. Check decode as a control.
+[CUDA events](../../../../results/microbench/qwen4-rowp.csv) for 128 rows gave 386.68 → 369.15 µs. At 512 rows the difference shrank to 1,541.70 → 1,526.40 µs. Five rows regressed from 252.16 to 263.81 µs. At 512 rows [Nsight Compute](../../../../results/ncu/qwen4-upstream-single.csv) showed 36.78M → 19.04M shared store wavefronts, unchanged register use (255 per thread) and about 894 MB of DRAM reads in both cases. The reduction in shared memory traffic translates to little time saved at this size.
 
 ## C · Grouped decode
 
 ### qfn: reduce unused tile work in Qwen4 grouped MoE on SM86
 
-Related to #226. Each expert receives at most one entry per row. For 9–16 rows, two eight-row gate/up tiles suffice. A down job with fewer than eight entries can load the first valid activation again for unused columns, as later tiles already do. The native router, job list, active columns, strides, accumulation order, workspace and launch count stay the same.
+Related to #226. Each expert receives at most one entry per row. The existing gate/up loop skips inactive MMA tiles but reserves accumulators for four. For 9–16 rows, two eight-row tiles suffice. A down job with fewer than eight entries can load the first valid activation again for unused columns, as later tiles already do. The native router, job list, active columns, strides, accumulation order, workspace and launch count stay the same.
 
 * `FLASH_MOE_GU_16=1` specializes the existing gate/up kernel. Nsight Compute measured 157 → 111 registers per thread and 72.8% → 88.6% of peak DRAM throughput in a synthetic 16-row probe.
 * `FLASH_MOE_DN_COMPACT=1` changes the first down tile in multi-warp floating-point mode. L1 global-load sectors fell from 9.02M to 3.39M per launch. The switch is independent because concentrating routes on ten experts made down slower, 20.22 → 21.89 µs.
 
-Both default to off. Only grouped trunk decode on a single SM86 card with Qwen4 KF4 routed experts and INT8 shared experts qualifies. PP, sharded TP, context parallelism, prefill and the MTP layer keep the original kernels. Four sessions with one MTP draft each have only eight rows, below the threshold.
+Both default to off. Only grouped trunk decode on a single SM86 card with Qwen4 KF4 routed experts and INT8 shared-expert records at load time qualifies. PP, sharded TP, context parallelism, prefill and the MTP layer keep the original kernels. Four sessions with one MTP draft each have only eight rows, below the threshold.
+
+## Attention probes
+
+Build [qsa](../../../../bench/qwen4_qsa_bench.cu) with patch A and [rowp](../../../../bench/qwen4_rowp_bench.cu) with patch B in separate trees. Set `QE` to the source root with its CMake build under `build`. Run from the replay root. For B use `probe=rowp`, `arm=raw`, `point=7` and `check=5`.
+
+```bash
+probe=qsa arm=cohort point=4 check=4
+mkdir -p build
+nvcc -arch=sm_86 -std=c++20 --use_fast_math --expt-relaxed-constexpr -O3 -DNDEBUG \
+  -DQE_Q35=1 -DQE_CUDA_ARCHS='"86"' -I"$QE/src" -I"$QE/build/gen" -lineinfo -Xptxas=-v \
+  "bench/qwen4_${probe}_bench.cu" -o "build/$probe"
+"build/$probe"
+for tool in memcheck synccheck; do
+    compute-sanitizer --tool "$tool" --error-exitcode 9 "build/$probe" --profile "$arm" "$check"
+done
+metrics=$(head -1 results/ncu/qwen4-upstream-single.csv | cut -d, -f5-)
+for i in 1 2 3; do
+    for mode in stock "$arm"; do
+        ncu --profile-from-start off --kernel-name-base demangled --cache-control none --clock-control none \
+            --metrics "$metrics" --page raw --csv --log-file "build/$probe-$mode-$i.csv" \
+            "build/$probe" --profile "$mode" "$point"
+    done
+done
+```
+
+Both probes use six stock/candidate/candidate/stock rounds and report the upper median of 12 unprofiled samples per arm. A graph repeats 32 tile and merge pairs for A, or 16 paired-row launches for B. The NCU table keeps all three runs per arm and each kernel separately. Duration is in ns. Compute Sanitizer reported zero errors on the selected shapes.
+
+* A matched BF16 outputs and split maxima for six positions. Four more graph replays varied the position and base offset and checked the native batched merge and combine path.
+* B matched FP32 partials for eight shapes with 1–512 rows. Its BF16 check uses the same single-split test combine on both sides. Model replay checks the full prefill path, including the production combine.
 
 ## Reproduce the one-slot comparison
 

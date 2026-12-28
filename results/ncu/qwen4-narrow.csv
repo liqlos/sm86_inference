@@ -1,0 +1,8 @@
+variant,kernel,launch__registers_per_thread,gpu__time_duration.sum,dram__bytes_read.sum,l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum,lts__t_sectors_op_read.sum,smsp__issue_active.avg.pct_of_peak_sustained_active,sm__warps_active.avg.pct_of_peak_sustained_active,dram__throughput.avg.pct_of_peak_sustained_elapsed,smsp__warp_issue_stalled_long_scoreboard_per_warp_active.pct
+stock,"void k_moe_gu<1, 5>",64.0,18848.0,10797056.0,501056.0,353556.0,22.46,52.37,74.94,81.9
+stock,"void k_moe_dn<1, 0, 0, 5>",71.0,11008.0,5342592.0,259584.0,198013.0,21.32,25.51,58.31,59.38
+narrow,"void k_moe_gu<1, 5>",64.0,18560.0,10804224.0,501056.0,353655.0,22.68,52.44,76.0,82.12
+narrow,void narrow::k_moe_dn_kf_sm86<1>,75.0,9760.0,5342848.0,251392.0,197720.0,19.93,25.55,65.72,57.98
+smallgu,"void smallgu::k_moe_gu<1, 5, 1>",79.0,15328.0,8640256.0,416256.0,286678.0,25.82,46.36,68.58,81.35
+smallgu,smallgu::k_moe_gu_sh8_sm86,47.0,6112.0,2142848.0,87616.0,77398.0,12.17,15.84,38.84,63.63
+smallgu,"void k_moe_dn<1, 0, 0, 5>",71.0,11008.0,5369088.0,259584.0,198006.0,21.21,25.51,58.93,61.64
