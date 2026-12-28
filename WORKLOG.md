@@ -2,15 +2,18 @@
 
 ## Resume here
 
-- **Phase** — P1, extending single-GPU fast decode paths to MTP rows on `main`.
-- **Goal** — keep the specialized kernels active for dependent draft rows (`m > nseg`) and for 9–16 rows, with bit-identical outputs and a K=1 comparison at 1, 4 and 8 sessions.
-- **Last verified** — CPU only: `mtp271` builds with the GDN and expert kernels, 18/18 offline tests pass, earlier kernels keep the same instructions. The new kernels have never run on a GPU, so bit-exactness and speed are unproven.
-- **Current action** — waiting for GPU access (owner, 2026-12-28: no cards for now). Nothing is queued.
-- **Next action** — when the owner frees a card: queue `build/gdn_rows/gdn_rows_bench` and `build/moe_rows/moe_rows_bench` from the build directory, require `different_words=0` in both, then replay K=1/K=2 token checks, then the 1/4/8-session K=1 comparison. Steps are in [P1-DISPATCH](docs/P1-DISPATCH.md#checks-to-run-when-a-card-is-free).
-- **Scope** — low-level GPU kernels only (owner, 2026-12-28). Engine settings, drafting policy and scheduling are out of scope. Dense, router and HC at 9–16 rows still run stock.
-- **Recovery** — no project job is running. Build directory on Home Lab: `~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows` (disposable, see its `NOTE.md`). Live broker profile and images are unchanged.
+- **Phase** — P1 assessment on main, c0f342b. Verify new low-level kernels without changing the broker.
+- **Current action** — Assessment complete. GPU 0 job 411e15a5ae5d succeeded, 15 GDN and 48 MoE cases bitwise equal, 18/18 offline tests passed. No jobs or holds remain.
+- **Next action** — Replay native versus candidate step_batch K=1/2 at 1/4/8 sessions, then compare previous fast versus candidate K=1 ABBA. Do not infer dispatch above 8 from the old telemetry flag.
+- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows, logs in build/*-check.log. Broker unchanged. No pending changes after this checkpoint.
 
 ## Journal
+
+### 2026-12-28 12:46 UTC — GPU 0 isolated checks passed (411e15a5ae5d)
+
+Home Lab RTX 3090, c0f342b sources matched, candidate library bfc6972730e1… identified but not exercised. [GDN](results/microbench/gdn-rows-gpu0.txt) matched both references across 24 steps per shape. [MoE](results/microbench/moe-rows-gpu0.csv) had nonzero outputs and no mismatches. At one_warp=0 median reductions in summed gate and down durations across 9–16 rows were 4.7%, 11.4%, 14.5% for 10/48/256 experts. Gate alone regressed at 10. No end-to-end inference claims. The optional telemetry271.patch reports zero eligibility above 8 even where mtp271 selects wide kernels. No service changes.
+
+### 2026-12-28 12:45 UTC — Verified remote sources and idle cards. Queue GDN and MoE checks with separate logs.
 
 ### 2026-12-28 03:20 UTC — Expert kernels for 9–16 rows, compiled only
 

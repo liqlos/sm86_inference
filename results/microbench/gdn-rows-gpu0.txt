@@ -1,0 +1,15 @@
+GDNROWS,m=2,segments=1,different_words=0,stock_us=17.41,stock_qk_us=18.43,fast_us=15.36
+GDNROWS,m=3,segments=1,different_words=0,stock_us=19.46,stock_qk_us=19.46,fast_us=17.41
+GDNROWS,m=3,segments=2,different_words=0,stock_us=21.50,stock_qk_us=21.50,fast_us=19.46
+GDNROWS,m=4,segments=2,different_words=0,stock_us=23.55,stock_qk_us=23.55,fast_us=21.50
+GDNROWS,m=6,segments=3,different_words=0,stock_us=28.67,stock_qk_us=28.67,fast_us=24.58
+GDNROWS,m=6,segments=2,different_words=0,stock_us=28.67,stock_qk_us=27.65,fast_us=24.58
+GDNROWS,m=8,segments=4,different_words=0,stock_us=32.77,stock_qk_us=31.74,fast_us=28.67
+GDNROWS,m=8,segments=4,different_words=0,stock_us=34.82,stock_qk_us=32.77,fast_us=30.72
+GDNROWS,m=8,segments=2,different_words=0,stock_us=32.77,stock_qk_us=28.67,fast_us=27.65
+GDNROWS,m=10,segments=5,different_words=0,stock_us=36.86,stock_qk_us=35.84,fast_us=33.79
+GDNROWS,m=12,segments=4,different_words=0,stock_us=41.98,stock_qk_us=36.86,fast_us=33.79
+GDNROWS,m=12,segments=8,different_words=0,stock_us=45.06,stock_qk_us=44.03,fast_us=39.94
+GDNROWS,m=16,segments=4,different_words=0,stock_us=50.18,stock_qk_us=45.06,fast_us=41.98
+GDNROWS,m=16,segments=8,different_words=0,stock_us=51.20,stock_qk_us=47.10,fast_us=43.01
+GDNROWS,m=16,segments=1,different_words=0,stock_us=51.20,stock_qk_us=41.98,fast_us=45.06
