@@ -1,10 +1,10 @@
 # Qwen4 kernel proposals for QEngine 2.7.1
 
-[Issue #226](https://github.com/bpx03/QEngine/issues/226) covers three independent, default-off changes to [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). These are local drafts. Each patch applies to the clean release. All six orders produce the same integrated tree `3865d526e9e2` at `f6a80f7`.
+[Issue #226](https://github.com/bpx03/QEngine/issues/226) covers three independent, default-off changes to [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). These are local drafts. Each patch applies to the clean release. All six orders produce the same integrated tree `1c1366ea121a` at `c36d663`.
 
 | Proposal | Patch | Commits in review order | Activation |
 |---|---|---|---|
-| A · Single-row decode | [decode.patch](decode.patch) | `fb6ab3a` projections and attention → `12fbdd7` routing and experts | `FLASH_Q35_SM86_DECODE=1` |
+| A · Single-row decode | [decode.patch](decode.patch) | `fb6ab3a` projections and attention → `8c01abb` routing and experts | `FLASH_Q35_SM86_DECODE=1` |
 | B · Long context | [context.patch](context.patch) | `99a9598` prefill kernels → `162a535` workspace and block selection | `FLASH_Q35_SM86_CONTEXT=1` |
 | C · Grouped MoE | [grouped.patch](grouped.patch) | `cefd11d` gate/up and down with independent controls | `FLASH_MOE_GU_16=1 FLASH_MOE_DN_COMPACT=1` |
 
@@ -24,7 +24,7 @@ The [original 96-turn run](../../../../docs/QENGINE-271.md#measurements-without-
 
 On RTX 3090, Nsight Compute measured 168 → 64 registers per HC down thread. At position 410,479, attention with 512 selected blocks took 31.49 → 10.85 µs including the merge in an isolated CUDA-event probe.
 
-**Hardware** · RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `12fbdd7`.
+**Hardware** · RTX 3090 24 GB, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `8c01abb`.
 
 **Docs** · `docs/advanced.md` and `src/models/qfn/AGENTS.md`.
 

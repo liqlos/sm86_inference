@@ -3,8 +3,8 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Recover the full single-session gain in two reviewable changes. Third topic is grouped MoE. Only issue #226 is public.
-- **Current action** — Home Lab GPU stdcap e419061d66c7, publicbits a434b79c029c, mtpr e7fbbd1f69d1, single 010b8d06ea10, ppfull 83a24bc09d8c, tpfull fa46e102f222, qwd3 ce80b5ca4578, sfull c7542420ebc1, cmpc 7ff08dee7c5c, w410x df0deab4b17e, v145 48d708524a0a, v259 28b076c19514, v410 c522509fcbb4, longpub f020d7be32e8, touch6 954ca30a6805, order6 d06b0ef649d8, vhc2 1b51f467a3d5. CPU 94847 62699 33492.
-- **Next action** — Inspect GPU job vhc2 and Home Lab build/upstream logs before any retry. Check the running series before interpreting timings.
+- **Current action** — Home Lab GPU stdcap e419061d66c7, cmpc 7ff08dee7c5c, order6 d06b0ef649d8, vpages 102b62ed08ef, sp6 d5290fc544e5, bp410 df2a587aa458. CPU 15584.
+- **Next action** — Finish vpages archive restore checks. Compare order6 and sp6 against the first clean integration and the existing B. Check decode-final build 15584.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
@@ -14,7 +14,7 @@
 | Deliverable | Code and draft | Review and missing evidence |
 |---|---|---|
 | [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Confirmed the exact posted text. No further public actions authorized. |
-| A · One-session decode | `perf/q35-sm86-decode` fb6ab3a + 12fbdd7. One guarded switch for HC, INT8 projections, GDN, QSA and experts | CPU 78 + 24 and CLI passed. 1,572 FP32 rows matched. Close a routing overlap gap before the complete 96-turn comparison |
+| A · One-session decode | `perf/q35-single-row` fb6ab3a + 8c01abb. One guarded switch for HC, INT8 projections, GDN, QSA and experts | New routing order and static HC specialization checked in c36d663. Rebuild this exact head and rerun CPU, CLI, logits and 96 turns |
 | B · Context and prefill | `perf/q35-sm86-context` 99a9598 + 162a535. Includes exact long-context selection for both phases | CPU 78 + 24 and CLI passed. 1,572 FP32 rows, 29 boundary inputs in both graph modes, 230 selector cases and three sanitizers passed. Check archive cost and all 96 turns |
 | C · Grouped MoE at 9–16 rows | grouped-pr cefd11d, shared dispatch and independent switches | CPU 78 + 24, CLI, single-device dispatch complete. Verify timing under the default cap and PP exclusions. Review the title, text and routing caveat |
 
@@ -60,6 +60,22 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-28 21:23 UTC — Verified 6/6 patch orders with A 8c01abb against c36d663 tree 1c1366ea121a. Recorded static HC probes, Nsight traces and the two-window pilot in docs/QENGINE-271.md. touch6 passed 18,864 IDs. On GPU 1 the lab-only page-preparation toggle changed second-request TTFT from a median of 933 to 357 ms. Check the portable B path separately.
+
+### 2026-12-28 21:21 UTC — Measure 410k admission and restore cost, 6 GB archive with separate system prefix budget disabled for simultaneous replicas, same B with and without first-touch. Check cached lengths against every golden turn. 6 turns per load at 410k, bp410{l,r}-*.log. Job df2a587aa458.
+
+### 2026-12-28 21:21 UTC — Started decode-final at 8c01abbb98 on Home Lab, session 15584. No changes to the active libraries.
+
+### 2026-12-28 21:21 UTC — Nsight Systems trs shows 392 us/step for static HC, 98 us of router and no exposed shared projection. Both HC states passed memcheck, racecheck and synccheck. Created A 8c01abb from fb6ab3a. Cancelled only unstarted runs tied to the superseded builds. Retain cmpc and stdcap for C. w410x hit host memory pressure at 7.7 GB available vs an 8 GB margin and evicted the live prefix. Keep the full 6 GB archive, disable unused system prefix reservation in concurrent history trials and run reference single-card controls with the original settings.
+
+### 2026-12-28 21:19 UTC — Compare c36d663 against pure launch order and Linux host paging against unchanged B in separate jobs. 6 turns per load at 145k, sp6{l,r}-*.log. Job d5290fc544e5.
+
+### 2026-12-28 21:19 UTC — Verify 6 turns of all FP32 rows with FLASH_ARCHIVE_PINNED=0, FLASH_SLOT_LOG=1, FLASH_ARCHIVE_CHECK=1, including pageable save/restore. Home Lab build/upstream/vpages{l,r}-*.log. 6 turns per load at 145k, vpages{l,r}-*.log. Job 102b62ed08ef.
+
+### 2026-12-28 21:19 UTC — The w410x pilot stopped in the integrated arm on GPU 0 at turn 2 with a different cache hit. Do not accept this pair. HC static validation and its trace exited successfully. Verified both binaries of 68ab242 against the expected sources and build ID.
+
+### 2026-12-28 21:15 UTC — GPU 1 static-abc.sqlite will show whether c36d663 restores the HC down critical path. Compile 62699 succeeded, SHA-256 1a23b2256773. GPU 0 runs the matching Nsight Compute controls. Job 120401642380.
 
 ### 2026-12-28 21:13 UTC — Check compile-time HC down, kernel counters and two 48-layer cases on Home Lab GPU 0 at build/upstream/hcstatic-*.log and rev5-*.csv. Probe compile session 66061 passed. Job 1b51f467a3d5.
 

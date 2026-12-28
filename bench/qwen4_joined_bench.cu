@@ -95,7 +95,8 @@ static void run(const ProbeLayer& l, int arm, float* p, __half* hh, cudaStream_t
             w.uq, w.us, nullptr, nullptr, in->r, w.norm, nullptr, out->x, out->xh, 1,
             in->y, hh, out->ri);
     } else {
-        k_hc_joined_down<<<HC * (HCD_ROWS / 16 + 1), 512, 0, s>>>(
+        const auto down = pending ? k_hc_joined_down<true> : k_hc_joined_down<false>;
+        down<<<HC * (HCD_ROWS / 16 + 1), 512, 0, s>>>(
             w.fd.q, w.fd.s, in->r, out->r, y, in->inj, out->ri, p);
         k_hcu_joined<<<H / 4, 128, 0, s>>>(w.uq, w.us, w.norm, out->r, p, out->ri,
                                            out->x, out->xh, in->y, in->inj, packed);

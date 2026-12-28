@@ -579,14 +579,15 @@ index 0000000..2410acb
 +    if (threadIdx.x == 0 && h == 0 && blockIdx.y == 0) *xc.seq = *xc.seq + 1;
 +}
 diff --git a/src/models/qfn/kernels/hc.cuh b/src/models/qfn/kernels/hc.cuh
-index f960c0b..e07316e 100644
+index f960c0b..b85c451 100644
 --- a/src/models/qfn/kernels/hc.cuh
 +++ b/src/models/qfn/kernels/hc.cuh
-@@ -414,2 +414,166 @@ __global__ void __launch_bounds__(128, NT == 1 ? 1 : 0) k_hcd_s(const uint4* __r
+@@ -414,2 +414,169 @@ __global__ void __launch_bounds__(128, NT == 1 ? 1 : 0) k_hcd_s(const uint4* __r
  }
 +#ifdef QE_Q35
 +// The first 68 blocks produce compact HC down sums. The last four update the
 +// alternate residual buffer and compute norms using k_hc_mid_dec's reduction.
++template<bool Pending>
 +__global__ void __launch_bounds__(512, 2) k_hc_joined_down(const uint4* __restrict__ q, const bf16* __restrict__ s,
 +        const float* __restrict__ R, float* __restrict__ dst, const float* __restrict__ y,
 +        const float* __restrict__ inj, float* __restrict__ rinv, float* __restrict__ sums) { QE_IDLE_PROBE_SITE;
@@ -594,12 +595,12 @@ index f960c0b..e07316e 100644
 +    const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
 +    if (blockIdx.x >= HC * (HCD_ROWS / 16)) {
 +        const int br = blockIdx.x - HC * (HCD_ROWS / 16);
-+        const float f = inj[br];
++        const float f = Pending ? inj[br] : 0.f;
 +        float ss = 0.f;
 +#pragma unroll
 +        for (int j = 0; j < H / 512; ++j) {
 +            const int d = tid + j * 512, off = br * H + d;
-+            const float v = R[off] + f * y[d];
++            const float v = Pending ? R[off] + f * y[d] : R[off];
 +            dst[off] = v;
 +            ss += v * v;
 +        }
@@ -636,10 +637,12 @@ index f960c0b..e07316e 100644
 +            if (!g) {
 +                x0 = *reinterpret_cast<const float2*>(R + k + 2 * t4);
 +                x1 = *reinterpret_cast<const float2*>(R + k + 8 + 2 * t4);
-+                const float2 y0 = *reinterpret_cast<const float2*>(y + (k - br * H + 2 * t4));
-+                const float2 y1 = *reinterpret_cast<const float2*>(y + (k - br * H + 8 + 2 * t4));
-+                x0.x += inj[br] * y0.x; x0.y += inj[br] * y0.y;
-+                x1.x += inj[br] * y1.x; x1.y += inj[br] * y1.y;
++                if constexpr (Pending) {
++                    const float2 y0 = *reinterpret_cast<const float2*>(y + (k - br * H + 2 * t4));
++                    const float2 y1 = *reinterpret_cast<const float2*>(y + (k - br * H + 8 + 2 * t4));
++                    x0.x += inj[br] * y0.x; x0.y += inj[br] * y0.y;
++                    x1.x += inj[br] * y1.x; x1.y += inj[br] * y1.y;
++                }
 +            }
 +            mma16(c, aa, f2h2(x0.x, x0.y), f2h2(x1.x, x1.y));
 +        }
@@ -1055,28 +1058,29 @@ index 432f0ac..1b52d42 100644
 +
  #ifdef QE_Q35
 diff --git a/src/models/qfn/kernels/router.cuh b/src/models/qfn/kernels/router.cuh
-index 948e8cf..710858b 100644
+index 948e8cf..2de591d 100644
 --- a/src/models/qfn/kernels/router.cuh
 +++ b/src/models/qfn/kernels/router.cuh
 @@ -623,2 +623,3 @@ constexpr int RF_TILES = RROWS / 16, RF_SPLIT = H / 128 / 4;  // QFN 33 / 5, Qwe
  static_assert(RROWS % 16 == 0 && (H / 128) % 4 == 0 && NE <= 512, "k_route_f: tiles / K splits / one thread per expert");
 +template<bool Merged = false, bool Packed = false>
  __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, const bf16* __restrict__ s,
-@@ -630,3 +631,6 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
+@@ -630,3 +631,7 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
                                                   MoeJob* __restrict__ jobs, float* __restrict__ jw,
 -                                                 int* __restrict__ njobs, unsigned* __restrict__ coldcnt) { QE_IDLE_PROBE_SITE;
 +                                                 int* __restrict__ njobs, unsigned* __restrict__ coldcnt,
 +                                                 const uint4* __restrict__ packed) { QE_IDLE_PROBE_SITE;
 +    static_assert(!Merged || (H == 2048 && NE == 256 && TOPK == 8 && NGRP == 4));
 +    static_assert(!Packed || Merged);
++    if constexpr (Merged) m = 1;
      constexpr int K = H, groupsK = K >> 7;
-@@ -638,3 +642,4 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
+@@ -638,3 +643,4 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
      {
 -        const int tile = blockIdx.x * 4 + (warp >> 2), gi = blockIdx.y * 4 + (warp & 3);
 +        const int tile = Merged ? blockIdx.x : blockIdx.x * 4 + (warp >> 2);
 +        const int gi = Merged ? warp : blockIdx.y * 4 + (warp & 3);
          if (tile < RF_TILES) {
-@@ -647,2 +652,7 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
+@@ -647,2 +653,7 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
              for (int i = 0; i < 4; i++) w[i] = __ldg(qp + (size_t)(gi * 4 + i) * 32);
 +            uint4 pb[4];
 +            if constexpr (Packed) {
@@ -1084,7 +1088,7 @@ index 948e8cf..710858b 100644
 +                for (int i = 0; i < 4; i++) pb[i] = __ldg(packed + (gi * 4 + i) * 32 + t);
 +            }
              float c[4] = {0.f, 0.f, 0.f, 0.f};
-@@ -658,6 +668,11 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
+@@ -658,6 +669,11 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
                      // no longer sit behind a branch per k-step (same values)
 -                    const float2 f0 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(xr + k0));
 -                    const float2 f1 = __bfloat1622float2(*reinterpret_cast<const __nv_bfloat162*>(xr + k0 + 8));
@@ -1100,7 +1104,7 @@ index 948e8cf..710858b 100644
 +                        mma16(c, a, b0, b1);
 +                    }
                  }
-@@ -680,4 +695,9 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
+@@ -680,4 +696,9 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
              }
 -            *reinterpret_cast<float4*>(part + (((size_t)blockIdx.y * RF_TILES + tile) * 32 + lane) * 4) =
 -                make_float4(acc[0], acc[1], acc[2], acc[3]);
@@ -1112,8 +1116,9 @@ index 948e8cf..710858b 100644
 +                    make_float4(acc[0], acc[1], acc[2], acc[3]);
 +            }
          }
-@@ -685,2 +705,17 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
+@@ -685,3 +706,21 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
      __syncthreads();
+-    if (e == 0) {
 +    if constexpr (Merged) {
 +        if (warp == 0) {
 +            float4 v = make_float4(cs[0][lane][0], cs[0][lane][1], cs[0][lane][2], cs[0][lane][3]);
@@ -1125,12 +1130,16 @@ index 948e8cf..710858b 100644
 +            const int row = blockIdx.x * 16 + g, n0 = 2 * t, n1 = n0 + 1;
 +            if (n0 < m) { lg[(size_t)n0 * RROWS + row] = v.x; lg[(size_t)n0 * RROWS + row + 8] = v.z; }
 +            if (n1 < m) { lg[(size_t)n1 * RROWS + row] = v.y; lg[(size_t)n1 * RROWS + row + 8] = v.w; }
-+            __threadfence();
 +        }
 +        __syncthreads();
-+    }
-     if (e == 0) {
-@@ -709,26 +744,32 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
++        if (e == 0) {
++            // Each tile publishes its logits. Only the last tile consumes the other tiles' writes.
++            const unsigned n = __nv_atomic_fetch_add(cnt, 1u, __NV_ATOMIC_ACQ_REL, __NV_THREAD_SCOPE_DEVICE);
++            s_last = n == gridDim.x - 1;
++        }
++    } else if (e == 0) {
+         __threadfence();
+@@ -709,26 +748,32 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
      if (e >= 32 && e < 32 + NGRP) shg[e - 32] = gmap[NE * NGRP + e - 32];
 -    constexpr int RF_IT = (RF_TILES * 32 + 511) / 512;
 -    float4 pv[RF_IT][RF_SPLIT];  // all partial loads in flight at once
@@ -1186,7 +1195,7 @@ index 948e8cf..710858b 100644
 -        if (n0 < m) { lgs[n0][r0] = a.x; lgs[n0][r0 + 8] = a.z; lg[(size_t)n0 * RROWS + r0] = a.x; lg[(size_t)n0 * RROWS + r0 + 8] = a.z; }
 -        if (n1 < m) { lgs[n1][r0] = a.y; lgs[n1][r0 + 8] = a.w; lg[(size_t)n1 * RROWS + r0] = a.y; lg[(size_t)n1 * RROWS + r0 + 8] = a.w; }
      }
-@@ -740,19 +781,58 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
+@@ -740,19 +785,63 @@ __global__ void __launch_bounds__(512) k_route_f(const uint4* __restrict__ q, co
          for (int i = 0; i < NWE; i++) key[i] = fkey(lgs[tr][lane + 32 * i]);
 -        unsigned lm = key[0];
 -        int li = 0;
@@ -1202,25 +1211,26 @@ index 948e8cf..710858b 100644
 -            if (lane == (int)(I & 31)) {
 +        bool exact = false;
 +        if constexpr (Packed) {
-+            // The fast election removes all equal maxima together. Retry with the
-+            // index-ordered election if any selected value has a tie.
-+            unsigned ids0 = 0, ids1 = 0, selected = 0, peak = 0;
-+            exact = true;
++            // Removing ties together picks eight distinct keys. A tie in that set
++            // puts more than eight experts at or above the final threshold.
++            unsigned ids0 = 0, ids1 = 0, selected = 0, peak = 0, threshold = 0;
++            unsigned orig[NWE];
++#pragma unroll
++            for (int i = 0; i < NWE; ++i) orig[i] = key[i];
 +#pragma unroll
 +            for (int k = 0; k < TOPK; ++k) {
 +                unsigned u = key[0];
 +#pragma unroll
 +                for (int i = 1; i < NWE; ++i) u = max(u, key[i]);
 +                const unsigned mx = __reduce_max_sync(0xffffffffu, u);
-+                unsigned ix = 0, hits = 0;
++                unsigned ix = 0;
 +#pragma unroll
 +                for (int i = 0; i < NWE; ++i) {
 +                    const bool hit = key[i] == mx;
-+                    hits += hit;
 +                    if (hit) ix = lane + 32 * i;
 +                    if (hit) key[i] = 0u;
 +                }
-+                exact &= mx != 0 && __reduce_add_sync(0xffffffffu, hits) == 1;
++                threshold = mx;
 +                if (!k) peak = mx;
 +                if (lane == k) selected = mx;
 +                if (k < 4) ids0 |= ix << (8 * k);
@@ -1228,13 +1238,17 @@ index 948e8cf..710858b 100644
 +            }
 +            const unsigned lo = __reduce_or_sync(0xffffffffu, ids0);
 +            const unsigned hi = __reduce_or_sync(0xffffffffu, ids1);
++            unsigned count = 0;
++#pragma unroll
++            for (int i = 0; i < NWE; ++i) count += orig[i] >= threshold;
++            exact = threshold && __reduce_add_sync(0xffffffffu, count) == TOPK;
 +            if (exact) {
 +                myi = ((lane < 4 ? lo : hi) >> (8 * (lane & 3))) & 255;
 +                myv = kfloat(selected);
 +                top = kfloat(peak);
 +            } else {
 +#pragma unroll
-+                for (int i = 0; i < NWE; ++i) key[i] = fkey(lgs[tr][lane + 32 * i]);
++                for (int i = 0; i < NWE; ++i) key[i] = orig[i];
 +            }
 +        }
 +        if (!exact) {
@@ -1299,7 +1313,7 @@ index 3599e74..ba7c305 100644
 +#endif
      CUDA_CHECK(cudaFuncSetAttribute(k_qsa_dec<false>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)QD_SMEM));
 diff --git a/src/models/qfn/step_layer.cuh b/src/models/qfn/step_layer.cuh
-index ae39b0b..d6751e4 100644
+index ae39b0b..6f7c9ad 100644
 --- a/src/models/qfn/step_layer.cuh
 +++ b/src/models/qfn/step_layer.cuh
 @@ -106,3 +106,4 @@ static void hcu_rows(const HcW& w, const __half* hh, const float* rinv, const fl
@@ -1308,11 +1322,12 @@ index ae39b0b..d6751e4 100644
 +void Worker::hc_read(const HcW& w, int m, bool inject, bool joined, __half* packed, bool* produced) {
 +    if (produced) *produced = false;
      const bool hcs = w.uq && m <= DECM;  // split decode HC down: the pending residual update is fused in
-@@ -148,2 +149,15 @@ void Worker::hc_read(const HcW& w, int m, bool inject) {
+@@ -148,2 +149,16 @@ void Worker::hc_read(const HcW& w, int m, bool inject) {
              static const int hcx = env_int("FLASH_HCDX", 9);  // staged-x HC down from m rows (0: off)
 +#ifdef QE_Q35
-+            if (joined && m == 1 && inject && yp && !sfa.w && R2_ && w.fd.q && w.fd.s && w.us && w.norm) {
-+                k_hc_joined_down<<<HC * (HCD_ROWS / 16 + 1), 512, 0, st_>>>(w.fd.q, w.fd.s, R_, R2_, yp, inj_, rinv_pf_, hcp_);
++            if (joined && m == 1 && inject && (yp || packed) && !sfa.w && R2_ && w.fd.q && w.fd.s && w.us && w.norm) {
++                const auto down = yp ? k_hc_joined_down<true> : k_hc_joined_down<false>;
++                down<<<HC * (HCD_ROWS / 16 + 1), 512, 0, st_>>>(w.fd.q, w.fd.s, R_, R2_, yp, inj_, rinv_pf_, hcp_);
 +                std::swap(R_, R2_);
 +                k_hcu_joined<<<H / 4, 128, 0, st_>>>(w.uq, w.us, w.norm, R_, hcp_, rinv_pf_, x_, xh_, y_, inj_, packed);
 +                if (produced) *produced = packed != nullptr;
@@ -1324,7 +1339,7 @@ index ae39b0b..d6751e4 100644
 +#endif
 +
              if (hcx > 0 && m >= hcx)
-@@ -548,2 +562,11 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
+@@ -548,2 +563,11 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
      cudaStream_t ist = ip ? pfs_ : st_;
 +    auto idx_project = [&](cudaStream_t stream) {
 +#ifdef QE_Q35
@@ -1336,43 +1351,43 @@ index ae39b0b..d6751e4 100644
 +        gemv_w16_rows(L.idx, x_, H, proj2_, (IDX_NH + 1) * IDX_HD, m, stream);
 +    };
      if (ip) {
-@@ -551,3 +574,3 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
+@@ -551,3 +575,3 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
          CUDA_CHECK(cudaStreamWaitEvent(pfs_, pfe0_, 0));
 -        gemv_w16_rows(L.idx, x_, H, proj2_, (IDX_NH + 1) * IDX_HD, m, ist);
 +        idx_project(ist);
          k_idx_prep<<<1, IDX_HD, 0, ist>>>(proj2_, (IDX_NH + 1) * IDX_HD, L.iq_norm, L.ik_norm, curpos_, gates_, L.ik_tail, L.ikb, p_, m, mm_, rbcur_);
-@@ -559,3 +582,3 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
+@@ -559,3 +583,3 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
      if (!pf_) nfs(proj_, (size_t)m * ld, 0, 21);  // [i73-sm120] FLASH_NF_SITES
 -    if (!ip) gemv_w16_rows(L.idx, x_, H, proj2_, (IDX_NH + 1) * IDX_HD, m, st_);
 +    if (!ip) idx_project(st_);
      const int nqp = qsa_a_ ? NQ : ql, qh0 = qsa_a_ ? 0 : p_.q0;
-@@ -606,2 +629,6 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
+@@ -606,2 +630,6 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
          float* qb = qbuf_ + (size_t)t0 * (NQ + 4) * HD;
 +        bool cohort = false;
 +#ifdef QE_Q35
 +        AttnDst cohort_dst{};
 +#endif
          static const bool tc_on = env_int("FLASH_ATTN_TC", 2) == 2;
-@@ -920,2 +947,4 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
+@@ -920,2 +948,4 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
                  static const bool rowt_tp = env_int("FLASH_QSA_ROWT_TP", 1) != 0;
 +                cohort = qsa_cohort_ok(li, m, kv1) && !qll_cur_ && !dh &&
 +                         !(qsa_split_ && qsa_defers(m, sel_on_)) && qd_mint(mr, S) == 0;
                  if (rowt_on && kv1 && pf_ && mr > DECM && S == 1 && !kv4_ && !kvs_ && (p_.ngpu == 1 || rowt_tp)) {
-@@ -939,2 +968,6 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
+@@ -939,2 +969,6 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
                                                                       lbmax, rbcur_, kvmap(L), q16);
 +                } else if (cohort) {
 +                    cohort_dst = d;
 +                    sm86_qd_tiles<5><<<dim3(NKV, 4, 8), 160, 0, st_>>>(qb, L.kc, L.vc, L.ks, L.vs, pp, d, xq,
 +                                                                      sel_on_ ? isel_ : nullptr, insel_, nullptr, rbcur_);
                  } else
-@@ -965,4 +998,4 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
+@@ -965,4 +999,4 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
  #endif
 -                if (S > 1 && mcomb && p_.ngpu == 1 && !pf_ && mr <= DECM) { for (int z = 0; z < 8; z++) mld_[z] = d.o[z]; mls_ = S; }
 -                else if (S > 1) k_attn_merge<<<dim3(NQ, mr), HD, 0, st_>>>(d, S, ps);
 +                if (!cohort && S > 1 && mcomb && p_.ngpu == 1 && !pf_ && mr <= DECM) { for (int z = 0; z < 8; z++) mld_[z] = d.o[z]; mls_ = S; }
 +                else if (!cohort && S > 1) k_attn_merge<<<dim3(NQ, mr), HD, 0, st_>>>(d, S, ps);
                  static const bool qcmp = env_int("FLASH_QPF_CMP", 0);
-@@ -1050,2 +1083,8 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
+@@ -1050,2 +1084,8 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
                  return;
 +#ifdef QE_Q35
 +            } else if (cohort) {
@@ -1381,12 +1396,12 @@ index ae39b0b..d6751e4 100644
 +                psendf_ = false;
 +#endif
              } else if (x16o) {
-@@ -1483,3 +1522,3 @@ void Worker::epf_end(Layer& L) {
+@@ -1483,3 +1523,3 @@ void Worker::epf_end(Layer& L) {
 
 -void Worker::moe(Layer& L, int m) {
 +void Worker::moe(Layer& L, int m, const uint4* packed) {
      static const int pfx = env_int("FLASH_PFX", 0);
-@@ -1674,2 +1713,18 @@ void Worker::moe(Layer& L, int m) {
+@@ -1674,2 +1714,12 @@ void Worker::moe(Layer& L, int m) {
      const bool grouped = gmin > 0 && m >= gmin && m > 1 && !(L.router8.q && m <= 8 && (rv == 0 || rv == 5)) && rv != 2;
 +#ifdef QE_Q35
 +    const bool overlap = sm86_row(m) && in_batch_ && bnseg_ == 1 && &L != &mtp_ && !dt_ &&
@@ -1394,18 +1409,12 @@ index ae39b0b..d6751e4 100644
 +                         L.sh8[0] && L.sh8[1] && L.sh8[2] && L.sh8[3];
 +    float* shared_tmp = nullptr;
 +    if (overlap) {
-+        // One row has at most (TOPK + 1) * NGRP jobs. Use the next unused activation slot until the join.
-+        shared_tmp = reinterpret_cast<float*>(acth_ + (size_t)kKfSharedTmpJob * MAXM * GRP);
-+        KfShared4 sh{{L.sh8[0], L.sh8[1], L.sh8[2], L.sh8[3]}};
 +        CUDA_CHECK(cudaEventRecord(pfe0_, st_));
 +        CUDA_CHECK(cudaStreamWaitEvent(pfs_, pfe0_, 0));
-+        k_moe_gu_shared_pre<<<dim3(2 * GRP / 16, NGRP), 256, 0, pfs_>>>(sh, xh_, shared_tmp);
-+        KCHK("k_moe_gu_shared_pre");
-+        CUDA_CHECK(cudaEventRecord(pfe1_, pfs_));
 +    }
 +#endif
      bool sel_ok = false;  // [disk-tier-r01fix] (review M4) this path wrote gsel_ (k_route2 does not)
-@@ -1677,5 +1732,13 @@ void Worker::moe(Layer& L, int m) {
+@@ -1677,6 +1727,24 @@ void Worker::moe(Layer& L, int m) {
          sel_ok = true;
 -        k_route_f<<<dim3((RF_TILES + 3) / 4, RF_SPLIT), 512, 0, st_>>>(L.router8.q, L.router8.s, x_, m, rfpart_, rfcnt_, rlog_, gsel_, gw_,
 -                                                     gsh_, L.stats, L.gmap, L.groups, ctab(L), L.ndev, jobs_, jw_, njobs_,
@@ -1422,7 +1431,18 @@ index ae39b0b..d6751e4 100644
 +            k_route_f<><<<dim3((RF_TILES + 3) / 4, RF_SPLIT), 512, 0, st_>>>(L.router8.q, L.router8.s, x_, m, rfpart_, rfcnt_, rlog_, gsel_, gw_,
 +                                                                          gsh_, L.stats, L.gmap, L.groups, ctab(L), L.ndev, jobs_, jw_, njobs_, coldcnt_, nullptr);
          KCHK("k_route_f");
-@@ -1739,7 +1802,17 @@ void Worker::moe(Layer& L, int m) {
++#ifdef QE_Q35
++        if (overlap) {
++            // One row has at most (TOPK + 1) * NGRP jobs. Use the next unused activation slot until the join.
++            shared_tmp = reinterpret_cast<float*>(acth_ + (size_t)kKfSharedTmpJob * MAXM * GRP);
++            KfShared4 sh{{L.sh8[0], L.sh8[1], L.sh8[2], L.sh8[3]}};
++            k_moe_gu_shared_pre<<<dim3(2 * GRP / 16, NGRP), 256, 0, pfs_>>>(sh, xh_, shared_tmp);
++            KCHK("k_moe_gu_shared_pre");
++            CUDA_CHECK(cudaEventRecord(pfe1_, pfs_));
++        }
++#endif
+     } else {
+@@ -1739,7 +1807,17 @@ void Worker::moe(Layer& L, int m) {
          const int nt = (m + 7) / 8;
 -        if (nt == 1) k_moe_gu<1, WF><<<dim3(2 * GRP / 16, maxj), 128, 0, st_>>>(jobs_, njobs_, jw_, xh_, acth_, m);
 -        else if (nt == 2) k_moe_gu<2, WF><<<dim3(2 * GRP / 16, maxj), 128, 0, st_>>>(jobs_, njobs_, jw_, xh_, acth_, m);
@@ -1445,7 +1465,7 @@ index ae39b0b..d6751e4 100644
 +            KCHK("k_moe_gu");
 +        }
          if (dn_fx_) {
-@@ -1750,2 +1823,9 @@ void Worker::moe(Layer& L, int m) {
+@@ -1750,2 +1828,9 @@ void Worker::moe(Layer& L, int m) {
          } else {
 +            if constexpr (WF == 5) {
 +                if (sm86_row(m) && &L != &mtp_ && L.router8.q && (rv == 0 || rv == 5)) {
