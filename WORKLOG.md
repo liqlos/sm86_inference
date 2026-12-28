@@ -2,14 +2,42 @@
 
 ## Resume here
 
-- **Phase** — P0 tooling + P0.3 patch + P1 dispatch contract ready on `main`. All offline work completed locally while GPUs are busy.
-- **Goal** — [P0 workload and correctness baseline](ROADMAP.md#p0-reproducible-workload-and-correctness-baseline) and offline [P1 dispatch contract](docs/P1-DISPATCH.md). No CUDA kernel changes.
-- **Last verified** — 15/15 offline unit tests passing (`tests/test_p0_harness.py` + `tests/test_p1_dispatch.py`), `p1_dispatch.py simulate` verified for `K=0,1,2` across `1 → 2 → 4 → 8 → 1`.
-- **Current action** — committing P1 dispatch checkpoint and inspecting external reference repo `Dyluhn/gpu-lab` requested by the user.
-- **Next action** — summarize relevant ideas/differences from `Dyluhn/gpu-lab` for our P0/P1/P2 plan; run P0 audit and ABBA sweeps once GPUs are free.
-- **Recovery** — no project job left running by this session. Blocker for live runs: GPUs currently busy (user reported). Local work requires no GPU or SSH.
+- **Phase** — P1, extending single-GPU fast decode paths to MTP rows on `main`.
+- **Goal** — keep the specialized kernels active for dependent draft rows (`m > nseg`) and for 9–16 rows, with bit-identical outputs and a K=1 comparison at 1, 4 and 8 sessions.
+- **Last verified** — CPU only: `mtp271` builds, 16/16 offline tests pass, 1,798 of 1,800 earlier kernels are byte-identical. The new kernels have never run on a GPU, so bit-exactness and speed are unproven.
+- **Current action** — waiting for GPU access (owner, 2026-12-28: no cards for now). Nothing is queued.
+- **Next action** — when the owner frees a card: queue `build/gdn_rows/gdn_rows_bench` from the build directory, require `different_words=0`, then replay K=1/K=2 token checks, then the 1/4/8-session K=1 comparison. Steps are in [P1-DISPATCH](docs/P1-DISPATCH.md#checks-to-run-when-a-card-is-free).
+- **Recovery** — no project job is running. Build directory on Home Lab: `~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows` (disposable, see its `NOTE.md`). Live broker profile and images are unchanged.
 
 ## Journal
+
+### 2026-12-28 02:30 UTC — Dependent-row GDN and 9–16-row profile, compiled only
+
+Added [rec_rows.cuh](kernels/state/rec_rows.cuh) (`sm86_conv_rows`, `sm86_rec_rows`): one block per segment walks draft rows in order. [mtp271.patch](engine/patches/2.7.1/mtp271.patch) uses them whenever `m != nseg` with rec8, and at 9–16 rows switches to a reduced profile (GDN, attention, index selection and preparation, merge). Dense, router, expert and HC kernels stay stock there: they hold eight packed rows, and the engine uses grouped experts from nine. [qsa_pipe.cuh](kernels/attention/qsa_pipe.cuh) gained the engine's minimum of 16 tiles per split, which applies from 11 rows. A brute-force check of 1–39,999 tiles found no split mismatch.
+
+CPU build on Home Lab: 34/34 targets, library SHA-256 `88ba226425dc…`. Against the previous `mtp271` library, 1,798 of 1,800 kernels are byte-identical. The attention pipe was only renamed (same bytes). `dn_core2_seg_kernel<8>` in the shared `ops.cu` differs in register numbering with identical source, so ptxas is not fully deterministic. PTX floating-point sequences of the new kernels follow `k_dn_conv_b`, `k_dn_qk` and `k_dn_rec_bq<1>`. This supports but does not prove bit-exactness. `sm86_rec_rows` uses 48 registers against 56.
+
+Recorded evidence for the size of the prize: at six rows stock GDN takes about 825 µs per step ([NCU](results/ncu/ncu-reference-b6.csv)), and attention at eight rows was 74 → 36 µs per layer under the profiler. At 16 rows most of the step remains in stock dense, expert and HC kernels, so the full K=0 gain should not be expected from this change alone.
+
+Added [gdn_rows_bench.cu](bench/gdn_rows_bench.cu) with [bench_gdn_rows.sh](bench/bench_gdn_rows.sh) (builds, not run). Fixed [p0_report.py](replay/p0_report.py): one repeat now gives `needs_repeats`, different outputs give `outputs_differ`, and worst TTFT and p95 ITL are compared.
+
+### 2026-12-28 02:18 UTC — Where decode headroom remains
+
+Read saved traces and patches only, no GPU run. Correction to the 02:12 estimate: the engine reads an INT4 head ([RESULTS](docs/archive/RESULTS.md), “two-stage INT4 head read”), not the 8 bits assumed there. The model now gives 2.98 GB per step at 430k, consistent with the measured 3.06 GB, and a memory limit of 3.43 ms. Fast 2.7.1 is at about 65% of it on the 410k window and 67% on 145k. Compute limits remain uncalibrated.
+
+Share of the memory limit by group in [sys635](results/nsys/sys635.csv) (v63, GPU 0, profiled): head 97%, INT8 projections with router 76%, experts 65%, HC 51%. The profiled gaps between kernels (about 19% of the span) mostly disappear against unprofiled step time, so launch overhead is not yet a proven target. Expert kernels take about 354 µs per step longer in the 410k trace than in the 145k one ([sys447](results/nsys/sys447.csv), [sys445](results/nsys/sys445.csv)), possibly from groups outside VRAM.
+
+[mtp271.patch](engine/patches/2.7.1/mtp271.patch) disables the recurrent GDN specializations whenever drafts add rows (`m != nsg`) and all specialized decode paths above 8 rows. K=1 with more than four full sessions therefore runs stock decode kernels. Proposed order: (1) extend fast paths to dependent rows and 9–16 rows, (2) measure `experiment/dn-hc-prefetch`, then HC and experts, (3) expert misses at long context, (4) long-prompt attention. Start with a short K=1 baseline and traces at 1, 4 and 8 sessions instead of the full P0 matrix. Awaiting the owner's decision.
+
+### 2026-12-28 02:12 UTC — Project review and memory floor from `gpu-lab`
+
+Read-only review, no code changed and no GPU job run. Recomputed the 2.7.1 totals from raw JSONL (363.986 → 256.197 s confirmed) and passed 15/15 offline tests. `gpu_lab.sol` already parses Qwen4-35B-A3B. With our 868 GB/s read rate and assumed average bits (experts 4.25, dense/KV 8, router/state 16, compute limit disabled) it gives 3.24 GB and 3.73 ms per single-row step near 440k context. NCU measured 3.06 GB on v40 (2.4.0), or 3.53 ms at the same rate, so the assumed widths are slightly high and 3.73 ms is an estimate rather than a true bound. The 410k window decodes at 5.30 ms per token on fast and 8.21 ms on native, about 65–70% and 43–45% of the memory limit. Six synchronized rows at K=0 (10.4 ms against 6.78) and one session at K=2 (7.27 ms against 4.63, MTP head excluded) are both near 65%. Remaining single-session decode headroom is at most about 1.4–1.5×. Larger visible losses are first-turn prefill and staggered admission, which P0 should confirm.
+
+Found a defect in [p0_report.py](replay/p0_report.py): with one repeat the spread is 0, so `exceeds_variation` is true for any gain, even when outputs differ (reproduced with synthetic +0.5%). It also does not compare TTFT or inter-token latency between arms. The planner defaults to two repeats, so this needs `--repeats 1` or a missing run. Fix before the P0 runs. `trace_cost.py` already reports exclusive time, so idea (2) in the 02:09 entry is unnecessary. The default plan is 270 direct and 270 broker runs, so choose a smaller first matrix. At 02:11 UTC both cards held NemoChonk with no active requests and an empty queue.
+
+### 2026-12-28 02:09 UTC — Reviewed local clone of `Dyluhn/gpu-lab`
+
+Read `/Users/aleksei/Projects/gpu-lab` (`fdca710`, Apache-2.0): `README.md`, `docs/PERFORMANCE.md`, `docs/RADIANCE_RESULTS.md`, `gpu_lab/feedback/{judge,rank}.py`, `gpu_lab/perf/Performance.lean`, and `gpu_lab/hardware/nvrtc.py`. It is a solid, disciplined harness/gating toolkit (mainly tested on AMD R9700/ROCm + Radiance; NVIDIA CUDA backend is experimental, `nvrtc.py` is a 65-line single-file wrapper). Notably, `Performance.lean` formally checks **rational arithmetic of performance verdicts, drift, monotonicity, and roofline lower bounds** — not CUDA/HIP kernel math. Ideas worth adapting later (no migration): (1) strict ABBA `judge.py` verdict taxonomy (`failed`/`incomplete`/`regressed`/`inconclusive`/`within_margin`/`improved`) and envelope checks in `replay/p0_report.py`; (2) `rank.py` sweep-line `exclusive_ms` vs `mixed_ms` overlap accounting for trace ranking; (3) protected interactive-latency guards, `max_drift_pct`, and `Marks{origin,best,absolute}` monotonicity for P1/P4; (4) compact `--brief` JSON feedback loop at our SM 8.6 / QEngine level (with `qe_debug_logits` as the real numerical anchor, and Lean claim-checking as an optional P4 idea only).
 
 ### 2026-12-28 02:03 UTC — P1 dispatch contract and graph-key isolation tests
 

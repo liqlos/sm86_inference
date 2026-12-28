@@ -127,7 +127,7 @@ def default_verified_table() -> list[OpCandidate]:
             max_m=8,
             require_independent_rows=False,
             verified=True,
-            evidence="mtp271.patch:27 (m<=8, single GPU, S16=1)",
+            evidence="mtp271.patch trunk_b (full profile at m<=8, single GPU, S16=1)",
         ),
         OpCandidate(
             op="gdn_conv",
@@ -136,7 +136,7 @@ def default_verified_table() -> list[OpCandidate]:
             max_m=8,
             require_independent_rows=True,
             verified=True,
-            evidence="mtp271.patch:8 (requires m == nseg)",
+            evidence="mtp271.patch gdn_b (single-row kernels at m == nseg)",
         ),
         OpCandidate(
             op="gdn_rec",
@@ -146,7 +146,7 @@ def default_verified_table() -> list[OpCandidate]:
             require_independent_rows=True,
             require_abn=1,
             verified=True,
-            evidence="mtp271.patch:17 (requires m == nseg, S16=1, abn=1)",
+            evidence="mtp271.patch gdn_b (single-row kernels at m == nseg, S16=1, abn=1)",
         ),
         OpCandidate(
             op="qsa_attn",
@@ -197,6 +197,19 @@ def default_verified_table() -> list[OpCandidate]:
             evidence="qfn271.patch:382 (m<=8)",
         ),
     ]
+
+
+def pending_candidates() -> list[OpCandidate]:
+    """Paths compiled into mtp271.patch that have not run on a GPU yet."""
+    compiled = "compiled only, no GPU run"
+    return [
+        OpCandidate(op="gdn_conv", impl="sm86_conv_rows", min_m=2, max_m=16, evidence=compiled),
+        OpCandidate(
+            op="gdn_rec", impl="sm86_rec_rows", min_m=2, max_m=16, require_abn=1, evidence=compiled
+        ),
+        OpCandidate(op="qsa_attn", impl="sm86_k_qsa_pipe", min_m=9, max_m=16, evidence=compiled),
+    ]
+
 
 
 def is_eligible(cand: OpCandidate, shape: ShapeDescriptor) -> bool:

@@ -1,30 +1,80 @@
 --- src/models/qfn/step_rows.cuh
 +++ src/models/qfn/step_rows.cuh
-@@ -645,7 +645,8 @@
+@@ -584,8 +584,17 @@
+ #include "qsa_pipe.cuh"
+ #include "qsa_cohort.cuh"
+ #include "rec_conv.cuh"
++#include "rec_rows.cuh"
+ #include "qsa_index.cuh"
+ #include "gdn_next.cuh"
++static Arm sm86_wide(Arm a) {
++    a.dense_in = a.dense_out = a.hd = a.hu = a.mid = a.route = a.gu = a.dn = a.pf = a.sh = a.layout = a.scr = a.ab = a.ce = 0;
++    a.side &= 4;
++    a.ix &= 1;
++    if (a.rec != 8) a.rec = 0;
++    a.att = a.att >= 4 ? 4 : 0;
++    return a;
++}
+ void Worker::gdn_b(Layer& L, int li, int m, const int* srow, int nsg) {
+     const int vl = p_.v1 - p_.v0, kl = p_.k1 - p_.k0;
+     const int ch = 2 * kl * DK + vl * DV, ld = ch + vl * DV;
+@@ -645,11 +654,15 @@
          if (split == 8) z_tail();
      }
      float* cv = qbuf_;
 -    const int rec = measuring ? arm.rec : 0;
-+    // Draft verification has dependent rows within a slot. Keep the engine's segmented recurrence.
-+    const int rec = measuring && m == nsg ? arm.rec : 0;
-     if (rec >= 6) {
-         CHECK(ch == 8192 && ld == 12288 && vl == 32 && kl == 16 && m == nsg, "sm86 GDN convolution");
+-    if (rec >= 6) {
+-        CHECK(ch == 8192 && ld == 12288 && vl == 32 && kl == 16 && m == nsg, "sm86 GDN convolution");
++    const bool dependent = m != nsg;
++    const int rec = measuring && (!dependent || (arm.rec == 8 && !ce)) ? arm.rec : 0;
++    if (rec >= 6) {
++        CHECK(ch == 8192 && ld == 12288 && vl == 32 && kl == 16, "sm86 GDN convolution");
          if (!split && parallel && rec >= 7) CUDA_CHECK(cudaStreamWaitEvent(st_, pfe1_, 0));
-@@ -666,7 +667,7 @@
+-        if (ce == 4) convolve.template operator()<0,32>(33,st_);
++        if (dependent)
++            sm86_conv_rows<<<dim3(65, nsg), 128, 0, st_>>>(proj_, L.conv_w, tab(TB_CH, li), tab(TB_CP, li),
++                rslot_, bpn_, srow, cv, proj2_, L.A, L.dtb, dnqk_, dngb_);
++        else if (ce == 4) convolve.template operator()<0,32>(33,st_);
+         else if (ce == 5) {
+             convolve.template operator()<0,0>(32,st_);
+             convolve.template operator()<0,64>(1,st_);
+@@ -666,8 +679,12 @@
      observe("ab", proj2_, m * dn_ab_ld(vl), st_);
      observe("cv", cv, m * ch, st_);
      float* o = gates_;
 -    if (measuring && arm.rec) {
+-        CHECK(state16_mode() == 1 && nsg == m && abn == 1, "sm86 rec requires one row per slot, S16=1");
 +    if (rec) {
-         CHECK(state16_mode() == 1 && nsg == m && abn == 1, "sm86 rec requires one row per slot, S16=1");
++        CHECK(state16_mode() == 1 && abn == 1, "sm86 rec requires unsplit W16, S16=1");
++        if (dependent) {
++            sm86_rec_rows<<<dim3(32, 16, nsg), 128, 0, st_>>>(cv, dnqk_, dngb_, tab(TB_S, li), tab(TB_RP, li),
++                                                             rslot_, bpn_, stepcs_, srow, o);
++        } else
          if (rec == 11) {
              CHECK(!split && L.dn_out8.q && arm.dense_out >= 18, "sm86 fused GDN needs Z ready");
-@@ -904,10 +905,10 @@
+             sm86_gdn_next(m, cv, dnqk_, dngb_, tab(TB_S, li), tab(TB_RP, li), rslot_, bpn_, stepcs_, o,
+@@ -832,12 +849,12 @@
+     const bool cohort = measuring && arm.att == 5 && (arm.side & 4) && m == 1 && dec_split_ == 8 &&
+                         p_.ngpu == 1 && p_.own0 == 0 && p_.own == p_.period && !kvmap(L).pt;
+     if (measuring && arm.att >= 2) {
+-        CHECK(!kv4_ && !kvs_ && qd_mint(m, dec_split_) == 0, "sm86 requires FP8 unchunked resident KV");
++        CHECK(!kv4_ && !kvs_ && (qd_mint(m, dec_split_) == 0 || arm.att >= 4), "sm86 requires FP8 unchunked resident KV");
+         if (cohort) {
+             sm86_qd_tiles<3,5><<<dim3(NKV,4,8),160,0,st_>>>(qbuf_, kb.kc, kb.vc, kb.ks, kb.vs, posd_, d, xq, isel_, insel_, rp, rb);
+         } else if (arm.att >= 4) {
+             CHECK(sm86_qsa_pipe(4, qbuf_, kb.kc, kb.vc, kb.ks, kb.vs, posd_, d, p_, xq, isel_, insel_, lbmax, rp, rb,
+-                               false, kvmap(L), nullptr, 0, m, dec_split_, st_), "sm86 blocked pipe");
++                               false, kvmap(L), nullptr, qd_mint(m, dec_split_), m, dec_split_, st_), "sm86 blocked pipe");
+         } else
+         sm86_qsa_fast(arm.att, qbuf_, kb.kc, kb.vc, kb.ks, kb.vs, posd_, d, p_, xq, isel_, insel_, lbmax, rp, rb,
+                       false, kvmap(L), nullptr, 0, m, dec_split_, st_);
+@@ -904,12 +921,14 @@
  void Worker::trunk_b(int m, const int* toks, int nseg, const int* srow) {
      float* input_r = R_;
      residual_ready = false;
 -    measuring = arm.id != 0;
-+    measuring = arm.id != 0 && m <= 8;
++    measuring = arm.id != 0 && m <= 16;
++    const Arm chosen = arm;
      if (measuring) {
 -        CHECK(p_.ngpu == 1 && p_.first() && p_.last() && m == nseg && m <= 8 && state16_mode() == 1,
 -              "sm86 requires 1 card, 1 row per slot, up to 8 slots, S16=1");
@@ -32,4 +82,15 @@
 +              "sm86 requires 1 card, S16=1");
          trace_size = 0;
          trace_fields.clear();
++        if (m > 8) arm = sm86_wide(arm);
      }
+     const int rps = bsrow_h_[1];  // (bdump: segment 0's rows)
+     ll_idx_ = 0;
+@@ -971,6 +990,7 @@
+         std::swap(other_r, R_);
+     }
+     measuring = false;
++    arm = chosen;
+     mrows_ = bmask_ ? bseg_d_ + kBsegMr : nullptr;  // [q4-grammar-batch] constrained segments' mask rows
+     if (bsamp_) head_sample_b(m, otok_, nullptr, bvt_ + 1);  // ([pen-par] rows in parallel: row j + 1's input = the draft row j verifies)
+     else {

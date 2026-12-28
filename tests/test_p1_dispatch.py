@@ -100,6 +100,14 @@ class TestP1Dispatch(unittest.TestCase):
         sel, _ = t.select(p1_dispatch.ShapeDescriptor(m=16, nseg=8, k=1))
         self.assertEqual(sel["trunk_b"], "stock")
 
+    def test_pending_kernels_stay_off_until_verified(self) -> None:
+        pending = p1_dispatch.pending_candidates()
+        self.assertTrue(all(not c.verified for c in pending))
+        combined = p1_dispatch.DispatchTable(p1_dispatch.default_verified_table() + pending)
+        for m, nseg, k in [(4, 2, 1), (8, 4, 1), (12, 4, 2), (16, 8, 1)]:
+            shape = p1_dispatch.ShapeDescriptor(m=m, nseg=nseg, k=k)
+            self.assertEqual(combined.select(shape)[0], self.table.select(shape)[0])
+
     def test_dynamic_ramp_1_2_4_8_1_reuses_graphs_without_collision(self) -> None:
         for k in (0, 1, 2):
             res = p1_dispatch.simulate_ramp(k)

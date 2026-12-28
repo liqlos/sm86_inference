@@ -1,6 +1,6 @@
 # P1 runtime shape-dispatch specification (draft, no kernel changes)
 
-This note prepares the software contract for [P1](ROADMAP.md#p1-runtime-kernel-selection) while GPUs are busy. **No CUDA kernel is modified here**, and no unmeasured shape (`m > 8`) is promoted.
+This note prepares the software contract for [P1](ROADMAP.md#p1-runtime-kernel-selection) while GPUs are busy. The table below lists verified paths only. [Pending paths](#dependent-rows-and-916-rows-pending-gpu-checks) are compiled into the MTP build but not verified.
 
 ## Existing QEngine 2.7.1 constraints verified in source
 
@@ -8,8 +8,8 @@ From `build/271/src/models/qfn/step_rows.cuh`, [qfn271.patch](../engine/patches/
 
 | Operation / check | Constraint in 2.7.1 | Source location |
 |---|---|---|
-| `trunk_b` fast branch | `m <= 8`, `ngpu == 1`, `first() && last()`, `state16_mode() == 1` | `mtp271.patch:27` |
-| `gdn_conv` / `gdn_rec` | `m == nseg` (independent rows only), `state16_mode() == 1`, `abn == 1` | `mtp271.patch:8,17` |
+| `trunk_b` fast branch | `m <= 8`, `ngpu == 1`, `first() && last()`, `state16_mode() == 1` | `mtp271.patch`, `trunk_b` |
+| `gdn_conv` / `gdn_rec` | `m == nseg` (independent rows only), `state16_mode() == 1`, `abn == 1` | `mtp271.patch`, `gdn_b` |
 | `qsa_attn` (`cohort`) | `m == 1`, `dec_split_ == 8` | `qfn271.patch:1024` |
 | `moe_router` (`v5`) | `m <= 8` | `qfn271.patch:682` |
 | `moe_down` (`sm86_down`) | `L.shr && m <= 8` | `qfn271.patch:751` |
@@ -37,3 +37,26 @@ python3 -m unittest discover -s tests -v
 1. Interactive 1–2 sessions: benchmark current paths vs specializations for `m = 4, 6` with MTP (`dependent_rows=True`).
 2. Concurrent 4–8 sessions: rank `m = 12, 16, 24` and partial batches by total time spent at each `(nseg, m)` shape in P0.
 3. Promote a shape entry from `verified=False` to `verified=True` only with ABBA timing gain exceeding repeat variation and full equivalence checks under the matching server path.
+
+## Dependent rows and 9–16 rows (pending GPU checks)
+
+[mtp271.patch](../engine/patches/2.7.1/mtp271.patch) now keeps specialized kernels active for draft rows. Nothing in this section has run on a GPU.
+
+| Shape | Specialized | Stock |
+|---|---|---|
+| `m <= 8`, `m == nseg` | full profile, unchanged | — |
+| `m <= 8`, `m > nseg` | full profile, GDN through [`sm86_conv_rows` and `sm86_rec_rows`](../kernels/state/rec_rows.cuh) | — |
+| `9 <= m <= 16` | GDN, attention, index selection, index preparation by head, attention merge | dense projections, router, experts, HC, index scores |
+| `m > 16` | — | everything |
+
+Each new GDN block owns one segment and walks its rows in order, as the stock segmented kernels do. History, delayed rows and state are read once, then carried in registers. Prefix commits of zero, one or several accepted rows follow the stock order.
+
+From 11 rows the engine limits key splits by list length (`qd_mint`, at least 16 tiles per split). `sm86_k_qsa_pipe<0, 16>` repeats that rule, so partial sums stay in the same groups. A non-default `FLASH_ATTN_DMIN` or `FLASH_ATTN_CHUNK=1` fails the existing check instead of changing arithmetic.
+
+Above 8 rows the engine uses grouped expert kernels, and the packed-input kernels hold eight rows. Those stay stock. Above 16 rows the router and GDN gate projections change their summation order, so 16 is the upper bound. The existing graph key covers the selection: the profile is a function of `arm.id` and `m`, and `m` follows from `nseg` and `k` or is stored for ragged shapes.
+
+### Checks to run when a card is free
+
+1. `./bench/bench_gdn_rows.sh`, then queue `build/gdn_rows/gdn_rows_bench`. It compares every output, state and history word with both stock recurrence paths for 15 shapes over 24 steps, including partial acceptance. Pass means `different_words=0` on each line.
+2. Replay K=1 and K=2 with 1, 4 and 8 sessions against the stock library through the same `step_batch` path. Token IDs, accepted drafts and cache boundaries must match.
+3. Only then compare speed: K=1 at 1, 4 and 8 sessions, two repeats.

@@ -45,7 +45,7 @@ __device__ __forceinline__ void sm86_pipe_tile(RpRow& R, float sc[4], float kg, 
     asm("movmatrix.sync.aligned.m8n8.trans.b16 %0, %1;" : "=r"(result[1]) : "r"(*reinterpret_cast<const uint32_t*>(&v)));
 }
 
-template<int Tweak = 0>
+template<int Tweak = 0, int MinTiles = 0>
 __global__ void __launch_bounds__(128) sm86_k_qsa_pipe(const float* __restrict__ qb, const uint8_t* __restrict__ kc,
                                                   const uint8_t* __restrict__ vc, const float* __restrict__ ks,
                                                   const float* __restrict__ vs, const int* __restrict__ pos0, const __grid_constant__ AttnDst dst,
@@ -64,7 +64,17 @@ __global__ void __launch_bounds__(128) sm86_k_qsa_pipe(const float* __restrict__
     const int rc = ns < 0 ? nrows_all : owned_upto(p, IDX_R * ((pos + 1) / IDX_R) - 1);
     const int nit = ns < 0 ? nrows_all : ns * IDX_R + (nrows_all - rc);
     const int ntile0 = (nit + QD_KEYS - 1) / QD_KEYS;
-    const int tile0 = blockIdx.z * ntile0 / gridDim.z, tile1 = (blockIdx.z + 1) * ntile0 / gridDim.z;
+    int tile0 = 0, tile1 = 0;
+    if constexpr (MinTiles) {
+        const int parts = max(1, min(int(gridDim.z), ntile0 / MinTiles));
+        if (blockIdx.z < parts) {
+            tile0 = blockIdx.z * ntile0 / parts;
+            tile1 = (blockIdx.z + 1) * ntile0 / parts;
+        }
+    } else {
+        tile0 = blockIdx.z * ntile0 / gridDim.z;
+        tile1 = (blockIdx.z + 1) * ntile0 / gridDim.z;
+    }
     if (tile0 == tile1 && gridDim.z > 1) {
         for (int idx = threadIdx.x; idx < HPG * HD; idx += 128)
             dst.o[blockIdx.z][((size_t)t * NQ + kvh * HPG + idx / HD) * (HD + 2) + idx % HD] = 0.f;
@@ -281,8 +291,8 @@ inline bool sm86_qsa_pipe(int mode, const float* qb, const uint8_t* kc, const ui
                           const float* ks, const float* vs, const int* pos0, AttnDst dst, Plan p, Xchg xq,
                           const int* sel, const int* nsel, int lbmax, const int* rpos, const int* rbase,
                           bool q16, KvMap km, const int* psel, int mint, int m, int splits, cudaStream_t st) {
-    if (mode != 4 || p.ngpu != 1 || p.own0 != 0 || p.own != p.period || km.pt || psel || mint != 0) return false;
-    sm86_k_qsa_pipe<<<dim3(NKV, m, splits), 128, QD_PIPE_SMEM, st>>>(qb, kc, vc, ks, vs, pos0, dst, p, xq, sel, nsel,
-                                                                   lbmax, rpos, rbase, km);
+    if (mode != 4 || p.ngpu != 1 || p.own0 != 0 || p.own != p.period || km.pt || psel || (mint != 0 && mint != 16)) return false;
+    (mint ? sm86_k_qsa_pipe<0, 16> : sm86_k_qsa_pipe<0, 0>)<<<dim3(NKV, m, splits), 128, QD_PIPE_SMEM, st>>>(
+        qb, kc, vc, ks, vs, pos0, dst, p, xq, sel, nsel, lbmax, rpos, rbase, km);
     return true;
 }
