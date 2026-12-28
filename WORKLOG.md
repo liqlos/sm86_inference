@@ -3,8 +3,8 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Recover the full single-session gain in two reviewable changes. Third topic is grouped MoE. Only issue #226 is public.
-- **Current action** — Home Lab GPU 78363c1a7529, b22e58b99b94, b73df00e0537, 6d9dac1f5def, 382adbe59209, 3278f6c5baf0, 2728dc7de620, bbdb19d7b006, a0b7fad254a4. CPU 21217 57093 38320 39120.
-- **Next action** — Check stage and selector probes, complete isolated measurement of 367f3f8, 45d84d1 and 73782e9. C has a bounded register trial on a private branch.
+- **Current action** — Home Lab GPU 78363c1a7529, 382adbe59209, a0b7fad254a4. CPU 21217 38320 39120 38849.
+- **Next action** — Both independent reviewers checking A e86de6c, B 52f4950, C cefd11d and union 40845c6. Verify current builds, stage sizes and C paired data.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
@@ -14,13 +14,13 @@
 | Deliverable | Code and draft | Review and missing evidence |
 |---|---|---|
 | [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Confirmed the exact posted text. No further public actions authorized. |
-| A · One-session decode | Building `test/q35-sm86-a-candidate` 367f3f8. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Early public FP32 and six turns passed. Test packed routing. Keep native scalar HC and H4. Validate all 96 turns |
-| B · Context and prefill | Building `test/q35-sm86-context` 45d84d1. Includes exact long-context selection for both phases | Early public FP32 and six turns passed. Check counters, 320/512 boundaries, residency, all 96 turns, and 73782e9 integration |
+| A · One-session decode | Rebuild `test/q35-sm86-a-candidate` e86de6c. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Early public FP32 and six turns passed. Test packed routing. Keep native scalar HC and H4. Validate all 96 turns |
+| B · Context and prefill | `test/q35-sm86-context` 52f4950, rebuild after initial compile. Includes exact long-context selection for both phases | Early public FP32 and six turns passed. Selector passed 230 cases plus three sanitizers. Check 320/512 boundaries, residency, all 96 turns and 40845c6 integration |
 | C · Grouped MoE at 9–16 rows | grouped-pr cefd11d, shared dispatch and independent switches | CPU 78 + 24, CLI, single-device dispatch complete. Verify timing under the default cap and PP exclusions. Review the title, text and routing caveat |
 
 ### Isolation inventory
 
-Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Tests on the clean 2.7.1 base precede any grouping. A CLI match can cover an inactive path. A positive result needs stock/off/on on the **same** GPU, stable head, placement and accepted outputs. Keep timings separate from NCU and Nsight Systems. Measure single-session and aggregate rates in tok/s. Use the current upstream CPU lane, PP exclusions and independent code and text review before recommending submission.
+Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Tests on the clean 2.7.1 base precede any grouping. A CLI match can cover an inactive path. A positive result needs stock/off/on on the **same** GPU, stable head, placement and accepted outputs. Keep timings separate from NCU and Nsight Systems. Measure single-session and aggregate rates in tok/s. Use the current upstream CPU lane and PP exclusions. For each PR, Sol 6.2 and Terra 6.1 independently review the final diff, title, description and supporting measurements before publication. Both initial reviews are in progress.
 
 | Topic | Branch and commit | Purpose | Last verified step |
 |---|---|---|---|
@@ -60,6 +60,28 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-28 20:22 UTC — User requested two different non-Astra reviewers per PR. Sol 6.2 and Terra 6.1 have each started all three. Follow up for final title, text and measured results once ready.
+
+### 2026-12-28 20:21 UTC — Public state rechecked via gh. 6c62e6df is current. Only issue #226 open, no replies, no user PRs pending. Superseded queued earlier controls (3278f6c5baf0, b73df00e0537, b22e58b99b94) cancelled before start to test final sources. Keep C rotation 78363c1a7529 and default cap 382adbe59209.
+
+### 2026-12-28 20:20 UTC — A e86de6c rebuild session 38849 on Home Lab.
+
+### 2026-12-28 20:20 UTC — Review found a second pitch calculation in the scalar cohort merge. A e86de6c reuses the tile destinations directly. All orders match 40845c6 (00721bab4661). Never use 73782e9 or 886e396 for combined checks. Selector metrics in results/ncu/qwen4-upstream-index.csv and results/microbench/qwen4-index.csv.
+
+### 2026-12-28 20:19 UTC — A 367f3f8 sources and driver verified. B 52f4950 samples inline dispatch with its allocation, avoiding restricted pointer alias if SEL1 changes on a later load. Combined 886e396, all six patch orders match. GPU0 fe2d21cbec1e passed memcheck, synccheck and racecheck. 96-register gate bound saved 2.36% median gate latency in isolation only. Keep measured C until a larger real gain is established.
+
+### 2026-12-28 20:18 UTC — Worker-local selector lifetime review identified a possible SEL1 setting change across loads. Cancelled obsolete queued 6d9dac1f5def, gu-reg 960b6ceda05d completed 48 cases per variant. GPU0 sanitizer and NCU on selector harness. Job fe2d21cbec1e.
+
+### 2026-12-28 20:17 UTC — Submitted the profile harness build on Home Lab as 4871.
+
+### 2026-12-28 20:17 UTC — Added reproducible Nsight and sanitizer entry points to the exact selector probe. Two reviewers checking the current A and B raw diffs.
+
+### 2026-12-28 20:17 UTC — Grid bbdb19d7b006 passed 230 selector comparisons. GPU0 long single-row 104.46 to 22.90 us versus native segmented at 410k. Pilot 2728dc7de620 passed both cards under CPU contention, screen only. Comparisons under results/workloads/qwen4/upstream-pilot-time-*.csv. Use the free GPU for 96-register gate variants at build/upstream/gu-reg, read CSV before retry. Job 960b6ceda05d.
+
+### 2026-12-28 20:13 UTC — Started compiler comparison of KF4 gate load ordering vs launch bounds only. Keep original cefd11d unless measurements justify replacing it.
+
+### 2026-12-28 20:13 UTC — Checkpoint c86c46e. CPU checks of f1ae6b1 completed 78 CTest and all 24 Python scripts. Later portability builds still running. Bound the optional C trial to register count, spills, unchanged stock behavior and a real gain over the existing grouped version.
 
 ### 2026-12-28 20:13 UTC — Home Lab wave 256f4f0 and handoff 3a03c0b builds linked, source hashes and embedded revisions matched. Wrote early screening results and the single-row timing attribution in docs/QENGINE-271.md. Kept rejected H4 probe in ignored build/upstream. 18 local tests passed.
 
