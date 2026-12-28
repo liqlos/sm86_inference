@@ -58,6 +58,77 @@ def make_logit_reader(engine: Any) -> Any:
     return digest_row
 
 
+def make_optional_readers(engine: Any) -> dict[str, Any]:
+    """Bind optional stock and telemetry271 C API counters when exported."""
+    lib = getattr(engine, "lib", None)
+    readers: dict[str, Any] = {
+        "draft_stats": None,
+        "expert_cache_stats": None,
+        "last_batch": None,
+    }
+    if lib is None:
+        return readers
+
+    fn_draft = getattr(lib, "qe_draft_stats", None)
+    if fn_draft is not None:
+        fn_draft.argtypes = [C.c_void_p, C.c_int, C.POINTER(C.c_longlong)]
+        fn_draft.restype = None
+
+        def read_draft(slot: int) -> tuple[int, int, int, int, int]:
+            arr = (C.c_longlong * 5)()
+            fn_draft(engine.h, int(slot), arr)
+            return tuple(int(arr[i]) for i in range(5))  # type: ignore[return-value]
+
+        readers["draft_stats"] = read_draft
+
+    fn_ec = getattr(lib, "qe_expert_cache_stats", None)
+    if fn_ec is not None:
+        fn_ec.argtypes = [C.c_void_p, C.POINTER(C.c_longlong)]
+        fn_ec.restype = None
+
+        def read_ec() -> dict[str, int]:
+            arr = (C.c_longlong * 11)()
+            fn_ec(engine.h, arr)
+            return {
+                "dec_steps": int(arr[0]),
+                "dec_touch": int(arr[1]),
+                "dec_miss": int(arr[2]),
+                "copies": int(arr[3]),
+                "resident": int(arr[4]),
+                "ncold": int(arr[5]),
+                "live_slots": int(arr[6]),
+                "slots": int(arr[7]),
+                "pf_touch": int(arr[8]),
+                "pf_miss": int(arr[9]),
+                "p90_miss": int(arr[10]),
+            }
+
+        readers["expert_cache_stats"] = read_ec
+
+    fn_batch = getattr(lib, "qe_debug_last_batch", None)
+    if fn_batch is not None:
+        fn_batch.argtypes = [C.c_void_p, C.POINTER(C.c_longlong)]
+        fn_batch.restype = C.c_int
+
+        def read_last_batch() -> dict[str, int]:
+            arr = (C.c_longlong * 6)()
+            got = int(fn_batch(engine.h, arr))
+            if got != 6:
+                raise RuntimeError(f"unexpected qe_debug_last_batch count: {got}")
+            return {
+                "active_segments": int(arr[0]),
+                "verify_rows": int(arr[1]),
+                "kb": int(arr[2]),
+                "launch_groups": int(arr[3]),
+                "fast_eligible": int(arr[4]),
+                "launch_seq": int(arr[5]),
+            }
+
+        readers["last_batch"] = read_last_batch
+
+    return readers
+
+
 def maybe_sync_device() -> None:
     try:
         rt = C.CDLL("libcudart.so.13")
@@ -110,6 +181,10 @@ def run_trial(
     sampling = manifest["sampling"]
     seed_base = int(sampling["seed"])
     logit_reader = make_logit_reader(engine) if audit_logits else None
+    readers = make_optional_readers(engine)
+    read_draft = readers["draft_stats"]
+    read_ec = readers["expert_cache_stats"]
+    read_last_batch = readers["last_batch"]
 
     if hasattr(engine, "reset"):
         engine.reset()
@@ -128,6 +203,7 @@ def run_trial(
         if sync_fn:
             sync_fn()
 
+    ec_before = read_ec() if read_ec is not None else None
     states: dict[int, dict[str, Any]] = {}
     pending = list(reqs)
     active: dict[int, int] = {}  # slot -> req order
@@ -200,6 +276,8 @@ def run_trial(
             "prefill_wait_ms": 0.0,
             "accepted_drafts": 0,
             "proposed_drafts": 0,
+            "draft_stats_start": read_draft(slot) if read_draft is not None else None,
+            "draft_stats_end": None,
             "logit_row_sha256": [first_logit_sha] if first_logit_sha is not None else None,
             "done": False,
         }
@@ -208,6 +286,8 @@ def run_trial(
         ):
             states[idx]["done"] = True
             states[idx]["e2e_end_ms"] = (admit_end_ns - trial_start_ns) / 1e6
+            if read_draft is not None:
+                states[idx]["draft_stats_end"] = read_draft(slot)
             engine.release(slot)
             del active[slot]
 
@@ -258,6 +338,22 @@ def run_trial(
             step_ms = (t1 - t0) / 1e6
             step_end_ms = (t1 - trial_start_ns) / 1e6
 
+            batch_info = (
+                read_last_batch()
+                if (read_last_batch is not None and not use_single_step)
+                else None
+            )
+            if batch_info is not None:
+                active_segments_step = batch_info["active_segments"]
+                verify_rows = batch_info["verify_rows"]
+                verify_rows_exact = True
+                fast_eligible = batch_info["fast_eligible"]
+                launch_groups = batch_info["launch_groups"]
+            else:
+                active_segments_step = len(slots)
+                fast_eligible = None
+                launch_groups = None
+
             if len(batch_out) != len(slots):
                 raise RuntimeError(
                     f"step output count mismatch: {len(batch_out)} != {len(slots)}"
@@ -298,6 +394,8 @@ def run_trial(
                         break
 
             for slot in to_release:
+                if read_draft is not None:
+                    states[active[slot]]["draft_stats_end"] = read_draft(slot)
                 engine.release(slot)
                 del active[slot]
 
@@ -306,9 +404,11 @@ def run_trial(
                     "type": "step",
                     "step": step_index,
                     "t_ms": step_end_ms,
-                    "active_segments": len(slots),
+                    "active_segments": active_segments_step,
                     "verify_rows": verify_rows,
                     "verify_rows_exact": verify_rows_exact,
+                    "fast_eligible": fast_eligible,
+                    "launch_groups": launch_groups,
                     "selected_path": selected_path,
                     "step_ms": step_ms,
                     "tokens_out": step_tokens,
@@ -329,12 +429,39 @@ def run_trial(
             engine.release(slot)
 
     trial_end_ns = clock_ns()
+    ec_after = read_ec() if read_ec is not None else None
+    ec_delta = None
+    if ec_before is not None and ec_after is not None:
+        ec_delta = {
+            "dec_steps": ec_after["dec_steps"] - ec_before["dec_steps"],
+            "dec_touch": ec_after["dec_touch"] - ec_before["dec_touch"],
+            "dec_miss": ec_after["dec_miss"] - ec_before["dec_miss"],
+            "copies": ec_after["copies"] - ec_before["copies"],
+            "pf_touch": ec_after["pf_touch"] - ec_before["pf_touch"],
+            "pf_miss": ec_after["pf_miss"] - ec_before["pf_miss"],
+            "resident": ec_after["resident"],
+            "ncold": ec_after["ncold"],
+            "live_slots": ec_after["live_slots"],
+            "slots": ec_after["slots"],
+            "p90_miss": ec_after["p90_miss"],
+        }
+
     requests_out: list[dict[str, Any]] = []
     for req in reqs:
         st = states[req["order"]]
         out_ids = st["output_ids"]
         e2e_ms = st["e2e_end_ms"] - st["arrival_ms"]
         ttft_ms = st["first_token_ms"] - st["arrival_ms"]
+        ds0 = st["draft_stats_start"]
+        ds1 = st["draft_stats_end"]
+        if ds0 is not None and ds1 is not None:
+            proposed_exact = (ds1[1] - ds0[1]) + (ds1[3] - ds0[3])
+            accepted_exact = (ds1[2] - ds0[2]) + (ds1[4] - ds0[4])
+            draft_basis = "qe_draft_stats"
+        else:
+            proposed_exact = st["proposed_drafts"]
+            accepted_exact = st["accepted_drafts"]
+            draft_basis = "upper_bound_k" if k > 0 else "none"
         requests_out.append(
             {
                 "type": "request",
@@ -366,9 +493,9 @@ def run_trial(
                 "verify_ms": None,
                 "expert_misses": None,
                 "pcie_h2d_bytes": None,
-                "accepted_drafts": st["accepted_drafts"],
-                "proposed_drafts": st["proposed_drafts"],
-                "proposed_drafts_basis": "upper_bound_k" if k > 0 else "none",
+                "accepted_drafts": accepted_exact,
+                "proposed_drafts": proposed_exact,
+                "proposed_drafts_basis": draft_basis,
                 "output_sha256": sha256_ids(out_ids),
                 "logit_row_sha256": (
                     hashlib.sha256("".join(st["logit_row_sha256"]).encode("ascii")).hexdigest()
@@ -393,7 +520,9 @@ def run_trial(
         "order": order_label,
         "stop_policy": stop_policy,
         "effective_stop_policy": effective_stop_policy,
-        "proposed_drafts_basis": "upper_bound_k" if k > 0 else "none",
+        "proposed_drafts_basis": "qe_draft_stats" if read_draft is not None else ("upper_bound_k" if k > 0 else "none"),
+        "verify_rows_exact_source": "qe_debug_last_batch" if read_last_batch is not None else "estimate",
+        "expert_cache_delta": ec_delta,
         "kv_settings": manifest["kv_settings"],
         "engine_target": manifest["engine_target"],
         "sampling": sampling,

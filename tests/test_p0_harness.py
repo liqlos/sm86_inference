@@ -80,9 +80,56 @@ class MockEngine:
                     buf[i] = float(mock.last_token + i)
                 return mock.vocab_size
 
+        class FakeDraftStats:
+            argtypes = None
+            restype = None
+
+            def __call__(self, _h, slot, arr):
+                st = mock.slots.get(slot, {"steps": 0, "drafted": 0, "accepted": 0})
+                arr[0] = st.get("steps", 0)
+                arr[1] = st.get("drafted", 0)
+                arr[2] = st.get("accepted", 0)
+                arr[3] = 0
+                arr[4] = 0
+
+        class FakeEcStats:
+            argtypes = None
+            restype = None
+
+            def __call__(self, _h, arr):
+                arr[0] = mock.step_batch_calls + mock.step_calls
+                arr[1] = arr[0] * 4
+                arr[2] = arr[0]
+                arr[3] = arr[0]
+                arr[4] = 38156
+                arr[5] = 2804
+                arr[6] = 2804
+                arr[7] = 2804
+                arr[8] = 10
+                arr[9] = 2
+                arr[10] = 3
+
+        class FakeLastBatch:
+            argtypes = None
+            restype = None
+
+            def __call__(self, _h, arr):
+                nr, m_rows, kb = mock.last_batch_tuple
+                arr[0] = nr
+                arr[1] = m_rows
+                arr[2] = kb
+                arr[3] = 1
+                arr[4] = 1 if (m_rows <= 8 and nr == m_rows) else (2 if m_rows <= 8 else 0)
+                arr[5] = mock.step_batch_calls
+                return 6
+
         class FakeLib:
             qe_debug_logits = FakeDebugLogits()
+            qe_draft_stats = FakeDraftStats()
+            qe_expert_cache_stats = FakeEcStats()
+            qe_debug_last_batch = FakeLastBatch()
 
+        self.last_batch_tuple = (0, 0, 0)
         return FakeLib()
 
     def vocab(self) -> int:
@@ -115,7 +162,15 @@ class MockEngine:
         slot = self.next_slot
         self.next_slot += 1
         first_tok = (100 + affinity + self.token_bias) % 10000
-        self.slots[slot] = {"k": k, "count": 0, "remain": 10**6, "affinity": affinity}
+        self.slots[slot] = {
+            "k": k,
+            "count": 0,
+            "remain": 10**6,
+            "affinity": affinity,
+            "steps": 0,
+            "drafted": 0,
+            "accepted": 0,
+        }
         self.current_slot = slot
         self.last_token = first_tok
         return first_tok, cached, slot
@@ -125,7 +180,12 @@ class MockEngine:
 
     def _emit_for(self, slot: int) -> list[int]:
         st = self.slots[slot]
-        n_emit = min(1 + (self.k_accept if st["k"] > 0 else 0), max(1, st["remain"]))
+        drafts = self.k_accept if st["k"] > 0 else 0
+        n_emit = min(1 + drafts, max(1, st["remain"]))
+        st["steps"] += 1
+        if st["k"] > 0:
+            st["drafted"] += st["k"]
+            st["accepted"] += n_emit - 1
         out = []
         for _ in range(n_emit):
             st["count"] += 1
@@ -143,6 +203,9 @@ class MockEngine:
 
     def step_batch(self, slots: list[int]) -> list[list[int]]:
         self.step_batch_calls += 1
+        m_rows = sum(1 + self.slots[s]["k"] for s in slots)
+        kb = max((self.slots[s]["k"] for s in slots), default=0)
+        self.last_batch_tuple = (len(slots), m_rows, kb)
         self.clock.advance_ms(self.step_ms + len(slots))
         return [self._emit_for(s) for s in slots]
 
@@ -231,13 +294,43 @@ class TestP0Harness(unittest.TestCase):
         self.assertEqual(len(trial["prefills"]), 4)
         # Slot 0 should have waited for slots 1, 2, 3 prefills (3 * 200 ms).
         self.assertAlmostEqual(trial["requests"][0]["prefill_wait_ms"], 600.0, places=2)
-        self.assertEqual(trial["requests"][0]["proposed_drafts_basis"], "upper_bound_k")
+        self.assertEqual(trial["requests"][0]["proposed_drafts_basis"], "qe_draft_stats")
+        self.assertEqual(trial["run"]["verify_rows_exact_source"], "qe_debug_last_batch")
+        self.assertIsNotNone(trial["run"]["expert_cache_delta"])
+        self.assertGreater(trial["run"]["expert_cache_delta"]["dec_miss"], 0)
+        self.assertTrue(all(s["verify_rows_exact"] for s in trial["steps"]))
         summary = p0_report.summarize_trial(trial)
         self.assertGreater(summary["decode_only_tps"], summary["agg_gen_tps"])
         self.assertGreater(summary["prefill_wait_ms"]["mid_decode_prefill_ms"], 0.0)
         # Active batch size must vary (staggered arrivals & departures).
         nsgs = {s["active_segments"] for s in trial["steps"]}
         self.assertGreaterEqual(len(nsgs), 3)
+
+        # Fallback path when optional draft/batch symbols are absent.
+        class BareLib:
+            pass
+
+        clock_fb = FakeClock()
+        eng_fb = MockEngine(clock_fb, prefill_ms=20.0, step_ms=10.0, k_accept=1)
+        eng_fb.lib = BareLib()
+        fb_trial = p0_direct.run_trial(
+            eng_fb,
+            self.manifest,
+            self.tokens,
+            scenario="decode_sync",
+            tier="short",
+            arm="fast_step_batch",
+            k=1,
+            n=2,
+            repeat=0,
+            order_label="forward",
+            stop_policy="ignore_eos_to_max_tokens",
+            stops={248046},
+            clock_ns=clock_fb,
+        )
+        self.assertEqual(fb_trial["requests"][0]["proposed_drafts_basis"], "upper_bound_k")
+        self.assertEqual(fb_trial["run"]["verify_rows_exact_source"], "estimate")
+        self.assertIsNone(fb_trial["run"]["expert_cache_delta"])
 
     def test_direct_prefix_reuse_hits_exact_shared_boundary(self) -> None:
         clock = FakeClock()

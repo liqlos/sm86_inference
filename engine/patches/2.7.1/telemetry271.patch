@@ -1,0 +1,50 @@
+--- src/models/qfn/capi_step.inc
++++ src/models/qfn/capi_step.inc
+@@ -821,6 +821,15 @@
+ #else
+ constexpr int kBatchWideDefault = 0;
+ #endif
++// Host-only snapshot of the most recent qe_step_batch launch (zero CUDA/graph overhead):
++// {active_segments, total_rows, kb, launch_groups, fast_eligible (1: m<=8 & m==nsg, 2: m<=8 & m>nsg, 0: m>8), launch_seq}
++static long long g_last_batch[6] = {};
++
++int qe_debug_last_batch(void*, long long* out) {
++    for (int i = 0; i < 6; i++) out[i] = g_last_batch[i];
++    return 6;
++}
++
+ void qe_step_batch(void* p, const int* slots, int n, int* out, int* cnt) {
+     FE* e = (FE*)p;
+     CpHostHold cp_hold(e, -1, "a batched step");  // [win-d3-excl]
+@@ -846,6 +855,15 @@
+             if (r == 0) { o = oo; c = cc; }
+         };
+         e->run("qe_step_batch");
++        {
++            const int m_rows = e->W[0]->batch_row0(nr);
++            g_last_batch[0] = nr;
++            g_last_batch[1] = m_rows;
++            g_last_batch[2] = kb;
++            g_last_batch[3] = 1;
++            g_last_batch[4] = m_rows <= 8 ? (nr == m_rows ? 1 : 2) : 0;
++            g_last_batch[5]++;
++        }
+         if (!bapply(e, slots, lims.data(), idx.data(), nr, o, c, out, cnt)) bahead(e, slots, n, kb, out, cnt);
+         return;
+     }
+@@ -1065,6 +1083,15 @@
+             if (r == 0) { o = oo; c = cc; }
+         };
+         e->run("qe_step_batch");
++        {
++            const int m_rows = e->W[0]->batch_row0(nr);
++            g_last_batch[0] = nr;
++            g_last_batch[1] = m_rows;
++            g_last_batch[2] = kb;
++            g_last_batch[3] = ng2;
++            g_last_batch[4] = m_rows <= 8 ? (nr == m_rows ? 1 : 2) : 0;
++            g_last_batch[5]++;
++        }
+         cut |= bapply(e, grun, glim, idx.data() + j0, nr, o, c, out, cnt);
+         j0 += nr;
+     }

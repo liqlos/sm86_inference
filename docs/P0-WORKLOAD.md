@@ -77,8 +77,9 @@ For `prefix_reuse`, warm `shared_prefix_ids` once before admitting the measured 
 
 1. **`qe_set_ignore_eos` is not implemented in `src/models/qfn/`.** Calling it is a no-op on Qwen4 2.7.1; `max_tokens` acts as a cap via `qe_set_limit(slot, max_tokens - 1)`, and EOS may terminate early. `p0_direct.py` checks `engine.fns` at runtime and records `effective_stop_policy` honestly.
 2. **`qe_debug_logits` returns only the last head row (`capi_control.inc:532`).** `p0_direct.py` enforces `n=1` and `k=0` when `--audit-logits` is enabled.
-3. **`proposed_drafts` in direct runs without `spec_io` is an upper bound (`min(k, remaining - 1)`).** Records mark `proposed_drafts_basis="upper_bound_k"` when `k > 0`.
-4. **`FLASH_PROF_STEPS=a,b` is built into `capi_step.inc:612`** for Nsight Systems capture of batched decode steps when profiling begins.
+3. **`qe_draft_stats` and `qe_expert_cache_stats` already exist in stock QEngine 2.7.1.** `p0_direct.py` binds both automatically when exported: `qe_draft_stats` gives exact per-request `proposed_drafts`/`accepted_drafts` deltas (`proposed_drafts_basis="qe_draft_stats"`), and `qe_expert_cache_stats` gives trial-level `expert_cache_delta` (cold reads, misses, copies, resident/cold groups, p90 misses/step) with zero per-step `ec_collect()` overhead. Without `qe_draft_stats`, `p0_direct.py` falls back to `proposed_drafts_basis="upper_bound_k"`.
+4. **Optional zero-overhead P0.3 launch telemetry patch: [telemetry271.patch](../engine/patches/2.7.1/telemetry271.patch).** Touches only `src/models/qfn/capi_step.inc` (untouched by `qfn271.patch` and `mtp271.patch`; dry-run clean on both `build/271` and `build/base271`). Exports `qe_debug_last_batch` (`{active_segments, total_rows, kb, launch_groups, fast_eligible, launch_seq}`) as 6 host integer stores with zero CUDA event, stream, or graph impact. `p0_direct.py` detects it automatically (`verify_rows_exact_source="qe_debug_last_batch"`).
+5. **`FLASH_PROF_STEPS=a,b` is built into `capi_step.inc:612`** for Nsight Systems capture of batched decode steps when profiling begins.
 
 ## Verify without a GPU
 
