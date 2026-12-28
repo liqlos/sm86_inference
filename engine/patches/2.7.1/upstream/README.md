@@ -10,6 +10,8 @@
 
 The [original 96-turn run](../../../../docs/QENGINE-271.md#measurements-without-a-profiler) reached 198 decode and 9,083 prefill tok/s on a single RTX 3090. That lab build included changes to memory placement. A and B target this workload. C only runs at 9–16 rows and contributed zero to the one-row result. Compare each candidate with its own interleaved stock and flag-off runs. Adding isolated gains overstates their combined effect.
 
+Use `git apply` on the linked patch in a clean checkout at `6c62e6df`. For all three together, apply A, B and C once each. Leave the smaller controls below out of the build. The [public replay](#reproduce-the-public-timings) covers a 766-token input, a 10,238-token input, a 410,477-token input, simultaneous requests and prefix reuse. The [release checks](#release-validation) include output comparisons and two-card dispatch.
+
 ## A · Single-row decode
 
 ### perf(qfn): speed up single-row Qwen4 decode on SM86
@@ -26,11 +28,26 @@ On RTX 3090, Nsight Compute measured 168 → 64 registers per HC down thread and
 
 **Tests** · Built Qwen4 and Flash-Next on Linux. Passed 78 CTests, 24 model-free scripts with optional skips and `test_mm_tables.py d3`. Compute Sanitizer passed the HC and router probes. Windows untested.
 
-**Output** · With the flag off and on, the deterministic CLI matched 601 IDs at K=2 and 128 at K=0. All 1,536 public K=0 FP32 logit rows matched. With the flag on, all 30,885 output IDs, full FP32 vocabulary rows and cache lengths matched stock over the 96 turns in #226.
+**Output** · Both flag settings matched stock on 601 K=2 and 128 K=0 CLI tokens and on all 1,536 public K=0 FP32 logit rows. Ten public cases matched all 14,592 IDs per load and all draft counts. I did not compare MTP logits. With the flag on, all 30,885 output IDs, full FP32 vocabulary rows and cache lengths matched stock over the 96 turns in #226.
+
+**Speed** · Medians of three interleaved C API runs per setting without a profiler. One slot at K=0, eight slots at K=1. An independent worker on the other 3090 shared the pinned n-gram table.
+
+| Point | Cards | Before | After, flag off | After, flag on | Runs |
+|---|---|---:|---:|---:|---|
+| 1 conversation, K=0 batch decode (tok/s) | 1 × 3090 | 170.1 | 170.0 | 211.1 | 3 of 3 |
+| 1 conversation, K=0 scalar decode (tok/s) | 1 × 3090 | 180.2 | 179.6 | 187.1 | 3 of 3 |
+| 1 conversation, K=1 scalar decode (tok/s) | 1 × 3090 | 278.4 | 278.6 | 278.6 | 3 of 3 |
+| 4 conversations, K=1 total decode (tok/s) | 1 × 3090 | 670.6 | 670.4 | 669.9 | 3 of 3 |
+| 8 conversations, K=1 total decode (tok/s) | 1 × 3090 | 915.8 | 914.7 | 916.3 | 3 of 3 |
+| Prefill, 10,238 tokens, K=0 (s) | 1 × 3090 | 1.125 | 1.123 | 1.125 | 3 of 3 |
+
+With 766 input tokens, `step_batch([slot])` gained 24.1% in K=0 decode. The scalar `step` path gained 3.8%. The K=1 results show no material decode gain.
 
 **Hardware** · GeForce RTX 3090 24 GB, PCIe 3.0 ×4, 300 W, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `a9cbf3c`.
 
 The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed only on RTX 3090. Both still need validation on other SM86 cards.
+
+**Reproduction** · The public prompts, C API runner, profiler commands and measurements are in `qengine-sm86-repro.zip`. The conversation in #226 is private.
 
 **Docs** · `docs/advanced.md` and `src/models/qfn/AGENTS.md`.
 
@@ -50,11 +67,26 @@ Nsight Compute measured 657 → 134 MB of DRAM reads for a 320-row selector laun
 
 **Tests** · Built Qwen4 and Flash-Next on Linux. Passed 78 CTests, 24 model-free scripts with optional skips and `test_mm_tables.py d3`. Checked 230 selector cases and ran Compute Sanitizer on five. Windows untested.
 
-**Output** · With the flag off and on, the deterministic CLI matched 601 IDs at K=2 and 128 at K=0. All 1,536 public K=0 FP32 logit rows matched. With the flag on, all 30,885 output IDs, full FP32 vocabulary rows and cache lengths matched stock over the 96 turns in #226.
+**Output** · Both flag settings matched stock on 601 K=2 and 128 K=0 CLI tokens and on all 1,536 public K=0 FP32 logit rows. Ten public cases matched all 14,592 IDs per load and all draft counts. I did not compare MTP logits. With the flag on, all 30,885 output IDs, full FP32 vocabulary rows and cache lengths matched stock over the 96 turns in #226.
+
+**Speed** · Medians of three interleaved C API runs per setting without a profiler. One slot at K=0, eight slots at K=1. An independent worker on the other 3090 shared the pinned n-gram table.
+
+| Point | Cards | Before | After, flag off | After, flag on | Runs |
+|---|---|---:|---:|---:|---|
+| 1 conversation, K=0 batch decode (tok/s) | 1 × 3090 | 170.9 | 170.8 | 171.5 | 3 of 3 |
+| 1 conversation, K=0 scalar decode (tok/s) | 1 × 3090 | 181.0 | 181.1 | 181.6 | 3 of 3 |
+| 1 conversation, K=1 scalar decode (tok/s) | 1 × 3090 | 280.8 | 281.4 | 281.6 | 3 of 3 |
+| 4 conversations, K=1 total decode (tok/s) | 1 × 3090 | 685.3 | 685.1 | 684.9 | 3 of 3 |
+| 8 conversations, K=1 total decode (tok/s) | 1 × 3090 | 937.7 | 937.4 | 937.5 | 3 of 3 |
+| Prefill, 10,238 tokens, K=0 (s) | 1 × 3090 | 0.986 | 0.985 | 0.870 | 3 of 3 |
+
+On the 10,238-token prompt, prefill throughput improved by 13.4% at K=0. With K=1, prefill took 1.014 → 1.016 → 0.902 s. The one-slot memory changes stay off in this configuration.
 
 **Hardware** · GeForce RTX 3090 24 GB, PCIe 4.0 ×16, 300 W, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `4979e81`.
 
 The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed only on RTX 3090. Both still need validation on other SM86 cards.
+
+**Reproduction** · The public prompts, C API runner, profiler commands and measurements are in `qengine-sm86-repro.zip`. The conversation in #226 is private.
 
 **Docs** · `docs/advanced.md` and `src/models/qfn/AGENTS.md`.
 
@@ -93,6 +125,8 @@ At K=1, eight sessions produce 16 rows and gain 6.9%. Four sessions produce eigh
 
 The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed only on RTX 3090. Both still need validation on other SM86 cards.
 
+**Reproduction** · See `qengine-sm86-repro.zip` for the public prompts, C API runner, grouped MoE probe and raw timing tables.
+
 **Docs** · `docs/advanced.md`.
 
 ## One-slot controls on public prompts
@@ -110,6 +144,8 @@ The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed
 
 On the 766-token request, A improved batch decode by 24.1% and scalar decode by 3.8%. B raised 10,238-token batch prefill throughput by 13.4%. The two cards have different PCIe links and expert budgets, so compare each patch with its own baseline.
 
+See the ten-case runs for [A](../../../../results/workloads/qwen4/upstream-decode-batch.csv) and [B](../../../../results/workloads/qwen4/upstream-context-batch.csv) with eight available slots. At K=1, median aggregate decode changed by less than 0.2% for both builds at four and eight active sessions. B raised prefill throughput by 4.8% at four sessions and 4.5% at eight. Every load matched the first reference for output, draft counts, step lengths and cache hits.
+
 ## Combined build on short and medium prompts
 
 [GPU 0, PCIe 3.0 ×4](../../../../results/workloads/qwen4/upstream-joint-batch.csv). Each triplet is **stock → all flags off → all flags on**, with three interleaved loads per setting. One Qwen4 worker used eight slots, even for a single request. An independent [C comparison on GPU 1](../../../../results/workloads/qwen4/upstream-grouped-batch.csv) shared the pinned INT8 n-gram table. Compare each worker with its own stock runs. All output IDs, draft counters, step shapes and cache lengths matched. The decoder reported zero expert misses.
@@ -124,7 +160,7 @@ On the 766-token request, A improved batch decode by 24.1% and scalar decode by 
 | `step_batch` · 4×K1 | 3,824 | 6,267.4 → 6,199.2 → 6,408.4 | 669.6 → 671.5 → 671.9 | 173.7 → 174.2 → 174.2 |
 | `step_batch` · 8×K1 | 9,587 | 7,104.5 → 7,087.7 → 7,380.1 | 915.4 → 913.3 → 976.6 | 117.3 → 117.0 → 125.3 |
 
-The last column gives the median of the per-run means. Each session's clock stops at its own completion. The aggregate clock runs through the last session. Both start when the final prompt is admitted. Prefill includes the first token. These are direct engine rates without HTTP or queueing time.
+The last column gives per-session tok/s as the median of the per-run means. Each session's clock stops at its own completion. The aggregate clock runs through the last session. Both start when the final prompt is admitted. Prefill includes the first token. These are direct engine rates without HTTP or queueing time.
 
 At 766 input tokens the K=0 batch API gains 24.4% in decode and 3.9% in prefill. The scalar API uses only part of A and gains 3.9% in K=0 decode. Scalar K=1 decode changes by 0.3%. The long-history rate in #226 depends on context, KV reuse and expert residency as well as the API path.
 

@@ -3,9 +3,9 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Recover the full single-session gain in two reviewable changes. Third topic is grouped MoE. Only issue #226 is public.
-- **Current action** — Home Lab GPU fmtpr b50d0384eb40, flongpub c4dcd3970dd8, realq35 61377f536a29, r145a a79414f56314, r259a df6318221c77, r410a 565793ade651, xcap fa85b91a9db4. CPU none.
-- **Next action** — Validate fmtpr, flongpub, realq35 and xcap. Tie each A/B table to the relevant worker and K settings.
-- **Local evidence** — Single-slot A and B, C and joint explicit timings in upstream README. Pending WORKLOG.md and results/workloads/qwen4/upstream-{grouped,joint}-native.csv for six-order check. Logs in build/upstream. Open Glimmer files are outside this phase.
+- **Current action** — Home Lab GPU flongpub c4dcd3970dd8, realq35 61377f536a29, r145a a79414f56314, r259a df6318221c77, r410a 565793ade651, xcap fa85b91a9db4, u145a 67abb9d9be00, u259a 2cc356f0dd42, u410a 148bbc46d40e. CPU none.
+- **Next action** — Check flongpub and realq35. When the private run passes, swap GPU assignments for C and the integration before the first dedicated A/B run. Recompute six-order native-cap medians after xcap.
+- **Local evidence** — A/B and C speed tables generated in build/upstream/pr-{a,b,c}.md from upstream README. Six-order native-cap CSVs and current log still pending. Home Lab outputs under build/upstream. Open Glimmer files are outside this phase.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
@@ -61,6 +61,28 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-28 23:53 UTC — Checked all three draft previews and the accompanying local reproduction ZIP. Extraction verified the stand-alone coding fixture and long input digest, Bash examples, links and patch application. Use qengine-sm86-repro.zip for attachment only if approved later. Drafts in build/upstream derive from the tracked README.
+
+### 2026-12-28 23:52 UTC — Run the original 410k single GPU 1 workload, unshared table and default system prefix budget, fresh processes. Logs u410ar-*.log in build/upstream. Record resident groups, prefixes, IDs and times for each arm. Job 148bbc46d40e.
+
+### 2026-12-28 23:52 UTC — Run the original 259k single GPU 1 workload, unshared table and default system prefix budget, fresh processes. Logs u259ar-*.log in build/upstream. Record resident groups, prefixes, IDs and times for each arm. Job 2cc356f0dd42.
+
+### 2026-12-28 23:52 UTC — Run the original 145k single GPU 1 workload, unshared table and default system prefix budget, fresh processes. Logs u145ar-*.log in build/upstream. Record resident groups, prefixes, IDs and times for each arm. Job 67abb9d9be00.
+
+### 2026-12-28 23:52 UTC — Dedicated run preflight
+
+Checked the three independent branches and the integration, the unshared HISTORY runner and the original replay271.sh environment. Original 6 GB archive, Qwen4 checkpoint, 96 MiB graph budget, no draft or DFlash. The stock/off/on order rotates independently for A, B and combined. This gives a direct PR comparison on the same PCIe 4.0 ×16 GPU as #226 without concurrent model activity. The paired version still provides the commit-by-commit comparison.
+
+### 2026-12-28 23:51 UTC — A/B public multi-session checks
+
+b50d0384eb40 completed 90 cases per GPU. Paired A and B each verified 131,328 IDs including the controls and matched input, cache, step and MTP counters. At K=1 the decode difference remained under 0.2% for both at four and eight sessions. B sped up prefill by 4.84% and 4.48%. Used medians for the three candidate tables in the existing upstream README. Generated disposable draft previews in build/upstream. No PR publication.
+
+### 2026-12-28 23:44 UTC — Match the original single-GPU measurement separately
+
+In the dedicated GPU 1 replay include both A and B independently, off and on, alongside stock, the integration off and on and the lab rebuild. The parallel tests change the system-prefix reserve and share a pinned table on a 64 GB host. Each of A, B and the integration will see the same three orderings against stock in this control. Use a fresh process per load and the default system-prefix budget. Reuse the separate output audit. No extra switches or code changes.
+
+### 2026-12-28 23:42 UTC — Tightened the reproduction archive to include only the cited bench programs and evidence, the public fixture and the patch set. Verified extracted code imports, input digest, patch application and Bash syntax. Added a direct entry point to the existing upstream README. The first private eight-slot pair puts C on PCIe 4.0 ×16 and the integration on PCIe 3.0 ×4. Reversing them will give each a clean comparison on the same card as the historical result. Preserve per-wave median time to first token and session rate range from those logs.
 
 ### 2026-12-28 23:40 UTC — Checked the one-slot table against the public run CSVs. Each reference used the same card as the corresponding branch. Keep paired trials distinct from the planned single-process GPU 1 check in #226 conditions.
 
