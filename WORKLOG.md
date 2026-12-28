@@ -2,12 +2,38 @@
 
 ## Resume here
 
-- **Phase** — P1 real-model MTP validation and profiling on main (QEngine 2.7.1, build ee3a87898cc3).
-- **Current action** — Complete. No pending experiment jobs or changes outside this checkpoint. Guarded K0 matched 96 turns in 256.534 s. K1/K2 verified directly. Broker unchanged.
-- **Next action** — Next experiment: measure the guarded build with overlapping long histories and prefix hits against the same QEngine release before server adoption.
-- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows, inspect queue status and build/p1*.log and build/p1*.jsonl before retrying. Broker unchanged.
+- **Phase** — P1 long cached sessions then P2 stock PP, main, QEngine 2.7.1.
+- **Current action** — 21bd7862c67d succeeded. PP job a6d1449ed1c2 active, build/long-ppbig*.log.
+- **Next action** — Check PP cache hits, per-stage GPU utilization and critical kernels. Append to same results.
+- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/long* before rerunning. Broker unchanged.
 
 ## Journal
+
+### 2026-12-28 14:15 UTC — [Fixed-order control](docs/OPENCODE-MTP.md#eight-long-histories-with-prefix-reuse) matched all 12288 IDs, cache lengths, draft counts and step sizes. HTTP aggregate 657 to 819 tok/s with unequal replies. Both PP cards loaded all local experts.
+
+### 2026-12-28 14:12 UTC — Submitted PP pair with separate Nsight run between repeats. Native library, FLASH_PAR=pp, no fast arm.
+
+### 2026-12-28 14:12 UTC — Guarded reverse HTTP 23.769 / 5.055 / 4.884 s, native 27.623 / 6.551 / 6.352 s. These are throughput observations only.
+
+### 2026-12-28 14:10 UTC — Native refbig2 also differed from native refbig1 on all 24 complete HTTP messages, despite 16/16 hits. Schedule varied. Use start_begin, set_sampling, 2048-row prefill calls, start_finish and step_batch.
+
+### 2026-12-28 14:09 UTC — 16/16 hits at 6 GB for both builds. 20 cached steps, 310.919 ms span. Exclusive gate 66.382 ms, W8 45.306, down 37.777, H2D 3.416. Capture inputs have eight distinct lengths per wave.
+
+### 2026-12-28 14:06 UTC — Queued reverse HTTP and direct control. Keep token traces under ignored build/.
+
+### 2026-12-28 14:06 UTC — Guarded 6 GB hit all 16 continuations, 286086 cached and 464 fresh tokens over two waves. Check repeatability in reverse order.
+
+### 2026-12-28 14:04 UTC — 2 GB HTTP comparison had different admission order and cache coverage, 5/3 vs 6/4 hits. No equivalence claim. Compare native repeats and fixed-order engine calls.
+
+### 2026-12-28 14:03 UTC — Queued 6 GB fast/native control and cached fast Nsight capture after 2 GB pair.
+
+### 2026-12-28 14:02 UTC — Native 2 GB archive overflowed (build/long-ref1.log). Only 5/8 then 3/8 requests reused history. Test capacity before interpreting kernel effects.
+
+### 2026-12-28 14:00 UTC — Launched native then guarded with identical HTTP settings, forced step_batch and K1.
+
+### 2026-12-28 14:00 UTC — Use eight 18k slices from parallel_ab.py histories over loopback without touching broker settings. Inspect HTTP timing and output digests.
+
+### 2026-12-28 13:59 UTC — Use local history traces, QEngine server API and Nsight traces to verify cache hits, output equality and bottlenecks before measuring two-card PP.
 
 ### 2026-12-28 13:57 UTC — Home Lab 067d63f45e8e exited 0. [Final K0 replay](docs/QENGINE-271.md#single-session-regression-check-after-the-mtp-changes) matched 30,885 output IDs and all cache and prompt lengths, +41.89% throughput vs historical native. No new full-logit audit. No service changes.
 

@@ -142,3 +142,22 @@ Nine rows leave the specialized path, so seven drafts are better here. The recor
 | 2.7.1, 98,304 KV | 0 | 576.34 | 290.60 |
 
 The difference from the best v32 run is −2.1% in generation and about 1% in total time. Eliminating cold experts made almost no difference in this experiment. This does not exclude delays during simultaneous admission of eight requests when the cache shares VRAM with active slots. Eight inputs total 111,496–111,501 tokens before responses, so reducing the working pool to 98,304 would lose concurrency. To check causes with eight requests, use identical inputs with a common decode start and account for copies per step. The configured profile above retains the large pool.
+
+## Eight long histories with prefix reuse
+
+QEngine 2.7.1, Qwen4 KF4 DenseINT8, K=1, eight dynamic slots, 229376 shared KV tokens, 96 MB graphs. [Per-request results](../results/workloads/mtp-long.csv) measure the server in the existing broker image over loopback, without broker queues or CLI calls. Each wave starts eight simultaneous chat requests, temperature 0, seed 1234, 512 output tokens each, including reasoning. Both builds force step_batch. Follow-ups use fixed assistant and user messages so different generations cannot change subsequent inputs.
+
+Use the [parallel client's](../opencode/parallel_ab.py) eight windows, ending 4000 + 300 × session tokens before the end (another 24000 for session 7). Decode the preceding 18000 tokens into each review prompt. The three waves contain 142927, 143159 and 143391 prompt tokens after templating. The private fixture and runner are under Home Lab `mtp-rows/build/long*`.
+
+At the default 2 GB host archive, logs reported archive eviction. Native reused 5 then 3 prefixes, guarded 6 then 4 (bf21fdafdf8c). Their times include unequal work. At 6 GB both reused all 16 prefixes, leaving 29 new tokens per request. Jobs 542459dc8075 and 21bd7862c67d reversed order between repeats, with a fresh server per build. No broker settings changed.
+
+| Build, 6 GB archive | Cold wave, s | Cached wave, s | Cached group tok/s | Mean session decode tok/s | Median cached TTFT, s |
+|---|---:|---:|---:|---:|---:|
+| Native TP1 | 27.945 | 6.232 | 657 | 100.8 | 0.969 |
+| Guarded TP1 | 23.711 | 5.002 | 819 | 122.0 | 0.635 |
+
+Group rate divides 4096 by mean client wall time including admission and prefill. Session rate and TTFT come from QEngine timings. CSV wave 0 is cold, 1–2 cached. “big” denotes 6 GB. Equality columns compare the complete returned message and draft counts to ref1 or refbig1 at the same budget. Even native against itself matched 0/24 complete messages under dynamic scheduling. Admission order varied. HTTP timings describe fixed output lengths only.
+
+**Fixed-order check** (21bd7862c67d). Replay the exact refbig1 prompt IDs shortest first per wave, start_begin → greedy sampling → prefill_more in 2048-token budgets → start_finish. Admit all eight before step_batch. Native and guarded matched 12288/12288 output IDs, all cache lengths, draft counters and per-step output lengths. Cached generation alone took 4.950 + 4.962 vs 4.131 + 4.144 seconds (+19.8% throughput). One pair, without a full logit audit.
+
+**[Nsight Systems](../results/nsys/mtp-long.csv)** (542459dc8075). Profile calls 16–35 with eight active slots in wave 1 separately from timing runs. On GPU 1 the guarded path spent 66.38 of 310.92 ms exclusively in sm86_gate_rows, 45.31 in gemv_w8p_kernel and 37.78 in sm86_down_rows. Host-to-device copies occupied only 3.42 ms without overlap. The largest W8 shape was 768 blocks × 96 threads (21.35 ms summed). [Prior counters and rejected lookahead](P1-DISPATCH.md#isolated-follow-ups-on-gpu-0) favor testing gate/up weight traffic first.
