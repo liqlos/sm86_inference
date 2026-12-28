@@ -2,12 +2,18 @@
 
 ## Resume here
 
-- **Phase** — Investigate Qwen4 PP cache and idle gaps, narrow gains and NemoChonk communication, main, QEngine 2.7.1.
-- **Current action** — Complete on main. No jobs or deployment. Broker idle, native Qwen4 alias, archive 6 GB. PP fork prototype disabled. Fixed HTTP branches +4.8% group rate, all visible continuations bypassed it.
-- **Next action** — For PP investigate final-session lag separately from live-end saves. For M5 use per-stage timings before changing transport. No eight-way M5 rerun after earlier restart.
-- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/{cachepp,pipe,nemo}* before rerunning. Keep Qwen4 broker at 6 GB.
+- **Phase** — Assess Qwen4 PP claims, automatic selection and upstream scope, main. Evaluate single-3090 Glimmer next.
+- **Current action** — Review complete on main. No active jobs, service changes or public submission. No kernel changes in this review.
+- **Next action** — Propose isolated single-3090 Q35 grouped gate/up selection before porting. Preserve the full lab baseline for comparison. Next model candidate is Glimmer INT4 on one card.
+- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. No jobs or deployment. Keep Qwen4 broker at 6 GB.
 
 ## Journal
+
+### 2026-12-28 16:05 UTC — Checked Home Lab qengine/state/m5-asym with summary.py on upstream-2048.log and sample-2432a.log. QEngine 2.7.0 experiment b0a1038, 131.4 → 225.9 weighted decode tok/s but kl.txt reports only 497/512 top-1 matches. Keep separate from equivalent-output work. No Glimmer INT4 weights in the broker model store. [Native setup](https://github.com/bpx03/QEngine/blob/v2.7.1/docs/models/muse-glimmer-1.5.md) supports a 24 GB card with assistant.
+
+### 2026-12-28 16:05 UTC — Recomputed [PP](docs/P1-DISPATCH.md#preserving-forks-in-two-stage-pp) from e2d93f9e04c1 and c46796a1beda. Fixed forks only, group +4.8%, direct decode +0.46%. Across 32 HTTP requests per arm, mean TTFT 634 → 444 ms consists of approximately 197 → 131 ms server queue plus 437 → 313 ms prompt time (server/core/stats.py). No combined PP build measurement. Verified upstream main = v2.7.1 at 6c62e6df. [Contribution rules](https://github.com/bpx03/QEngine/blob/v2.7.1/CONTRIBUTING.md) request an issue first, default off and at least three alternating runs per variant. Use the existing server pick_par decision, then select per worker, weight format and graph shape.
+
+### 2026-12-28 16:03 UTC — Bound the next decision using replay CSVs and primary QEngine sources. Separate pure decode, HTTP group time and TTFT. Verify the release, model support, link detection and local weights before recommending a PR scope.
 
 ### 2026-12-28 15:57 UTC — a1c2fc3f2ea2 succeeded. Visible v0 and v1, 32/32 continuations live, 114–120 ms checkpoint writes per wave. Group 970 → 885 tok/s in one pair due to slower last session, patch path never taken. Verified all 26 sanitized waves, 18 tests, Ruff and patch application. Both GPUs idle, service available.
 
