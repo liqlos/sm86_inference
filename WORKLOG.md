@@ -4,8 +4,8 @@
 
 - **Phase** — NemoChonk Nano 95B MXFP4, QEngine 2.7.1 on two RTX 3090s, main. Seek faster inference with identical results.
 - **Current action** — GPU jobs forced 7f7360552f18. CPU none.
-- **Next action** — Wait for Home Lab connectivity while preserving 7f7360552f18 state as unknown. Verify logs and do not relaunch the old load automatically.
-- **Local evidence** — Stock-c 131.457, 2432 asym-c 228.855 tok/s. 0/12 identical responses. No accuracy claim, single observation.
+- **Next action** — Recheck connectivity and 7f7360552f18. Inspect power and previous boot first. After recovery build m5-host-relay.patch and the --tf/trace drivers CPU-only. No GPU allocation until safe.
+- **Local evidence** — 6428fd8 contains verified sampled rates. Local event model 279/279 including both negative controls. Server offline during 7f7360552f18. Retrieve runs/forced.power.csv and check the previous boot before any further GPU work.
 - **Recovery** — Home Lab /home/aleksei/Projects/homelab/ai/qengine/state/sm86_low_level. Check gpuq and build/ before any retry. Keep the 2.7.0 reference in ../m5-asym intact. No broker change.
 
 ## Workstreams
@@ -63,6 +63,10 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 evaluated as independent single-card runs on both RTX 3090s. The L2 hint was rejected. [Native history traces](README.md#glimmer-on-coding-histories) now separate cold admission and resident prefixes. Rejected alternative global attention loaders and instruction schedules. Preserve the measured 33–64 row dispatch as a lab experiment. No new profile for the broker.
 
 ## Journal
+
+### 2026-12-29 04:07 UTC — Candidate checkpoint before waiting for the host
+
+Two source reviews covered the routed union, per-CTA writes, VMM peer visibility, rank ordering and arena dependencies. Corrected the placement of a kernel comment. engine/patches/2.7.1/m5-host-relay.patch applies independently to 6c62e6d with m5-tf-rows.patch. No experimental device run yet. Broker timed out, Tailscale peer offline since about 04:01 UTC.
 
 ### 2026-12-29 04:06 UTC — Speed controls archived
 

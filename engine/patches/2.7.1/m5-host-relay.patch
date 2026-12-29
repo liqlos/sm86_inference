@@ -1,0 +1,541 @@
+diff --git a/src/models/mistral5/kernels/moe.cuh b/src/models/mistral5/kernels/moe.cuh
+index 74c2a32..fcb4b8e 100644
+--- a/src/models/mistral5/kernels/moe.cuh
++++ b/src/models/mistral5/kernels/moe.cuh
+@@ -1,6 +1,12 @@
+ // Latent all-reduce: sum of the 10 expert partials of this card, all-reduce over the cards (768 values), RMS norm
+ // (weight applied here, the factor as 8 partials for latent up). The expert GEMVs are Tc<F4> (w1) and Col<F4> (w2). Piece of kernels.cuh.
+-struct LatP { Ex e; const float* part; const bf16* nw; bf16* x; float* ss; };
++struct LatP {
++    Ex e; const float* part; const bf16* nw; bf16* x; float* ss;
++    uint4* relay = nullptr;
++    const int* ids = nullptr;
++    const float* extra = nullptr;
++    int cut = NEXP;
++};
+ struct LatAr {
+     LatP p;
+     M5_XW_MEMBER                                         // xw: the layer's words of the exchange; this job leaves its start there (moe_tab.cuh)
+@@ -36,9 +42,29 @@ struct LatAr {
+ #pragma unroll
+         for (int j = 0; j < 3; j++) nw[j] = lo(p.nw[3 * w + j]);   // beside the GEMVs' weights a trip of its own at the end takes 1 to 2 us
+ #pragma unroll
+-        for (int e = 0; e < TOPK; e++)
++        for (int e = 0; e < TOPK; e++) {
++            const int off = e * LAT + 3 * w;
++            if (p.relay && p.ids[row * ISS + e] >= p.cut) {
++                // The peer computed the original rank-1 slice. Keep its slot in the
++                // rank-1 sum and do not round or combine it with the rank-0 slice.
++                uint4* dst = p.relay + ((row * NSL + p.e.slot) * TOPK + e) * LW + w;
++                if (p.extra) {
++                    const float* t = p.extra + row * W2S + off;
++                    stw(dst, __float_as_uint(t[0]), __float_as_uint(t[1]), __float_as_uint(t[2]), tag);
++                } else {
++                    const u64 start = gtimer();
++                    uint4 v;
++                    for (unsigned it = 0; (v = ldw(dst)).w != tag; ++it)
++                        if ((it & 4095u) == 4095u && gtimer() - start > WAIT_NS) __trap();
++                    // Conditional sends can skip a full turn of the tag counter.
++                    ((volatile uint4*)dst)->w = 0;
++                    a[0] += __uint_as_float(v.x), a[1] += __uint_as_float(v.y), a[2] += __uint_as_float(v.z);
++                    continue;
++                }
++            }
+ #pragma unroll
+-            for (int j = 0; j < 3; j++) a[j] += part[e * LAT + 3 * w + j];
++            for (int j = 0; j < 3; j++) a[j] += part[off + j];
++        }
+         ex_send(p.e, row, LW, w, tag, a[0], a[1], a[2]);
+         PMARK(pr, 2);
+         float s[3] = {0.f, 0.f, 0.f};
+diff --git a/src/models/mistral5/kernels/prefill_gemm.cuh b/src/models/mistral5/kernels/prefill_gemm.cuh
+index c13f42f..be53839 100644
+--- a/src/models/mistral5/kernels/prefill_gemm.cuh
++++ b/src/models/mistral5/kernels/prefill_gemm.cuh
+@@ -181,6 +181,7 @@ struct PfG {
+     const char* w2; const bf16* x2; int nb2;             // JOIN: a second matrix (bf16 rows in order, LATR_C columns of it after LATR_C columns) and its inputs [T][32 nb2]; its sums get the row factor of ts
+     const bf16* xg[NG];                                  // I8S: inputs of the columns of every card, rows of GOR values
+     const char* x8; int ldx8; const float2* fu; const unsigned char* xe; char* y8; unsigned char* ye; const unsigned char* lo;
++    int first_expert = 0, end_expert = NEXP;
+     const char* am; int a0, an;                          // experts a0 .. a0 + an - 1 lie at `am`: copied there ahead of their layer (Prefill::bring). XTAB (moe_tab.cuh): am is the layer's table, a0 the half (0: w1, 1: w2), an 0; one card: an is the piece of EXH of w2's columns (k_pf_exp2)
+ };
+ constexpr unsigned PF_LANE = 0xfffe;                     // XTAB, a table word during one block of a prompt: this expert's units are not the card's in this block (the processor lane, prefill_lane.cuh)
+diff --git a/src/models/mistral5/kernels/prefill_gemm8.cuh b/src/models/mistral5/kernels/prefill_gemm8.cuh
+index 53db723..86b3ca4 100644
+--- a/src/models/mistral5/kernels/prefill_gemm8.cuh
++++ b/src/models/mistral5/kernels/prefill_gemm8.cuh
+@@ -102,7 +102,7 @@ template <int N, int NB, int LDY, int PER> __global__ void __launch_bounds__(256
+             cnt = ldgv(p.ul + 3 * unit + 2);
+             const int* xi = p.xi + (size_t)unit * TOK;
+             const unsigned r0 = ldgv(xi + k0), r1 = k1 < TOK ? ldgv(xi + k1) : 0u;
+-            if (unit >= (int)un) return;
++            if (unit >= (int)un || ex < p.first_expert || ex >= p.end_expert) return;
+             if constexpr (XTAB) if (((const unsigned short*)p.am)[2 * ex + p.a0] == PF_LANE) return;   // the processor lane has this expert in this block
+             const unsigned s0 = sm32(sm), wo = s0 + q0 * 16, xo = s0 + M::X + x8_at(q0), wr = s0 + warp * 512 + lane * 8, zero = opaque(0);
+             const int row = part * XS8 + warp * 16;
+@@ -300,7 +300,7 @@ template <int N, int NB, int LDX, int PER> __global__ void __launch_bounds__(256
+     const int q0 = threadIdx.x, lane = q0 & 31, warp = q0 >> 5, g = lane >> 2, t = lane & 3, unit = blockIdx.x / p.slabs, part = blockIdx.x % p.slabs, nb = p.nb;   // nb: 4 n + 2, + 3 or + 4
+     const unsigned un = ldgv(p.nu), ex = ldgv(p.ul + 3 * unit), o = ldgv(p.ul + 3 * unit + 1);
+     const int cnt = ldgv(p.ul + 3 * unit + 2);
+-    if (unit >= (int)un) return;
++    if (unit >= (int)un || ex < p.first_expert || ex >= p.end_expert) return;
+     if constexpr (XTAB) if (((const unsigned short*)p.am)[2 * ex + p.a0] == PF_LANE) return;   // the processor lane has this expert in this block
+     const int k0 = q0 >> 2;                              // a thread copies the slots q0 and q0 + T of the activations and 32 rows of column k0 of the weights
+     const bool h0 = k0 < cnt, h1 = k0 + T / 4 < cnt;
+diff --git a/src/models/mistral5/kernels/router_prefill.cuh b/src/models/mistral5/kernels/router_prefill.cuh
+index 5acf328..acafb97 100644
+--- a/src/models/mistral5/kernels/router_prefill.cuh
++++ b/src/models/mistral5/kernels/router_prefill.cuh
+@@ -130,6 +130,13 @@ __global__ void __launch_bounds__(1024) k_pf_plan(const int* ids, const float* e
+ }
+ DI float4 load4(const float* p) { return *(const float4*)p; }
+ DI float4 load4(const bf16* p) { const uint2 v = *(const uint2*)p; return make_float4(lo(v.x), hi(v.x), lo(v.y), hi(v.y)); }
++// The two plans assign rows within an expert by independent atomic increments.
++// Each top-k slot needs the inverse map from both cards.
++__global__ void k_pf_import(const int* ids, int cut, const int* from, const bf16* src, const int* to, bf16* dst) {
++    const int i = blockIdx.x;
++    if (ids[i] >= cut)
++        ((uint4*)(dst + (size_t)to[i] * LAT))[threadIdx.x] = ((const uint4*)(src + (size_t)from[i] * LAT))[threadIdx.x];
++}
+ // y[card][token][256]: the token's ten rows of w2's output, summed in the order of k, by column owner; of the tokens from t0 to t1 of T
+ template <class E> __global__ void k_pf_sum10(const E* o, const int* inv, int T, float* y, int t0, int t1) {
+     const size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+diff --git a/src/models/mistral5/kernels/step_gemv_rows.cuh b/src/models/mistral5/kernels/step_gemv_rows.cuh
+index 5440490..2a7baeb 100644
+--- a/src/models/mistral5/kernels/step_gemv_rows.cuh
++++ b/src/models/mistral5/kernels/step_gemv_rows.cuh
+@@ -82,7 +82,11 @@ template <int FMT, int IN> struct Prep {
+ // Non-zero columns of a w2 for one row, as the w1 epilogue leaves them: per piece of 32 columns a list of words {value in fp16, place << 16} in column order and a count
+ // {tag, count}. place: offset of the column inside a warp's K pieces of the tile (step_gemv_col.cuh) in units of a column, the number of the piece from bit 12 on.
+ // A reader waits for the count of its step and layer, so the list is its own signal.
+-struct ListP { unsigned *ent, *cnt; int pieces; unsigned tag; };   // of a row or a user: [pieces][32], [pieces]; tag: layer
++struct ListP {
++    unsigned *ent, *cnt; int pieces; unsigned tag;
++    const char *peer1 = nullptr, *peer2 = nullptr;
++    int cut = NEXP;
++};   // of a row or a user: [pieces][32], [pieces]; tag: layer
+ DI unsigned list_tag(const ListP& l, const Ctl* ctl, int row) { return (ctl->cnt[row] * 64u + l.tag) << 6; }
+ template <int FMT, int K> DI unsigned list_word(float v, int piece, int col) {
+     const unsigned h = h16(v), j = piece % K, unit = ccol(FMT);   // a value that is zero only in fp16 keeps its place: -0
+@@ -92,7 +96,7 @@ template <int FMT, int K> DI unsigned list_word(float v, int piece, int col) {
+ // Tc for rows 8 grp .. 8 grp + 7 of the p.nr rows of a step; lanes 4 n .. 4 n + 3 hold the inputs of the n-th of them. IN_HEAD, IN_RAW: converted here, else by a Prep in
+ // the same launch: the block has its first weights under way before it waits for that.
+ // The routed experts of a step, one entry for up to 8 users (UnionJ)
+-struct UnionL { int id[TOPK * MAXR], user[TOPK * MAXR][8], ord[TOPK * MAXR]; };   // expert (-1: no entry), row << 4 | slot (-1: none); all users by expert: user | expert << 16
++struct UnionL { int id[TOPK * MAXR], user[TOPK * MAXR][8], ord[TOPK * MAXR], orig[TOPK * MAXR], count; };   // expert (-1: no entry), row << 4 | slot (-1: none); all users by expert: user | expert << 16
+ // E_LIST: squared ReLU, rounded, as lists for a ColL of LK pieces per warp; a block holds the two tiles of a piece. PS: chunks per partial sum, as many as a warp of Tc has
+ enum { E_LIST = 3 };
+ // GR: groups of 8 rows that a block takes one after the other on the weights in its registers
+@@ -736,7 +740,11 @@ template <bool CHUNK_SUMS, int LK, int AHEAD = 1, bool CTR = false> struct ExS {
+     static constexpr int RU = MAXR;
+     struct Ck { uint2 v[8]; uint4 sc; };
+     DI void run(int blk, int, u64*) const {
+-        const int lane = threadIdx.x & 31, g = lane >> 2, q = lane & 3, per = p.rpe / 16, warps = nblk * (blockDim.x >> 5), N = p.nr * TOPK * per;
++        const int lane = threadIdx.x & 31, g = lane >> 2, q = lane & 3, per = p.rpe / 16, warps = nblk * (blockDim.x >> 5);
++        // The union is sorted by expert. Walk the second rank's cold suffix backwards
++        // after the local list, keeping the users and their original weights.
++        const int n = un->count, end = n * per;
++        auto entry = [&](int i) { return i < end ? i / per : 2 * n - 1 - i / per; };
+ #ifdef M5_XTAB_ON
+         if (p.wc) {                                       // the exchange: the union job found a half in no slot: the host sends copies and the entries' places, then the ready word (as Tc<F4>)
+             const unsigned w = ldv(p.wc);
+@@ -753,7 +761,13 @@ template <bool CHUNK_SUMS, int LK, int AHEAD = 1, bool CTR = false> struct ExS {
+             k.sc = ldcs(cp + 8 * tc_blk(F4) + g * 16);
+         };
+         auto at = [&](int i) -> const char* {         // tile i of the list, or 0 behind its end
+-            if (i >= N) return nullptr;
++            if (i >= end) {
++                if (!ls.peer1 || i >= end * 2) return nullptr;
++                const int e = un->orig[entry(i)];
++                if (e < ls.cut) return nullptr;
++                return ls.peer1 + (u64)e * p.estride + (u64)(i % per) * tc_tile(F4, 24);
++            }
++            if (!ls.peer1 && ls.cut < NEXP && un->orig[i / per] >= ls.cut) return nullptr;
+ #ifdef M5_XTAB_ON
+             const int id = p.wc ? (int)ldv((const unsigned*)un->id + i / per) : un->id[i / per];   // behind the wait and past L1: the host may have written the place
+ #else
+@@ -779,14 +793,15 @@ template <bool CHUNK_SUMS, int LK, int AHEAD = 1, bool CTR = false> struct ExS {
+                 two = false, nc = claim(1);
+             }
+             const char* wn = at(ni);
+-            const int u = i / per, in = un->user[u][g], o0 = un->user[u][2 * q], o1 = un->user[u][2 * q + 1];
++            const int offset = i < end ? 0 : p.nr * TOPK;
++            const int u = entry(i), in = un->user[u][g], o0 = un->user[u][2 * q], o1 = un->user[u][2 * q + 1];
+             const uint4* xb = (const uint4*)(p.x + (max(in, 0) >> 4) * p.xr) + q;
+             float r[4][4];
+ #pragma unroll
+             for (int a = 0; a < 4; a++) r[a][0] = r[a][1] = r[a][2] = r[a][3] = 0.f;
+             float s[4] = {0.f, 0.f, 0.f, 0.f};
+             unsigned to = 0u;                         // how far behind its place the tile goes besides (moe_keep.cuh)
+-            if constexpr (KEEP) to = w1_to(p, un->id[i / per]);
++            if constexpr (KEEP) if (i < end) to = w1_to(p, un->id[u]);
+ #pragma unroll 1
+             for (int c = 0; c < 3; c++) {
+                 const int c2 = c + AHEAD;                 // a tile has three chunks
+@@ -853,7 +868,7 @@ template <bool CHUNK_SUMS, int LK, int AHEAD = 1, bool CTR = false> struct ExS {
+ #pragma unroll
+                     for (int k = 4; k < 32; k <<= 1) on |= __shfl_xor_sync(0xffffffffu, on, k);
+                     if (o < 0) continue;
+-                    const int l = ((o >> 4) * TOPK + (o & 15)) * ls.pieces + piece;
++                    const int l = (offset + (o >> 4) * TOPK + (o & 15)) * ls.pieces + piece;
+ #pragma unroll
+                     for (int k = 0; k < 4; k++) if (v[k] != 0.f) ls.ent[l * 32 + __popc(on & ((1u << (8 * k + g)) - 1u))] = list_word<F4, LK>(v[k], piece, 8 * k + g);
+                     if (g == 0) tile0[j] = __uint_as_float(__popc(on));
+@@ -864,7 +879,7 @@ template <bool CHUNK_SUMS, int LK, int AHEAD = 1, bool CTR = false> struct ExS {
+ #pragma unroll
+                     for (int j = 0; j < 2; j++) {
+                         const int o = j ? o1 : o0;
+-                        if (o >= 0) *(volatile unsigned*)(ls.cnt + ((o >> 4) * TOPK + (o & 15)) * ls.pieces + piece) = list_tag(ls, p.ctl, o >> 4) | __float_as_uint(tile0[j]);
++                        if (o >= 0) *(volatile unsigned*)(ls.cnt + (offset + (o >> 4) * TOPK + (o & 15)) * ls.pieces + piece) = list_tag(ls, p.ctl, o >> 4) | __float_as_uint(tile0[j]);
+                     }
+             } else
+ #pragma unroll
+@@ -956,6 +971,21 @@ template <int FMT, int K, int NW, int UN = 1, int POOL = UN * NW * (K * 32 + 16
+         }
+     }
+     DI void run(int blk, int, u64*) const {
++        int extra = 0;
++        if constexpr (FMT == F4) {
++            static_assert((LAT / 128) % UN == 0);   // a block never straddles expert slots
++            if (un && ls.cut < NEXP && (un->ord[blk * UN / (LAT / 128)] >> 16) >= ls.cut) {
++                if (!ls.peer2) return;
++                extra = 1;
++            }
++        }
++#pragma unroll 1
++        for (; extra >= 0; extra--) {
++            product(blk, extra);
++            if (extra) __syncthreads();
++        }
++    }
++    DI void product(int blk, int extra) const {
+         struct Pool { unsigned list[UN * NW][K * 32 + 16]; float sm[UN * NW][128]; };
+         static_assert(sizeof(Pool) <= POOL);
+         Pool& pool = *(Pool*)shared_pool<POOL>();
+@@ -963,10 +993,10 @@ template <int FMT, int K, int NW, int UN = 1, int POOL = UN * NW * (K * 32 + 16
+         if (wb >= UN * NW || unit >= ng * p.nr * (un ? TOPK : parts)) return;
+         int rg, part, row, l0;
+         bool sk = false;                                  // XTAB: a lane use (moe_tab.cuh XL_ORD): the processor stores this expert's part of the row: no products, no store
+-        const char* w = p.w;
++        const char* w = extra ? ls.peer2 : p.w;
+         if (un) {
+             const int z = un->ord[unit / ng];
+-            rg = unit % ng, part = z & 15, row = (z >> 4) & (XTAB ? 0x7ff : 0xfff), l0 = (row * TOPK + part) * ls.pieces, w += (u64)(XTAB ? (int)((unsigned)z >> 16) : z >> 16) * p.estride;   // (XTAB: a place, up to 65,534)
++            rg = unit % ng, part = z & 15, row = (z >> 4) & (XTAB ? 0x7ff : 0xfff), l0 = ((row + extra * p.nr) * TOPK + part) * ls.pieces, w += (u64)(XTAB ? (int)((unsigned)z >> 16) : z >> 16) * p.estride;   // (XTAB: a place, up to 65,534)
+ #ifdef M5_XTAB_ON
+             sk = (z & XL_ORD) != 0;
+ #endif
+@@ -1011,7 +1041,7 @@ template <int FMT, int K, int NW, int UN = 1, int POOL = UN * NW * (K * 32 + 16
+             float t = 0.f;
+ #pragma unroll
+             for (int k = 0; k < NW; k++) t += pool.sm[f0 + k][at];
+-            if (!sk) ((float*)p.y)[row * p.yr + part * (un ? LAT : RS) + rg * 128 + at] = t;
++            if (!sk) ((float*)p.y)[(row + extra * p.nr) * p.yr + part * (un ? LAT : RS) + rg * 128 + at] = t;
+         }
+         if (rc) {
+             __threadfence();
+diff --git a/src/models/mistral5/kernels/step_rows.cuh b/src/models/mistral5/kernels/step_rows.cuh
+index c3a3181..f0993c5 100644
+--- a/src/models/mistral5/kernels/step_rows.cuh
++++ b/src/models/mistral5/kernels/step_rows.cuh
+@@ -76,7 +76,7 @@ template <int POOL = 4096> struct UnionJ {   // POOL: shared_pool
+         }
+         __syncthreads();
+         const int all = hs;
+-        if (t == 0) at[all] = n;
++        if (t == 0) at[all] = n, un->count = all;
+         __syncthreads();
+         bool keep = false;
+         if constexpr (KEEP) if ((keep = kp.k != nullptr)) {                  // key is free: the experts, then their numbers
+@@ -92,6 +92,7 @@ template <int POOL = 4096> struct UnionJ {   // POOL: shared_pool
+             both = tab_both(tb.t, (int)(srt[f] >> 16));
+             if (tb.lane && tb.xw && ((int)(both & 0xffffu) >= tb.h0 || (int)(both >> 16) >= tb.h0)) both = 0u, mark = (unsigned)XL_ORD;
+ #endif
++            un->orig[u] = (int)(srt[f] >> 16);    // before the w1 keep list substituted its local slot
+             un->id[u] = XTAB ? (int)(both & 0xffffu) : keep ? (int)key[u] : (int)(srt[f] >> 16);
+ #pragma unroll
+             for (int k = 0; k < 8; k++) un->user[u][k] = f + k < e ? (int)(srt[f + k] & 0xffffu) : -1;
+diff --git a/src/models/mistral5/load.cuh b/src/models/mistral5/load.cuh
+index cdbc3c6..17ecb80 100644
+--- a/src/models/mistral5/load.cuh
++++ b/src/models/mistral5/load.cuh
+@@ -323,10 +323,13 @@ static void load_experts(Stager& sg, const Ckpt& ck, Layer& l, const std::string
+         const bool got = g.map_chunks(0, nd, k.s, nullptr, false);
+         MCHECK(got || hot < NEXP, "card %d: cannot allocate the %d experts per layer in VRAM", r, hot);
+         MCHECK(got, "card %d: no VRAM for %d experts per layer; set M5_COLD (experts per layer in host RAM) higher", r, hot);
+-        MCHECK(g.map_chunks(nd, nx, k.s, nullptr, false, numa), "card %d: no host memory (NUMA node %d) for %d experts per layer", r, numa, NEXP - hot);
++        MCHECK(g.map_chunks(nd, nx, k.s, nullptr, k.relay != nullptr || k.share_cold, numa), "card %d: no host memory (NUMA node %d) for %d experts per layer", r, numa, NEXP - hot);
+         m->p = g.base, k.used += nd * g.chunk;
+     }
+-    if (exp8) l.lo1 = k.mal<unsigned char>((u64)NEXP * Er + 4), l.lo2 = k.mal<unsigned char>((u64)NEXP * LAT);
++    if (exp8) {
++        auto scales = [&](size_t n) { return k.share_cold && xr ? k.seen<unsigned char>(n) : k.mal<unsigned char>(n); };
++        l.lo1 = scales((u64)NEXP * Er + 4), l.lo2 = scales((u64)NEXP * LAT);
++    }
+     const int N = 64;
+     for (int e0 = 0; e0 < NEXP; e0 += N) {
+         auto T = [&](int e, const char* w, const char* what, long long a, long long b) { return ck.get(f + "experts." + std::to_string(perm ? perm[e0 + e] : e0 + e) + "." + w + "." + what, "U8", {a, b}).data; };
+diff --git a/src/models/mistral5/prefill.cuh b/src/models/mistral5/prefill.cuh
+index b044c74..c6635ba 100644
+--- a/src/models/mistral5/prefill.cuh
++++ b/src/models/mistral5/prefill.cuh
+@@ -205,7 +205,7 @@ struct Engine::Impl::Prefill {
+             if (!owns && ng_pick(true, false, false, false) && lane_rows((int)C, true) > 0) p.lat8e = k.mal<char>(C * LAT);
+             if (owns || p.lat8e) {
+                 const u64 N = C * TOPK;
+-                p.pl = {k.mal<int>(N), k.mal<int>(N + NEXP * PF_TOK), k.mal<int>(N), k.mal<int>(3 * (N / (PF_TOK / 2) + NEXP)), k.mal<int>(1), k.mal<float>(N), k.mal<float>(C), k.mal<float2>(N + NEXP * PF_TOK)};
++                p.pl = {k.mal<int>(N), k.mal<int>(N + NEXP * PF_TOK), e.pf_from < NEXP && r == 0 ? k.seen<int>(N) : k.mal<int>(N), k.mal<int>(3 * (N / (PF_TOK / 2) + NEXP)), k.mal<int>(1), k.mal<float>(N), k.mal<float>(C), k.mal<float2>(N + NEXP * PF_TOK)};
+             }
+             if (!scratch(r)) p.arena = k.seen<char>(asz);
+             if (e.link.p2p) { CU(cudaStreamCreate(&p.cf)); CU(cudaStreamCreate(&p.ci)); for (cudaStream_t& v : p.cx) stream_of(v, first); if (flex) for (cudaStream_t& v : p.other) stream_of(v, !first); }
+@@ -1507,6 +1507,9 @@ struct Engine::Impl::Prefill {
+     void s2(const PfLane& n, int b) { s2(n, b, {n}); }
+     void s2(const PfLane& n, int b, const std::vector<PfLane>& ln) {
+         const int T = n.T, N = T * TOPK;
++        const bool relay = e.pf_from < NEXP && e.c[0].L[b].lo1 && e.c[1].L[b].lo1;
++        const bf16* remote = nullptr;
++        const int* remote_inv = nullptr;
+         const bool ahead = byown && planned.b == b && !n.t0 && planned.T == T;
+         const bool erl = pearly && early_at.b == b && !n.t0 && early_at.T == T && ln.size() == 1;   // plan_early() has made the lists, the latents and the lane's record
+         cards([&](int r, Card& k, PfCard& p) {
+@@ -1553,6 +1556,11 @@ struct Engine::Impl::Prefill {
+                 here(r, k, 0);
+             }
+             if constexpr (XTAB) g1.am = g2.am = (const char*)L.xt, g1.a0 = 0, g2.a0 = 1;   // by place (expert_off)
++            if (relay && r == 1) {
++                g1.end_expert = g2.end_expert = e.pf_from;
++                // k_pf_level traverses all rows. Make it a no-op for the skipped tail.
++                CU(cudaMemsetAsync(ye, 0, (u64)N * 16, k.s));
++            }
+             if (i8) experts8(r, k, g1, g2, L, N, lat8, (char*)a1, ye, true, byown ? PKB : LAT, N + LN);
+             else {
+                 gemm<F4, P_EXP>(k, g1);
+@@ -1575,14 +1583,34 @@ struct Engine::Impl::Prefill {
+                 }
+                 ok();
+             };
++            if (relay && r == 1) {
++                CU(cudaStreamWaitEvent(k.s, c[0].eL[ln.front().l], 0));
++                k_pf_import<<<N, LAT / 8, 0, k.s>>>(ids, e.pf_from, remote_inv, remote, inv, (bf16*)o2);
++                ok();
++            }
+             const bool lanewise = this->lanewise || ownf;
+             if (!lanewise) sum(0, T);
++            if (relay && r == 0) {
++                // Finish this rank's sums before reusing its arena for rank 1.
++                if (lanewise) for (auto& q : ln) sum(q.t0 - n.t0, q.t0 - n.t0 + q.T);
++                const Layer& other = e.c[1].L[b];
++                g1.w = other.ew1.p, g2.w = other.ew2.p;
++                g1.an = g2.an = 0;
++                g1.first_expert = g2.first_expert = e.pf_from;
++                experts8(r, k, g1, g2, other, N, lat8, (char*)a1, ye, true, byown ? PKB : LAT, N);
++                remote_inv = inv;
++                remote = (const bf16*)o2;
++            }
+             for (auto& q : ln) {                         // lanewise: the first lane's sums leave before the other's are made
+-                if (lanewise) sum(q.t0 - n.t0, q.t0 - n.t0 + q.T);
++                if (lanewise && !(relay && r == 0)) sum(q.t0 - n.t0, q.t0 - n.t0 + q.T);
+                 CU(cudaEventRecord(p.eL[q.l], k.s));
+             }
+             mark(r, 0, "expert sum");
+         });
++        if (relay) {   // rank 1 must finish reading before rank 0 reuses the arena
++            e.c[0].use();
++            CU(cudaStreamWaitEvent(e.c[0].s, c[1].eL[ln.back().l], 0));
++        }
+         for (auto& q : ln) if (ownf) latents_own(q, b, ln[0].l); else latents(q, b, p_at(n), T, ln[0].l);
+         if (n.t0 + T == cur.back().t0 + cur.back().T) bring(b + 1);
+     }
+@@ -1850,6 +1878,7 @@ struct Engine::Impl::Prefill {
+         pearly = ng_pick(true, false, false, false) && ln.size() == 1 && !byown && !solo && e.cfg.exp8 && c[0].lat8e && lane_early() && lane_rows(T) > 0, early_at.b = -1;
+         small = e.link.p2p && !copy && ln.size() == 1 && T <= (e.cfg.link16 ? SMALL_ROWS : SMALL_ROWS32) && xmode & PFX_SMALL;
+         for (PfCard& p : c) p.am.n = xmode & PFX_AHEAD && p.am.most ? (xmode >> 16 & 255) ? std::min(xmode >> 16 & 255, p.am.most) : ahead_count(T, p.am.most, p.am.gbs, p.am.speed) : 0;
++        if (e.pf_from < NEXP) c[1].am.n = std::min(c[1].am.n, e.pf_from - c[1].am.first);
+         fetch_next(0, (int)ln.size());
+         bring(0);
+         for (auto& n : ln) coll(n, nullptr, 0, 2, 0);
+diff --git a/src/models/mistral5/state.cuh b/src/models/mistral5/state.cuh
+index 40f53b5..c2d7390 100644
+--- a/src/models/mistral5/state.cuh
++++ b/src/models/mistral5/state.cuh
+@@ -87,6 +87,8 @@ struct Card {
+     // steps with several rows (step_rows.cuh): converted inputs of the GEMVs (the indexer's query of its own), their sums and norms, expert list
+     unsigned *xp = nullptr, *xq = nullptr; float *xs = nullptr, *rout = nullptr, *gpart = nullptr;   // gpart: GdpW
+     UnionL* un = nullptr;
++    bool share_cold = false;
++    uint4* relay = nullptr;           // rank 1 receives its original expert partials here, before LatAr
+     float* zpart = nullptr;                                 // the shared w1's partial sums of ZS1W (kernels/step_gemv_zero.cuh), where rowzero_on()
+     float2* nz = nullptr; float4 *thr = nullptr, *win = nullptr, *cs = nullptr, *ab = nullptr; float* dots = nullptr;   // head_sample.cuh; all logits of a row for the host
+     ListP le{}, lf{};                 // non-zero columns of w2: of the experts, [row * TOPK + slot]; of the shared expert or dense FFN, [row]
+@@ -230,6 +232,7 @@ struct Engine::Impl {
+     qe_vmm::Range vr[NG];
+     PinPlan pins;                                       // host RAM for the cold experts of all cards (load_pins.h), read once before the cards load
+     std::vector<qe_vmm::Range> xr[NG]; int ncold[NG] = {}; u64 coldb[NG] = {};   // Config::cold: per card the ranges of the routed experts (VRAM, then host memory), experts per layer in host memory
++    int relay_from = NEXP, pf_from = NEXP;
+     int cold0[NG] = {};               // the first expert of a layer whose slices lie in host memory as a whole (NEXP: none)
+     // XTAB (moe_place.h, load_place.cuh): the routed experts by place. The map (one for all cards), per card the range of places, bytes of a place, the table [layer][512][2]
+     XMap xm; qe_vmm::Range xpr[NG]; u64 xpb[NG] = {}; unsigned short* xtab[NG] = {}; int xlayers = 0;
+diff --git a/src/models/mistral5/step.cuh b/src/models/mistral5/step.cuh
+index e7073aa..fb24eaa 100644
+--- a/src/models/mistral5/step.cuh
++++ b/src/models/mistral5/step.cuh
+@@ -28,6 +28,10 @@ Engine::Impl::Impl(const Config& x) : Impl(x, nullptr) {
+     MCHECK(cfg.topk >= 1 && cfg.topk <= KSEL, "topk must be 1..%d", KSEL);
+     MCHECK(HEADM <= 6 || cfg.kv_split, "a copy of the K/V cache on every card (--kv copy, M5_KV=copy) needs 3 cards or 4: the attention of a card holds at most 6 heads");
+     link = link_pick(NG, H, dev, Prefill::lane_pulls(cfg, pf_owner(), cfg.chunk), Prefill::lane_pulls(cfg, pf_owner(), 600), cfg.prompts_host);   // 600: a turn of an agent
++    if constexpr (NG == 2 && !XTAB) if (link.peers && cfg.rows > 1)
++        relay_from = NEXP - std::clamp(env_int("M5_COLD_RELAY", 0), 0, NEXP);
++    if constexpr (NG == 2 && !XTAB) if (link.peers && link.p2p && cfg.exp8 && cfg.chunk)
++        pf_from = NEXP - std::clamp(env_int("M5_PF_RELAY", 0), 0, NEXP);
+     cudaGetLastError();        // peer access "already enabled" is no error, also not for the next check of this thread
+     MCHECK(cfg.ctx <= SEL_NB * 4096, "context of at most %d positions", SEL_NB * 4096);
+     int sel = SEL_NB;                                      // the blocks of a selection in a launch of its own that every card holds at once: four per SM, so a card with fewer than 64 SMs lowers the context
+@@ -73,11 +77,15 @@ Engine::Impl::Impl(const Config& x) : Impl(x, nullptr) {
+         if (const char* t = getenv("M5_TEST_SMS"); t && *t) k.sm = std::max(1, atoi(t));   // test only: block counts as on a card with so many SMs; the bits have to stay the same
+         CU(cudaStreamCreate(&k.s));
+         const u64 R = k.rows;
++        k.share_cold = pf_from < NEXP && r == 1;
++        const u64 lists = R + (relay_from < NEXP && r == 0 ? std::min<u64>(R, 8) : 0);
++        if (relay_from < NEXP && r == 1)
++            k.relay = (uint4*)k.rx(std::min<u64>(R, 8) * NSL * TOPK * LW * sizeof(uint4));
+         k.ctl = k.mal<Ctl>(1, true), k.sig = k.mal<unsigned>(NSIG, true), k.recv = k.rx(R * RBT);
+         k.fstr = cfg.pool ? 1 : cfg.ctx, k.forced = k.mal<unsigned>(R * k.fstr);   // prompts of reset(): with a pool the sequences begin()
+         k.R = k.mal<float>(R * RREC, true);
+         k.ss1 = k.mal<float>(R * SSS, true), k.ss2 = k.mal<float>(R * SSS, true), k.ssl = k.mal<float>(R * SSS, true), k.sso = k.mal<float>(R * SSS, true);
+-        k.y = k.mal<float>(R * YS), k.ydb = k.mal<float>(R * DBS), k.yrd = k.mal<float>(R * RDS + 4, true), k.w2p = k.mal<float>(R * W2S);
++        k.y = k.mal<float>(R * YS), k.ydb = k.mal<float>(R * DBS), k.yrd = k.mal<float>(R * RDS + 4, true), k.w2p = k.mal<float>(lists * W2S);
+         k.pwo = k.mal<float>(R * RS, true), k.psh = k.mal<float>(R * NPS * RS, true), k.pup = k.mal<float>(R * RS, true);   // the all-reduce pads 3,072 to 3,075
+         k.isc = k.counts ? (float*)k.lone<char>(kv_isc_bytes(km, r, (int)R, cfg.ctx), true) : k.mal<float>(R * cfg.ctx, true), k.part = k.mal<float>(R * PTS * 4 * (k.split ? NGRP : 1)), k.ew = k.mal<float>(R * ISS);
+         k.x1 = k.mal<bf16>(R * RS, true), k.x2 = k.mal<bf16>(R * RS, true), k.xo = k.mal<bf16>(R * XOS), k.lat = k.mal<bf16>(R * LAT), k.latn = k.mal<bf16>(R * LAT);
+@@ -94,7 +102,7 @@ Engine::Impl::Impl(const Config& x) : Impl(x, nullptr) {
+             k.un = k.mal<UnionL>(1);
+             if (rowzero_on()) k.zpart = k.mal<float>(zs1_part(1, ERM / 16, 0, 0));   // ZS1W's partial sums of 8 rows: 264 KB
+             k.nz = k.mal<float2>(R * NZW), k.thr = k.mal<float4>(R), k.win = k.mal<float4>(R), k.cs = k.mal<float4>(R * HWARPS), k.ab = k.mal<float4>(R * HWARPS), k.dots = k.mal<float>(HROWS + 1);
+-            k.le = {k.mal<unsigned>(R * TOPK * EPC * 32), k.mal<unsigned>(R * TOPK * EPC, true), EPC, 0}, k.lf = {k.mal<unsigned>(R * (DFR / 32) * 32), k.mal<unsigned>(R * (DFR / 32), true), DFR / 32, 0};
++            k.le = {k.mal<unsigned>(lists * TOPK * EPC * 32), k.mal<unsigned>(lists * TOPK * EPC, true), EPC, 0}, k.lf = {k.mal<unsigned>(R * (DFR / 32) * 32), k.mal<unsigned>(R * (DFR / 32), true), DFR / 32, 0};
+         }
+ #ifdef M5_PROF
+         k.plog = k.mal<u64>((u64)PROF_S * PROF_L * PROF_B * PROF_E, true);
+@@ -102,6 +110,14 @@ Engine::Impl::Impl(const Config& x) : Impl(x, nullptr) {
+     });
+     if (cfg.mtp) par(NG, [&](int r) { c[r].use(), mtp_init(r); });
+     load();
++    if (pf_from < NEXP) {
++        pf_from = std::max(pf_from, cold0[1]);
++        fprintf(stderr, "mistral5: rank 0 computes rank 1 host slices [%d, %d) in INT8 prompts\n", pf_from, NEXP);
++    }
++    if (relay_from < NEXP) {
++        relay_from = std::max(relay_from, cold0[1]);
++        fprintf(stderr, "mistral5: rank 0 computes rank 1 host slices [%d, %d) in up to 8 verification rows\n", relay_from, NEXP);
++    }
+     if (cfg.mtp) par(NG, [&](int r) { c[r].use(), batch_init(r); });
+     MCHECK(cfg.chunk >= 0 && cfg.chunk <= 65536, "chunk of 0..65536 rows");
+     if (cfg.chunk) pf.reset(new Prefill(*this, cfg.chunk));
+diff --git a/src/models/mistral5/step_rows.cuh b/src/models/mistral5/step_rows.cuh
+index 3bde68e..49d4f1e 100644
+--- a/src/models/mistral5/step_rows.cuh
++++ b/src/models/mistral5/step_rows.cuh
+@@ -57,7 +57,12 @@ void Engine::Impl::rows_block(Card& c, int b, int cap) {
+     GemvP rd{}, e1{}, e2{}, up{}, s1{}, s2{};
+     Gather<true> gat{};
+     UnionJ<> uni{c.ids, c.un, R};
+-    uni.kp = keep_of(l.keep);
++    const bool relay = E && !c.pass && !many && R <= 8 && relay_from < NEXP;
++    // The skipped tail must not install cache entries for w1 tiles this rank never read.
++    if (!relay || r == 0) uni.kp = keep_of(l.keep);
++    c.le.cut = relay ? relay_from : NEXP;
++    c.le.peer1 = relay && r == 0 ? this->c[1].L[b].ew1.p : nullptr;
++    c.le.peer2 = relay && r == 0 ? this->c[1].L[b].ew2.p : nullptr;
+ #ifdef M5_XTAB_ON
+     const TabP utb = xtp(c, l, false);
+     uni.tb = utb;
+@@ -74,6 +79,12 @@ void Engine::Impl::rows_block(Card& c, int b, int cap) {
+         up = mat(l.up, c.latn + LATR * r, LAT, c.pup, RS, c.ssl, LAT);
+         gat = {{ex(RB1), c.yrd, l.bias, c.lat, c.ids, c.ew, c.kmin, c.kscale}};
+         lat = LatAr{{ex(RB2), c.w2p, l.lnw, c.latn, c.ssl}};
++        if (relay) {
++            lat.p.relay = this->c[1].relay;
++            lat.p.ids = c.ids;
++            lat.p.cut = relay_from;
++            if (r == 0) lat.p.extra = c.w2p + R * W2S;
++        }
+ #ifdef M5_XTAB_ON
+         xhostrows(gat.p, c, l);
+         if (xsw) lat.xw = utb.xw;                     // the lane of a step: the sum of the ten waits for the second ready word
+@@ -115,12 +126,12 @@ void Engine::Impl::rows_block(Card& c, int b, int cap) {
+                     const GdpWP g6{g1, c.xp, c.xs, c.rout, c.gpart, cP, np2, n64};
+                     const auto w6 = dep(GdpW<2, PL>{g6}, nullptr, 0, cX);
+                     const auto s6 = dep(GdpS{g6}, cX, n64, nullptr);
+-                    if (E) launch(c, "H1 gdp|rd>gat", T2, jobs(pr, np2, Db{gdb}, nd2, dep(BfW<4, PL>{rd, nr6}, nullptr, 0, cR), nr6, dep(Gather<true, PL>{gat.p}, cR, nr6, cU), 1, w6, n64, dep(UnionJ<PL>{c.ids, c.un, R, keep_of(l.keep) M5_TAB_INIT(uni.tb)}, cU, R, nullptr), 1, s6, ns), l.gdp.bytes() + l.db.bytes() + l.rd.bytes() + bH, q0 + nr6,
++                    if (E) launch(c, "H1 gdp|rd>gat", T2, jobs(pr, np2, Db{gdb}, nd2, dep(BfW<4, PL>{rd, nr6}, nullptr, 0, cR), nr6, dep(Gather<true, PL>{gat.p}, cR, nr6, cU), 1, w6, n64, dep(UnionJ<PL>{c.ids, c.un, R, uni.kp M5_TAB_INIT(uni.tb)}, cU, R, nullptr), 1, s6, ns), l.gdp.bytes() + l.db.bytes() + l.rd.bytes() + bH, q0 + nr6,
+                                   {{"prep", 0, np2}, {"db", np2, nd2 * ud}, {"rd", q0, nr6}, {"gather", q0 + nr6, R}, {"gdp", q1, n64}, {"union", q1 + n64, 1}, {"sum", q1 + n64 + 1, ns}});
+                     else launch(c, "Q1 gdp", T2, jobs(pr, np2, Db{gdb}, nd2, w6, n64, s6, ns), l.gdp.bytes() + l.db.bytes() + bH, -1, {{"prep", 0, np2}, {"db", np2, nd2 * ud}, {"gdp", q0, n64}, {"sum", q0 + n64, ns}});
+                 } else {
+                 const Gather<true, GDPW_POOL> gt{gat.p};
+-                if (E) launch(c, "H1 gdp|rd>gat", T2, jobs(pr, np2, dep(BfW<>{rd, nr}, nullptr, 0, cR), nr, dep(gt, cR, nr, cU), 1, wk, nw, dep(UnionJ<GDPW_POOL>{c.ids, c.un, R, keep_of(l.keep) M5_TAB_INIT(uni.tb)}, cU, R, nullptr), 1, Db{gdb}, nd2, su, ns), l.gdp.bytes() + l.db.bytes() + l.rd.bytes() + bH, np2 + nr,
++                if (E) launch(c, "H1 gdp|rd>gat", T2, jobs(pr, np2, dep(BfW<>{rd, nr}, nullptr, 0, cR), nr, dep(gt, cR, nr, cU), 1, wk, nw, dep(UnionJ<GDPW_POOL>{c.ids, c.un, R, uni.kp M5_TAB_INIT(uni.tb)}, cU, R, nullptr), 1, Db{gdb}, nd2, su, ns), l.gdp.bytes() + l.db.bytes() + l.rd.bytes() + bH, np2 + nr,
+                               {{"prep", 0, np2}, {"rd", np2, nr}, {"gather", np2 + nr, R}, {"gdp", b0, nw}, {"union", b0 + nw, 1}, {"db", b1, nd2 * ud}, {"sum", b1 + nd2 * ud, ns}});
+                 else launch(c, "Q1 gdp", T2, jobs(pr, np2, wk, nw, Db{gdb}, nd2, su, ns), l.gdp.bytes() + l.db.bytes() + bH, -1, {{"prep", 0, np2}, {"gdp", np2, nw}, {"db", b1, nd2 * ud}, {"sum", b1 + nd2 * ud, ns}});
+                 }
+diff --git a/tests/mistral5_events_test.py b/tests/mistral5_events_test.py
+index dbac93b..8b58f8b 100644
+--- a/tests/mistral5_events_test.py
++++ b/tests/mistral5_events_test.py
+@@ -87,7 +87,7 @@ ORDER = {                                                 # --print shows the so
+         'wait p.cs[l] c[g].eH[l]; pull p.cs[l] s.pack?q[r].in[i]+s.fr[g]*s.sb:(char*); record p.eJ[l][j] p.cs[l]; wait k.s p.eJ[l][j]; wait k.s p.eW[l]; '
+         'wait k.s p.eV; expand; k_pf_attn; lists; attend; record p.eX[l][x] k.s; k_pf_selunpack; record p.eX[l][0] k.s; wait p.cs[l] p.eH[l]; '
+         'wait p.cs[l] c[g].eX[l][x]; pull p.cs[l] q[r].rv[g]+o; record p.eY[l] p.cs[l]; wait k.s c[g].eY[l]; k_pf_attn_s; finish'),
+-    's2': ('s2; wait k.s p.eK; wait k.s p.eG[q.l]; k_pf_packet; k_pf_route; k_pf_plan; here; experts8; gemm; here; gemm; record p.am.done k.s; k_pf_sum10q; k_pf_sum10; k_pf_sum10; k_pf_sum10; record p.eL[q.l] k.s; latents_own; latents; bring'),
++    's2': ('s2; wait k.s p.eK; wait k.s p.eG[q.l]; k_pf_packet; k_pf_route; k_pf_plan; here; experts8; gemm; here; gemm; record p.am.done k.s; k_pf_sum10q; k_pf_sum10; k_pf_sum10; k_pf_sum10; wait k.s c[0].eL[ln.front; k_pf_import; experts8; record p.eL[q.l] k.s; wait e.c[0].s c[1].eL[ln.back; latents_own; latents; bring'),
+     'experts8': ('gemm8; k_pf_level; gemm8; gemm8; k_pf_level; here; gemm8'),   # in the text's order: first the arm of one card (two pieces of the experts' rows, no wait: nothing is brought), then the others'
+     'bring': ('wait a.s a.done; cudaMemcpyAsync; record a.in[j] a.s'),
+     'here': ('wait k.s c[r].am.in[j]'),
+@@ -132,10 +132,11 @@ def order():
+
+
+ class Replay:
+-    def __init__(self, fast=True, own_eh=True, peers_ep=True, mtp=False, split=False, own_ec=True, p2p=True, drop='', tile=True, owns=True, ram=False, kvp=True, x2=True, ffn=True, xz=False, cold=False):      # cold: experts of the next block come out of host memory ahead of it (bring()); xz: M5_XZC 2, 3 (without P2P): rows go to host memory on a stream of the source card that waits for the pull's event alone; ffn: the owner of a token computes its feed-forward and the GDP's wo alone (M5_PF_X 512, 1024, 2048); x2: M5_PF_X 64, 128, 256 (P2P: squares of the latents by the kernel, late packets, places of the pieces); kvp: the K/V rows in pieces with the index rows (M5_PF_X 32); ram: the K/V rows in host memory, this card's own come over the link too; p2p: K/V rows and index rows of the history on streams of their own, the index rows in pieces; split: the K/V cache split over the cards; mtp: the MTP layer is loaded; blocks NB (head read) and NB + 1 (MTP layer)
++    def __init__(self, fast=True, own_eh=True, peers_ep=True, mtp=False, split=False, own_ec=True, p2p=True, drop='', tile=True, owns=True, ram=False, kvp=True, x2=True, ffn=True, xz=False, cold=False, relay=False):      # cold: experts of the next block come out of host memory ahead of it (bring()); xz: M5_XZC 2, 3 (without P2P): rows go to host memory on a stream of the source card that waits for the pull's event alone; ffn: the owner of a token computes its feed-forward and the GDP's wo alone (M5_PF_X 512, 1024, 2048); x2: M5_PF_X 64, 128, 256 (P2P: squares of the latents by the kernel, late packets, places of the pieces); kvp: the K/V rows in pieces with the index rows (M5_PF_X 32); ram: the K/V rows in host memory, this card's own come over the link too; p2p: K/V rows and index rows of the history on streams of their own, the index rows in pieces; split: the K/V cache split over the cards; mtp: the MTP layer is loaded; blocks NB (head read) and NB + 1 (MTP layer)
+         self.mtp, self.split, self.own_ec, self.p2p = mtp, split, own_ec, p2p
+         self.ram, self.kvp = ram, kvp
+         self.x2 = x2 and p2p
++        self.relay = relay and NG == 2 and fast and p2p
+         self.cold, self.at = cold, -1                     # at: the block whose experts are in the place
+         self.held = []
+         self.byown = owns and fast                        # Prefill::byown: the owner of a token makes decay rows and expert packets for all cards; False: every card for itself (M5_PF_X without 4)
+@@ -718,13 +719,24 @@ class Replay:
+                 self.rec(k, ('done', r))
+             if not self.x2 and not self.ffn:
+                 self.op(k, tag + ' sum of the experts', [ar(r, A, 'r'), rows('lp', r, LAT * 4, t0, t0 + T, 'w')])
++            if self.relay and r == 1:
++                if self.drop != 'relay ready':
++                    self.wait(k, ('eL', 0, ln[0]['l']))
++                self.op(k, tag + ' import remote experts and inverse', [ar(0, A, 'r'), ar(r, A, 'r'), ar(r, A, 'w')])
+             for q in ln:
+                 if self.ffn:
+                     self.op(k, tag + ' sum of the experts, a lane', [ar(r, A, 'r'), rows('lp', r, LT16, q['t0'], q['t0'] + q['T'], 'w')])
+                 elif self.x2:                             # lane by lane, for the three column owners
+                     off = [(t0 * LAT + (g * T + q['t0'] - t0) * LATR) * 4 for g in range(NG)]
+                     self.op(k, tag + ' sum of the experts, a lane', [ar(r, A, 'r')] + [('w', ('lp', r), x, x + q['T'] * LATR * 4) for x in off])
+-                self.rec(k, ('eL', r, q['l']))
++                if not (self.relay and r == 0):
++                    self.rec(k, ('eL', r, q['l']))
++            if self.relay and r == 0:
++                self.op(k, tag + ' relay experts and inverse', [ar(r, A, 'w')])
++                for q in ln:
++                    self.rec(k, ('eL', r, q['l']))
++        if self.relay and self.drop != 'relay done':
++            self.wait(K(0), ('eL', 1, ln[-1]['l']))
+         for q in ln:
+             if self.ffn:
+                 self.latents_own(q, ln[0]['l'], tag)
+@@ -1065,6 +1077,9 @@ def main():
+             for ffn in (True, False):
+                 n = replay(chunks, 32768, own_eh=True, split=True, mtp=True, ram=True, cold=True, drop=d, ffn=ffn)[1]
+                 verdict(n > 0, "control, experts ahead%s without the wait '%s', chunks %s: %d unordered pairs" % (", the owner's feed-forward" if ffn else '', d, chunks, n))
++    for drop in ('', 'relay ready', 'relay done') if NG == 2 else []:
++        n = replay([8192, 604, 604], 32768, one=True, own_eh=True, split=True, mtp=True, ram=True, relay=True, drop=drop)[1]
++        verdict(n > 0 if drop else n == 0, "relay control '%s': %d unordered pairs" % (drop, n))
+     for d in ('own eZ', 'peers eZ'):                      # the squares of the latents come from the kernels of all cards
+         for chunks in ([8192, 8192], [604, 604]):
+             n = replay(chunks, 32768, own_eh=True, split=True, mtp=True, ram=True, drop=d, ffn=False)[1]

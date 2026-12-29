@@ -82,6 +82,10 @@ The split moved the slow card from 152 to 61 host partitions per layer. Decode r
 
 Use [the CLI-only replay patch](engine/patches/2.7.1/m5-tf-rows.patch) on both builds to test verification widths. Stock `--tf` decodes one row at a time. Adding `--rows 2,3,4,5,6,7,8` cycles those widths, commits the same forced tokens and saves each row's logits. The [comparison script](replay/nemochonk_report.py) checks all 262,144 scaled FP32 logits for each of 128 positions on four fixed histories, plus the sampled IDs for all 12 jobs. Give it a reference and one or more candidates as `sample-tag:tf-tag` in the private run directory.
 
+The [host-slice experiment](engine/patches/2.7.1/m5-host-relay.patch) starts independently from `6c62e6df` with the original 2048 + 2048 split. The ×16 GPU reads whole ×4 slices mapped in host memory. During multi-row verification it sends the 768 FP32 partials of each selected slot back before the ×4 rank adds its ten contributions. During INT8 prefill it reuses its scratch after forming its own sum. The ×4 GPU pulls the BF16 results by token and slot via each card's inverse map. This keeps both rank reductions separate.
+
+Lab prototype, GPU validation pending. For two GPUs ordered ×16 then ×4, `M5_COLD_RELAY=512` requests all eligible host slices on the multi-row path up to eight rows. `M5_PF_RELAY=512` requests them in INT8 prefill with P2P. Both default to zero. Check the ranges reported on startup. The CPU event model passes 279 checks including two missing-wait controls. It cannot verify device arithmetic, forward progress or speed.
+
 ## Muse Glimmer 1.5 30B on one RTX 3090
 
 QEngine 2.7.1 (`6c62e6df`), [Meta INT4 and assistant checkpoints](https://github.com/bpx03/QEngine/blob/6c62e6df/docs/models/muse-glimmer-1.5.md#model-files) at `a40eef96` and `1966a87a`. Both fit on one 24 GB card. The engine reports 13.68 GB for weights, 1.46 GB for the assistant and 8.32 GB for K/V. This dense model uses QEngine's own Glimmer engine. No Qwen4 kernels were ported.
