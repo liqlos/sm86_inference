@@ -1,12 +1,12 @@
 # Qwen4 kernel proposals for QEngine 2.7.1
 
-[Issue #226](https://github.com/bpx03/QEngine/issues/226) covers three independent, default-off changes to [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). These are local drafts. Each patch applies to the clean release. All six orders produce the same integrated tree `84ed28a98588` at `8661d61`.
+[Issue #226](https://github.com/bpx03/QEngine/issues/226) covers three independent, default-off changes to [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). The code is on the owner's fork. The PR descriptions below are drafts. Each patch applies to the clean release. All six orders produce the same integrated tree `84ed28a98588` at `8661d61`.
 
 | Proposal | Patch | Commits in review order | Activation |
 |---|---|---|---|
-| A · Single-row decode | [decode.patch](decode.patch) | `f789713` projections and attention → `a9cbf3c` routing and experts | `FLASH_Q35_SM86_DECODE=1` |
-| B · Long context | [context.patch](context.patch) | `99a9598` prefill kernels → `162a535` workspace and block selection → `4979e81` Linux archive writes | `FLASH_Q35_SM86_CONTEXT=1` |
-| C · Grouped MoE | [grouped.patch](grouped.patch) | `2e59141` gate/up and down with independent controls | `FLASH_MOE_GU_16=1 FLASH_MOE_DN_COMPACT=1` |
+| [A · Single-row decode](https://github.com/liqlos/QEngine/tree/perf/qwen4-sm86-step) | [decode.patch](decode.patch) | `f789713` projections and attention → `a9cbf3c` routing and experts | `FLASH_Q35_SM86_DECODE=1` |
+| [B · Long context](https://github.com/liqlos/QEngine/tree/perf/qwen4-sm86-context) | [context.patch](context.patch) | `99a9598` prefill kernels → `162a535` workspace and block selection → `4979e81` Linux archive writes | `FLASH_Q35_SM86_CONTEXT=1` |
+| [C · Grouped MoE](https://github.com/liqlos/QEngine/tree/perf/qwen4-sm86-grouped) | [grouped.patch](grouped.patch) | `2e59141` gate/up and down with independent controls | `FLASH_MOE_GU_16=1 FLASH_MOE_DN_COMPACT=1` |
 
 The [original 96-turn run](../../../../docs/QENGINE-271.md#measurements-without-a-profiler) reached 198 decode and 9,083 prefill tok/s on a single RTX 3090. That lab build included changes to memory placement. A and B target this workload. C only runs at 9–16 rows and contributed zero to the one-row result. Compare each candidate with its own interleaved stock and flag-off runs. Adding isolated gains overstates their combined effect.
 

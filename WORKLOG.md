@@ -3,10 +3,10 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Deploy verified Qwen4 gains to local inference. Three reviewed branches on liqlos/QEngine. Upstream issue #226, no upstream PRs.
-- **Current action** — Home Lab GPU g145a 53935c600fc4, g259a ea66a78a5da8, g410a 4d1d9ec052ef, g8 7d57f3847178, ghttp 003ab9ce3cd2, gpublic 96ab7f5677ea, gcap ace1847b0dfa. CPU none.
-- **Next action** — Push lab main to liqlos/sm86_low_level, then identify the active broker library, mode and known-good rollback before deployment. Preserve MTP and the 6 GB archive.
-- **Local evidence** — Public A/B/C heads a9cbf3c, 4979e81 and 2e59141 verified via Git and GitHub. GPU 0 only, PCIe 3.0 ×4. Archive and timing checks in build/upstream. Open Glimmer files are outside this phase.
-- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
+- **Current action** — Home Lab GPU localcheck 4fd0e796a28c. CPU none.
+- **Next action** — Finish the GPU 0 K1 comparison, then apply the verified config, run broker config check and verify.py, hot-reload and send real local requests. Requeue six unstarted jobs from build/upstream/local-queue.json as background with checkpoints after smoke.
+- **Local evidence** — GPU 0 g145a completed. All 11 builds matched 9,353 output IDs each and read 191,110 new tokens. Full residency. localcheck running. Staged guard image 75ff39f0, previous profile 412a711d. Open Glimmer files are outside this phase.
+- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 at 6 GB. Prior Home Lab model TOML at 735325d, image qengine:sm86-271-batch. Restore prior library on index 0 and reload if needed.
 
 ## Workstreams
 
@@ -14,7 +14,7 @@
 
 | Deliverable | Code and draft | Review and missing evidence |
 |---|---|---|
-| [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Title now identifies faster prefill and decode. RTX 3090-only testing disclosed. GitHub fields verified. PR drafts still local. |
+| [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Title covers prefill and decode. RTX 3090-only testing disclosed. All three reviewed heads pushed to [liqlos/QEngine](https://github.com/liqlos/QEngine/branches). PR descriptions stay local. |
 | A · One-session decode | `perf/qwen4-sm86-step` f789713 + a9cbf3c. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Single-slot decode +24.1% at 766 tokens. All 96 FP32 turns, CPU, CLI and dispatch passed. Both public reviews passed. Pending timing by commit and its review |
 | B · Context and prefill | `perf/qwen4-sm86-context` 99a9598 + 162a535 + 4979e81. Last commit covers Linux archive page faults | Single-slot prefill +13.4% at 10,238 tokens. CPU, CLI, 96 turns of FP32 rows, archive and selector passed. Both public reviews passed. Pending timing by commit and its review |
 | C · Grouped MoE at 9–16 rows | `perf/qwen4-sm86-grouped` 2e59141. Same code as cefd11d with the hardware note | 8×K1 decode +6.9%, long and cached +6.2%. CPU, CLI, PP/TP guards, NCU and sanitizer checks passed. Sol 6.2 and Terra 6.1 signed off on code, title, final text and evidence. Include the ZIP on submission |
@@ -61,6 +61,16 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-29 00:46 UTC — g145a 53935c600fc4 matched all 102,883 output IDs, one 32-turn window, no pressure warnings. Stock 6,701 prefill and 152.94 decode tok/s, integration 7,941 and 200.26. No draft in this workload. Updated the index to link actual remote branches and rechecked the public tables (183 values) plus reproduction kit. Local chat comparison now running on GPU 0.
+
+### 2026-12-29 00:42 UTC — Only the six not-yet-started normal jobs were cancelled for checkpointed re-submission (jobs recorded in local-queue.json). No live job interrupted. Staged model TOML and matching single-card expectations in Home Lab build/upstream. Kept all other profiles identical. A partial g145a read saw 29 turns for bmem, then verified 32/32 after it finished.
+
+### 2026-12-29 00:41 UTC — Six unstarted jobs were prepared for background resubmission with one checkpoint per model load. This prevents the long timing series from blocking interactive chats after activation. Kept original IDs and updated commands in ignored build/upstream/local-queue.json. The active jobs are unchanged. Home Lab broker-local/bin/verify.py currently reports 15 settings still based on the earlier 2.4.0 PP profile.
+
+### 2026-12-29 00:39 UTC — Image build session 25595 passed. Home Lab build/upstream/local-k1.py compares reference tokens, draft counts, reuse and step sizes on GPU 0 in the two real images, combined and clean controls. Run old, guard without pf4096, ABC, native, guard, old. Three short shapes plus three long 8-way waves in each load. Outputs in build/upstream/localk1-*. GPU 1 excluded. Job 4fd0e796a28c.
+
+### 2026-12-29 00:38 UTC — Verified private lab main 77a6f10 after push. The existing alias still uses the December 27 K1 library, so it lacks the dependent GDN and grouped MoE work. Matched source tree, both patch digests and library to the December 28 guard. Keep existing profile except GPU index, image and removal of the unsafe experimental pf4096. No broker changes yet. Image build log in build/upstream/local-k1-build.log. Keep previous tag for recovery.
 
 ### 2026-12-29 00:36 UTC — Published perf/qwen4-sm86-{step,context,grouped} to the owner's fork after two reviews each. The default CLI lacked workflow scope for the upstream base. Retried with the project's GitHub credential. All three verified against the exact reviewed commits. No upstream PR opened. The owner requested immediate local use on the existing broker.
 
