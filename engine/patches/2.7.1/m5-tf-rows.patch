@@ -1,0 +1,52 @@
+diff --git a/src/models/mistral5/main.cpp b/src/models/mistral5/main.cpp
+index 9efb92c..ac2e5e0 100644
+--- a/src/models/mistral5/main.cpp
++++ b/src/models/mistral5/main.cpp
+@@ -103,8 +103,9 @@ static std::vector<float> made_up_vectors() {
+     return w;
+ }
+
+-// --tf: teacher-forced logits for m5_kl.py score. The prompt as the server reads it (prefill_prompts), then one decode step per forced token
+-static bool run_tf(m5::Engine& e, const std::string& dir, const std::string& tag) {
++// For --tf with --rows, cycle verification widths over the same history and save every row's logits.
++static bool run_tf(m5::Engine& e, const std::string& dir, const std::string& tag, const std::vector<int>& widths) {
++    for (int r : widths) if (r < 1 || r > 8) throw std::runtime_error("--tf: expected 1..8 rows per step");
+     std::ifstream cs(dir + "/cases.txt");
+     if (!cs) throw std::runtime_error("cannot open " + dir + "/cases.txt");
+     int n = 0;
+@@ -118,12 +119,20 @@ static bool run_tf(m5::Engine& e, const std::string& dir, const std::string& tag
+         e.prefill_prompts({std::vector<int>(x.begin(), x.begin() + np)});
+         std::ofstream o(dir + "/" + name + "." + tag + ".f32", std::ios::binary);
+         std::vector<float> z;
+-        for (int p = np - 1; p + 1 < (int)x.size(); p++) {
+-            e.step({{0, p, x[p]}});
+-            e.commit({{0, 1}});
+-            const float f = e.logits(0, z);
+-            for (float& v : z) v *= f;
+-            o.write((const char*)z.data(), (std::streamsize)(z.size() * sizeof(float)));
++        size_t turn = 0;
++        for (int p = np - 1; p + 1 < (int)x.size();) {
++            const int width = widths.empty() ? 1 : widths[turn++ % widths.size()];
++            const int rows = std::min(width, (int)x.size() - 1 - p);
++            std::vector<m5::Row> batch;
++            for (int j = 0; j < rows; j++) batch.push_back({0, p + j, x[p + j], j == 0});
++            e.step(batch);
++            e.commit({{0, rows}});
++            for (int j = 0; j < rows; j++) {
++                const float f = e.logits(j, z);
++                for (float& v : z) v *= f;
++                o.write((const char*)z.data(), (std::streamsize)(z.size() * sizeof(float)));
++            }
++            p += rows;
+         }
+         if (!o) throw std::runtime_error("--tf: cannot write the logits of " + name);
+         printf("tf %s: prompt %d, %zu positions\n", name.c_str(), np, x.size() - np);
+@@ -614,7 +623,7 @@ int main(int argc, char** argv) try {
+         cfg.rows = 8;
+         m5::Engine e(cfg);
+         fputs(e.vram().c_str(), stdout);
+-        return run_tf(e, tf, tftag.empty() ? (cfg.gdp8 ? "int8" : "bf16") : tftag) ? 0 : 1;
++        return run_tf(e, tf, tftag.empty() ? (cfg.gdp8 ? "int8" : "bf16") : tftag, brl) ? 0 : 1;
+     }
+     std::vector<std::vector<int>> prompts;
+     std::vector<int> text;

@@ -72,6 +72,12 @@ On the ×4 link, [ahead_count](https://github.com/bpx03/QEngine/blob/v2.7.1/src/
 
 In the CSV, nemohostbase and nemoreverse are unprofiled native measurements, nemoboundedtrace is the separate Nsight run and nemoahead40 is the override. matched_outputs counts matching sequences up to the output cap against the first native run of each size and concurrency. Reference rows are blank.
 
+### NemoChonk placement and arithmetic controls
+
+The [asymmetric control](engine/patches/2.7.1/m5-asym.patch) ports the earlier Mistral 5 split to 2.7.1. Apply to QEngine `6c62e6df`, build with `NG=2 ARCHS=86 M5_TP0_ROWS=2432 bash src/models/mistral5/build.sh`, and order the ×16 card first. This changes both routed and shared projections from 2048 + 2048 rows to 2432 + 1664. It changes the grouping of floating-point sums. Keep it out of serving profiles.
+
+Use [the CLI-only replay patch](engine/patches/2.7.1/m5-tf-rows.patch) on both builds to test verification widths. Stock `--tf` decodes one row at a time. Adding `--rows 2,3,4,5,6,7,8` cycles those widths, commits the same forced tokens and saves each row's logits. The [comparison script](replay/nemochonk_report.py) checks all 262,144 scaled FP32 logits for each of 128 positions on four fixed histories, plus the sampled IDs for all 12 jobs. Give it a reference and one or more candidates as `sample-tag:tf-tag` in the private run directory.
+
 ## Muse Glimmer 1.5 30B on one RTX 3090
 
 QEngine 2.7.1 (`6c62e6df`), [Meta INT4 and assistant checkpoints](https://github.com/bpx03/QEngine/blob/6c62e6df/docs/models/muse-glimmer-1.5.md#model-files) at `a40eef96` and `1966a87a`. Both fit on one 24 GB card. The engine reports 13.68 GB for weights, 1.46 GB for the assistant and 8.32 GB for K/V. This dense model uses QEngine's own Glimmer engine. No Qwen4 kernels were ported.

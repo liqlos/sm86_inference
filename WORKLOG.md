@@ -2,11 +2,11 @@
 
 ## Resume here
 
-- **Phase** — Completed the Muse Glimmer 1.5 30B INT4 kernel screen on QEngine 2.7.1 with its assistant, branch main. Tested on each RTX 3090 separately.
-- **Current action** — No active lab jobs or reservations. Both cards returned to the broker.
-- **Next action** — No Glimmer rollout planned. The [paired decode gain](README.md#glimmer-batch-dispatch-on-sm86) was 0.86% at eight sessions. Revisit with a different bottleneck or target.
-- **Local evidence** — Batch patch and measured counters fa46e5d, independent final validation in results/workloads/glimmer-checks.csv. No changes to the active Qwen4 profile, weights, scheduler, public issues or PRs.
-- **Recovery** — Home Lab /home/aleksei/Projects/homelab/ai/qengine/state/sm86_low_level/glimmer. Check gpuq and build/ before retrying. Preserve native binaries, weights, raw results and broker settings.
+- **Phase** — NemoChonk Nano 95B MXFP4, QEngine 2.7.1 on two RTX 3090s, main. Seek faster inference with identical results.
+- **Current action** — GPU jobs stock 918b854a2d2c, split a7346de3344b. CPU relay 74062, dual 81839.
+- **Next action** — Check the Home Lab connection and gpuq state. Finish the profiling driver and validate the exact patch locally while the host is offline.
+- **Local evidence** — 2.7.1 stock, 2432 and width driver compiled. CPU 19/19 and 276/276 on arithmetic control. Host currently unreachable. New prefill path source-order replay needs two explicit waits.
+- **Recovery** — Home Lab /home/aleksei/Projects/homelab/ai/qengine/state/sm86_low_level. Check gpuq and build/ before any retry. Keep the 2.7.0 reference in ../m5-asym intact. No broker change.
 
 ## Workstreams
 
@@ -58,9 +58,77 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 
 ### Separate research
 
+[NemoChonk](README.md#nemochonk-placement-and-arithmetic-controls) on QEngine 2.7.1. Isolate the old 2432/1664 arithmetic control from the exact 2048/2048 paths. Require matching forced logits on active widths, sampled IDs and repeated unprofiled rates.
+
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 evaluated as independent single-card runs on both RTX 3090s. The L2 hint was rejected. [Native history traces](README.md#glimmer-on-coding-histories) now separate cold admission and resident prefixes. Rejected alternative global attention loaders and instruction schedules. Preserve the measured 33–64 row dispatch as a lab experiment. No new profile for the broker.
 
 ## Journal
+
+### 2026-12-29 03:55 UTC — Two-GPU event replay repaired
+
+The dual worktree's tests/mistral5_events_test.py now models both relay dependencies. 279/279 passed locally. The new 8192/604/604 control reports no conflicts. Removing the producer and consumer waits exposes 124 and 84 unordered pairs respectively. The test models a shared arena, not arithmetic. Both public diagnostic patches apply cleanly and the shell and report syntax checks passed. Tailscale last marked the peer offline.
+
+### 2026-12-29 03:55 UTC — Control host connectivity lost
+
+The last confirmed stock sample was running serial decode at 03:53 UTC on both 300 W cards. Startup reported 176/153 cold partitions and 26.2/2.9 GB/s. At 03:54 UTC both MCP and SSH timed out and the Tailscale peer did not reply. No experimental kernels had run. Check sessions, jobs and build/m5-271/runs for partial outputs after reconnect. No reboot or power changes requested.
+
+### 2026-12-29 03:53 UTC — Prefill event replay identified a new transition
+
+Home Lab dual-events.log passed 275/276 checks. The source-order check first differs at s2 call 16, the added wait before importing rank 0 outputs. Account for both producer and consumer dependencies in the hand-maintained replay before accepting the prefill path. Stock startup confirms x16,x4, host decode exchanges and P2P prompt copies.
+
+### 2026-12-29 03:52 UTC — Two-card allocation started
+
+Stock 918b854a2d2c began at 03:52:25 UTC with physical 04:00 x4 and 07:00 x16 at 300 W each. CLI orders x16 first. The independent High Steel job finished. No broker profile was changed.
+
+### 2026-12-29 03:52 UTC — Arithmetic and width controls queued as a7346de3344b
+
+After stock, run the old 2432 split on the mixed CLI plus forced-asym. Run rows-stock --tf --rows 2,3,4,5,6,7,8 against stock device code. Raw results stay in build/m5-271/runs. This control is not suitable for deployment.
+
+### 2026-12-29 03:52 UTC — Arithmetic control compiled
+
+Two GPU builds queued for CPU-only compilation (relay.log and dual.log, dual includes PROF=1). Stock and 2432 binaries and libraries verified. The asym shell exited 1 after finishing the build and tests because its final multi-file tail -3 is unsupported here. Rechecked artifacts and both logs with tail -n. Stock-tf linked. Test the prefill event schedule on the new source as well (dual-events.log).
+
+### 2026-12-29 03:51 UTC — Stock ready and prefill treatment isolated
+
+Stock m5_run, library and profiler are built, and the extra --tf driver links against the stock CUDA object. The separate M5_PF_RELAY treatment runs the unchanged two INT8 products on rank 0 for whole rank-1 cold slices after rank 0 has summed its own outputs. A rank-1 pull matches the two atomic plans by token and original expert slot. Synchronize before either rank reuses scratch. Compare independently against 6c62e6d.
+
+### 2026-12-29 03:46 UTC — Multi-row correctness path
+
+m5-tf-rows.patch reuses the CLI --rows list in teacher forcing. One real token followed by provisional rows, commit the given history, inspect logits of every row. Same histories and scaling as the reference. Validate the updated host driver against the stock single-row result. The offline report was checked on historical outputs and detects 497/512 matching top-1 positions for 2432.
+
+### 2026-12-29 03:45 UTC — Relay compilation running
+
+Fixed a shell template interpolation before starting Home Lab build/m5-271/relay-src and relay.log on 6c62e6d. Check the existing shell and log before relaunching. CPU sessions in Resume here.
+
+### 2026-12-29 03:45 UTC — First relay source ready
+
+The private 2.7.1 prototype in build/upstream/m5-relay leaves 2048 + 2048 unchanged, handles the host tail of rank 1 in ExS and ColL on rank 0, and sends full-precision per-slot partials before LatAr. Gated by M5_COLD_RELAY and both peer access and the active rows path, excluding drafter passes. Stock --tf uses only one row, so it cannot validate this change alone. Build independently, no deployments.
+
+### 2026-12-29 03:42 UTC — Exact decode design
+
+The four- and eight-wide Col reductions differ at a 384-row boundary. Instead, map the slow rank's whole host-resident slices read-only in the fast rank's workload, using the existing VMM peer permission, run them with the same ExS and ColL math, and return 768 FP32 values before the ten-way ordered sum. Keep the original rank and slot. Limit first prototype to the multi-row verification path. Separate report and coverage audits in progress. Queue still waiting on both cards.
+
+### 2026-12-29 03:39 UTC — Stock job 918b854a2d2c submitted
+
+Both cards requested with exclusive allocation. Unprofiled stock-a, forced-a, forced-b and stock-b in build/m5-271/runs. Check the queue and binary before retry. No conclusion drawn until the results have been compared.
+
+### 2026-12-29 03:38 UTC — Host tests and harness
+
+Asymmetric cold unit 19/19 passed, two-card prefill event checks reported no unordered pairs. Checked hardware link widths and the native checkpoint (params.json). Both cards have other active allocations. Do not modify other jobs. Hard stop and recovery through gpuq, keep raw data under runs/.
+
+### 2026-12-29 03:37 UTC — Arithmetic control port
+
+The 844c070..b0a1038 CUDA and host-test diff applies cleanly to 6c62e6d. Kept the control separate in engine/patches/2.7.1/m5-asym.patch. Do not use as an exact optimization. Use the same 2432 compile definition on host and device.
+
+### 2026-12-29 03:36 UTC — CPU build launched
+
+Home Lab stock.log and stock/ in build/m5-271. The shell session is listed above. Prior fixtures are linked read-only by convention, with new outputs per tag.
+
+### 2026-12-29 03:36 UTC — Reference and device checks
+
+Verified 2.7.1 at 6c62e6d on both hosts, the previous fixtures and 2.7.0 source in ../m5-asym. One GPU busy with High Steel. Build stock and PROF=1 under Home Lab build/m5-271, see stock.log and stock/. Recheck binaries and log before retry. Use the original CLI mix with x16 first. Preserve both rank reductions and top-10 order on the exact path.
+
+### 2026-12-29 03:32 UTC — Owner switched to the two-GPU NemoChonk experiment. Start with 2.7.1 source, its model instructions, the 2.7.0 m5-asym branch and existing Nsight traces. Compare reconstructed stock and asymmetric cases, then keep the original per-expert sums, routing and accepted tokens for any eligible solution. Use GPU queue only. No change to the active broker.
 
 ### 2026-12-29 03:23 UTC — 5af466df621b finished on GPU 0 in 66 s, exit 0. build/gm-guard-bits-0.log and build/gm-guard-replay-0.log confirm 34 logit cases (97,993,280 FP32 comparisons), the 16-row overflow check and exact 2,048 output IDs at 8×8192, with 64,512 positions reused. See results/workloads/glimmer-checks.csv. No pending jobs for this study, no GPU holds, no service changes. Keep the +0.86% candidate as a lab reference.
 
