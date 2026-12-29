@@ -119,7 +119,9 @@ The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed
 | 4 conversations, forced K=2 total decode (tok/s) | 1 × 3090 | 632.4 | 631.6 | 668.7 | 3 of 3 |
 | Prefill, 10,238 tokens (s) | 1 × 3090 | 1.015 | 1.013 | 1.014 | 3 of 3 |
 
-At K=1, eight sessions produce 16 rows and gain 6.9%. Four sessions produce eight rows and stay on the original kernels. The explicit-K runs use `FLASH_BATCH_K1_N=0` so four sessions can also test 12 rows at K=2.
+At K=1, eight sessions produce up to 16 rows and gain 6.9%. Four sessions produce up to eight rows and stay on the original kernels. With `FLASH_BATCH_K1_N=0`, four sessions can reach 12 rows at K=2 and gained 5.7%.
+
+With the default cap and eight sessions, a separate three-run comparison gave 872.8 → 872.8 → 926.6 tok/s on 94,126 input tokens and 893.1 → 893.0 → 948.6 tok/s with 98,256 of 98,549 input tokens cached. Both gained 6.2% in aggregate decode.
 
 **Hardware** · GeForce RTX 3090 24 GB, PCIe 4.0 ×16, 300 W, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `2e59141`.
 
@@ -164,7 +166,41 @@ The last column gives per-session tok/s as the median of the per-run means. Each
 
 At 766 input tokens the K=0 batch API gains 24.4% in decode and 3.9% in prefill. The scalar API uses only part of A and gains 3.9% in K=0 decode. Scalar K=1 decode changes by 0.3%. The long-history rate in #226 depends on context, KV reuse and expert residency as well as the API path.
 
+### Concurrent requests with the default draft cap
+
+Each load requested K=2. Qwen4 caps it at one draft from four active sessions. At full width the eight-session batch therefore uses 16 rows and qualifies for C. Each triplet is stock → off → on, medians of three interleaved loads. The two workers shared the pinned n-gram table. Each comparison matched 283,392 output IDs including the reference plus per-session draft counts, step sizes and cache lengths.
+
+The long inputs had 94,126 prompt tokens and 12,288 output tokens in total. The separate prefix case had 98,256 cached tokens out of 98,549 and 4,096 output tokens. Admission is the sum of engine time to process all eight prompts, including their first tokens. Direct time to first token is the median across requests measured from simultaneous arrival. Neither includes broker or HTTP overhead.
+
+| Eight sessions | All admissions (ms) | Direct first token (ms) | Total decode (tok/s) | Mean session decode (tok/s) |
+|---|---:|---:|---:|---:|
+| [C, GPU 1](../../../../results/workloads/qwen4/upstream-grouped-native.csv) · long | 9,284.6 → 9,273.7 → 9,292.3 | 4,433.8 → 4,428.0 → 4,437.5 | 872.8 → 872.8 → 926.6 | 112.1 → 112.1 → 119.2 |
+| C · cached | 284.9 → 285.4 → 287.8 | 158.0 → 158.3 → 159.8 | 893.1 → 893.0 → 948.6 | 113.3 → 113.3 → 120.4 |
+| [Integration, GPU 0](../../../../results/workloads/qwen4/upstream-joint-native.csv) · long | 10,399.0 → 10,399.0 → 9,257.7 | 4,987.3 → 5,003.8 → 4,477.6 | 855.3 → 853.7 → 905.7 | 109.8 → 109.6 → 116.4 |
+| Integration · cached | 707.9 → 749.7 → 750.2 | 347.5 → 397.9 → 395.6 | 874.8 → 873.0 → 926.9 | 111.0 → 110.7 → 117.6 |
+
+On GPU 1 the long case had 1,140–1,152 decode expert misses per run and the cached case 50–51. On GPU 0 both cases had zero. At four sessions, total decode changed by less than 0.4% for these long and cached cases on either card.
+
+Cached first-token times on GPU 0 fell into two bands, 345–348 and 395–399 ms. Stock, flags off and flags on all had runs in both bands. The three-run median increased by 13.9% with flags on and by 14.5% with flags off. This series alone cannot attribute that difference to a kernel.
+
+### Paired 410k checks
+
+Two complete comparisons per GPU on `public410-1-0` finished before the display GPU became unavailable. Each entry gives both results in run order. Two different single-card workers shared one pinned n-gram table and had `FLASH_PREFIX_GB=0`. The third rotation stopped before either worker returned a result. Keep this partial series separate from three-run medians.
+
+| Patch · GPU · PCIe | Setting | Prefill (tok/s) | Decode (tok/s) | Device groups out of 40,960 | Decode misses |
+|---|---|---:|---:|---:|---:|
+| [B · 0 · 3.0 ×4](../../../../results/workloads/qwen4/upstream-context-paired410.csv) | Stock | 3,851 / 3,849 | 111.8 / 111.6 | 32,256 | 3,261 / 3,261 |
+| B | Off | 3,850 / 3,849 | 111.7 / 111.7 | 32,256 | 3,261 / 3,261 |
+| B | On | 9,147 / 9,137 | 148.1 / 148.4 | 37,183 | 191 / 191 |
+| [Integration · 1 · 4.0 ×16](../../../../results/workloads/qwen4/upstream-joint-paired410.csv) | Stock | 7,450 / 7,441 | 131.6 / 131.6 | 30,688 | 4,826 / 4,833 |
+| Integration | Off | 7,458 / 7,450 | 131.4 / 131.5 | 30,683 | 4,833 / 4,833 |
+| Integration | On | 9,724 / 9,688 | 186.8 / 186.9 | 35,658 | 1,334 / 1,335 |
+
+All 512 output IDs per load matched stock. The device budget comes from QEngine's initial expert placement log. The CSV field `resident` counts the cold groups in the cache at measurement time. At this length, keeping more groups on the device can change the cost of reading weights across PCIe. Both the patch and the available VRAM differ between the cards, so the two comparisons cannot isolate a PCIe effect.
+
 ## Release validation
+
+The [18 Compute Sanitizer summaries](../../../../results/microbench/qwen4-sanitizer.csv) cover the standalone probes below, including both choices of the HC residual source. All checks completed without errors or reported hazards. The A probes used `de316cc`. The only later edit to A removed an unused local in the attention kernel. The release libraries before and after that edit matched byte for byte in all 1,258 SM86 code sections and 1,502 constant sections. The B and C probes used the exact candidate revisions.
 
 Each proposal and the integration [passed 78 CTests and ran 24 model-free scripts](../../../../results/workloads/qwen4/upstream-checks.csv) from QEngine's CPU test lane on Linux. The scripts exit successfully with optional skips, including missing model assets, PEFT and private conversion tools. Qwen4 and Flash-Next libraries and runners built for SM86. Windows remains untested.
 

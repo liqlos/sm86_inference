@@ -3,9 +3,9 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Recover the full single-session gain in two reviewable changes. Third topic is grouped MoE. Only issue #226 is public.
-- **Current action** — Home Lab GPU flongpub c4dcd3970dd8, realq35 61377f536a29, r145a a79414f56314, r259a df6318221c77, r410a 565793ade651, xcap fa85b91a9db4, u145a 67abb9d9be00, u259a 2cc356f0dd42, u410a 148bbc46d40e. CPU none.
-- **Next action** — Check flongpub and realq35. When the private run passes, swap GPU assignments for C and the integration before the first dedicated A/B run. Recompute six-order native-cap medians after xcap.
-- **Local evidence** — A/B and C speed tables generated in build/upstream/pr-{a,b,c}.md from upstream README. Six-order native-cap CSVs and current log still pending. Home Lab outputs under build/upstream. Open Glimmer files are outside this phase.
+- **Current action** — Home Lab GPU none. CPU none.
+- **Next action** — Leave the rig idle for GTA startup. Check the game reservation or the owner's reply. After release run g145a, g259a, g410a, g8, gpublic, gcap, then remaining rotations on GPU 0 only. Never resubmit the cancelled jobs.
+- **Local evidence** — C ready locally after two final reviews. A/B public tables checked. No GPU job pending. Lower-only runners staged in Home Lab build/upstream, including history-solo96.py, upstream-g0.py and reallong-g0.py. Open Glimmer files are outside this phase.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
@@ -17,7 +17,7 @@
 | [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Title now identifies faster prefill and decode. RTX 3090-only testing disclosed. GitHub fields verified. PR drafts still local. |
 | A · One-session decode | `perf/qwen4-sm86-step` f789713 + a9cbf3c. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Single-slot decode +24.1% at 766 tokens. All 96 FP32 turns, CPU, CLI and dispatch passed. Pending full timing by commit and final reviews |
 | B · Context and prefill | `perf/qwen4-sm86-context` 99a9598 + 162a535 + 4979e81. Last commit covers Linux archive page faults | Single-slot prefill +13.4% at 10,238 tokens. CPU, CLI, 96 turns of FP32 rows, archive and selector passed. Pending full timing by commit and final reviews |
-| C · Grouped MoE at 9–16 rows | `perf/qwen4-sm86-grouped` 2e59141. Same code as cefd11d with the hardware note | 8×K1 decode +6.9%. CPU, CLI, PP/TP guards, NCU and sanitizer checks passed. Pending six load orders on long inputs and final reviews |
+| C · Grouped MoE at 9–16 rows | `perf/qwen4-sm86-grouped` 2e59141. Same code as cefd11d with the hardware note | 8×K1 decode +6.9%, long and cached +6.2%. CPU, CLI, PP/TP guards, NCU and sanitizer checks passed. Sol 6.2 and Terra 6.1 signed off on code, title, final text and evidence. Include the ZIP on submission |
 
 ### Isolation inventory
 
@@ -61,6 +61,24 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-29 00:13 UTC — C sign-off and lower-card preflight
+
+Both independent reviewers confirmed the final C copy, +5.7% at forced K=2, all six raw C sanitizer summaries, and the accompanying evidence. Recomputed 183 displayed measurements from individual public runs, all equal. Verified matching SHA-256 for upstream-g0.py, history-solo96.py and both p0 helpers on Home Lab. The private eight-slot runner removes only synchronization with the other GPU. Prepared command checks for NVIDIA GPU 0 and PCI 04:00.0. No tasks started during game launch. At 00:13 UTC the broker was idle, without a game reservation.
+
+### 2026-12-29 00:12 UTC — Both final PR C reviews approved
+
+Sol 6.2 and Terra 6.1 independently checked 2e59141, the actual title and text, release rules, CSVs and reproduction materials. No blockers. Terra noted that the batch can shrink. Sol suggested adding the forced 12-row gain. Clarified the upper bounds and added +5.7%. Both noted missing sanitizer evidence in the ZIP. Pulled the six C logs, checked all 18 sanitizer summaries, and added results/microbench/qwen4-sanitizer.csv. Attach the offline ZIP when submitting. No publication.
+
+### 2026-12-29 00:09 UTC — Salvaged both complete rotations of flongpub
+
+Extracted only 12 complete samples from c4dcd3970dd8 and verified 6,144 IDs and launch settings, with no host pressure warning. GPU 1 integration at 410k 131.6 → 186.9 tok/s decode and 7,446 → 9,706 tok/s prefill, averaged over two runs per setting. On GPU 0 B decreased prefill from 106.6 to 44.9 s, increasing resident budget by 4,927 expert groups. Paired figures stay separate from later single-card trials. Kept the three original native-cap rotations and disclosed the bimodal TTFT in the upstream README. Rechecked main 6c62e6df, #226 open without comment and no public PRs. Queue remains clear for the owner.
+
+### 2026-12-29 00:06 UTC — GPU 1 released for the owner
+
+Cancelled flongpub c4dcd3970dd8 after two complete three-load blocks per GPU and cancelled all eight queued jobs before launch (realq35, xcap, u145a–u410a, r145a–r410a). gpuq confirmed both cards free, no holds, no compute worker. HDMI-A-4 and Sunshine belong to the upper MSI at 07:00.0. Local gpu-power configuration targets 07:00.0 for game but reserves both cards and sets the other to NVML_COMPUTEMODE_PROHIBITED during boost. Active compute would block launch. Leave both free for startup and leave game reservations intact. Future tests may address only NVIDIA 0, 04:00.0, PCIe 3.0 ×4. No power changes.
+
+### 2026-12-29 00:05 UTC — User is starting a game. Live DRM HDMI-A-4 is connected and enabled at 07:00.0, MSI, NVIDIA GPU 1. The Gigabyte at 04:00.0 is NVIDIA GPU 0. Stop our two-GPU and GPU 1 jobs now. No restarts on GPU 1 until the owner explicitly frees it.
 
 ### 2026-12-28 23:53 UTC — Checked all three draft previews and the accompanying local reproduction ZIP. Extraction verified the stand-alone coding fixture and long input digest, Bash examples, links and patch application. Use qengine-sm86-repro.zip for attachment only if approved later. Drafts in build/upstream derive from the tracked README.
 
