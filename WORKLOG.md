@@ -3,9 +3,9 @@
 ## Resume here
 
 - **Phase** — NemoChonk Nano 95B MXFP4, QEngine 2.7.1 on two RTX 3090s, main. Seek faster inference with identical results.
-- **Current action** — GPU jobs stock 918b854a2d2c, split a7346de3344b. CPU relay 74062, dual 81839.
-- **Next action** — Check the Home Lab connection and gpuq state. Finish the profiling driver and validate the exact patch locally while the host is offline.
-- **Local evidence** — 2.7.1 stock, 2432 and width driver compiled. CPU 19/19 and 276/276 on arithmetic control. Host currently unreachable. New prefill path source-order replay needs two explicit waits.
+- **Current action** — GPU jobs forced 7f7360552f18. CPU none.
+- **Next action** — Wait for Home Lab connectivity while preserving 7f7360552f18 state as unknown. Verify logs and do not relaunch the old load automatically.
+- **Local evidence** — Stock-c 131.457, 2432 asym-c 228.855 tok/s. 0/12 identical responses. No accuracy claim, single observation.
 - **Recovery** — Home Lab /home/aleksei/Projects/homelab/ai/qengine/state/sm86_low_level. Check gpuq and build/ before any retry. Keep the 2.7.0 reference in ../m5-asym intact. No broker change.
 
 ## Workstreams
@@ -63,6 +63,46 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 evaluated as independent single-card runs on both RTX 3090s. The L2 hint was rejected. [Native history traces](README.md#glimmer-on-coding-histories) now separate cold admission and resident prefixes. Rejected alternative global attention loaders and instruction schedules. Preserve the measured 33–64 row dispatch as a lab experiment. No new profile for the broker.
 
 ## Journal
+
+### 2026-12-29 04:06 UTC — Speed controls archived
+
+Recomputed 131.457 and 228.855 tok/s from the 37,974.40 and 21,812.96 ms totals. Added results/workloads/nemochonk-split-271.csv from the report captured before the outage. Recheck against raw runs after recovery. Upstream released [2.7.2](https://github.com/bpx03/QEngine/releases/tag/v2.7.2) while testing. Its two-card policies move KV to RAM and promote experts ([#216](https://github.com/bpx03/QEngine/pull/216)). Keep the requested 2.7.1 base and split KV for this experiment.
+
+### 2026-12-29 04:04 UTC — Event model and timing checkpoint
+
+Independent rerun in build/upstream/m5-dual-events.log passed 279/279, including 266 ordered calls in 40 functions and the 0/124/84 dependency controls. Exact candidate diff prepared in build/upstream/m5-exact.patch. SSH is still unreachable. Keep the power policy intact.
+
+### 2026-12-29 04:03 UTC — Isolated patch composed
+
+Verified the exact candidate and TF harness apply together against the clean 2.7.1 tree with whitespace checks. Rechecking the complete two-rank event model locally, session listed in Resume here. The Home Lab peer is still offline.
+
+### 2026-12-29 04:02 UTC — Second connection loss during forced replay
+
+The reference forced-c produced four 128 MiB files. The first NARR of forced-asym completed by 04:01:13 UTC, then the broker and SSH timed out and Tailscale marked the peer offline again. No concurrent compilation this time. Within stock-c, repeats of NARR and CODE can diverge (zero-based indices 30 and 41). Confirm stock repeatability on fixed histories; do not infer bit equality from sampled speed.
+
+### 2026-12-29 03:59 UTC — asym-c fc76b46f0066 succeeded
+
+Ported control: 228.855 vs 131.457 tok/s (+74.09%) for the same 4992-token mix. ×16/×4 RAM split 233/61 instead of 174/152 per layer. Zero of twelve full replies matched (737/5151 IDs including warm-up and arithmetic, first divergences at offsets 11–137). The unequal generated workload is diagnostic only. The forced arm is running; compare stock self-repeatability too.
+
+### 2026-12-29 03:59 UTC — forced submitted as 7f7360552f18
+
+Read back the four forced cases on stock and the arithmetic control, then the exact same histories on the stock CUDA object through verification widths 2–8. No simultaneous builds. Power log in runs/forced.power.csv. Exclusive broker allocation with no profile change.
+
+### 2026-12-29 03:58 UTC — isolated-stock ee78c639d90a succeeded
+
+All 12 jobs and 5149 generated IDs saved. Historical subset 4992 tokens / 37.9744 s = 131.457 tok/s, ×16/×4 cold counts 174/152. Sampled power at 200 ms peaked at 354 W combined, 49/55 °C, 1590 MHz. This does not exclude millisecond spikes or establish the previous crash cause. See runs/stock-c.*.
+
+### 2026-12-29 03:58 UTC — asym-c submitted as fc76b46f0066
+
+Measure 2432/1664 in isolation after a successful stock-c run. Keep historical sampling and the same x16,x4 order. Compare all 12 answers. Power log in runs/asym-c.power.csv. Exclusive broker allocation with no profile change.
+
+### 2026-12-29 03:56 UTC — Stock-only retry ee78c639d90a
+
+Home Lab runs/stock-c.{power.csv,log,out,stats}. No change to the cards or broker. Both previous shell jobs lost their remote processes at reboot.
+
+### 2026-12-29 03:56 UTC — Host reboot verified, prior executions terminated
+
+Previous boot ended at 03:53:42 UTC. No contemporaneous kernel OOM, Xid, thermal fault or orderly shutdown recorded. Cause unknown. Broker classified stock 918b854a2d2c failed, split a7346de3344b cancelled by dependency. Zero-length results for stock-a excluded. Home Lab CPU shells 74062 and 81839 interrupted, neither binary exists. Stock and old split intact, gpu-power check passes at broker defaults with clock cap intact. Run a single fresh stock job with per-card power sampling and no concurrent builds, keep the interrupted tags untouched.
 
 ### 2026-12-29 03:55 UTC — Two-GPU event replay repaired
 

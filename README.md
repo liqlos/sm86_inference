@@ -76,6 +76,10 @@ In the CSV, nemohostbase and nemoreverse are unprofiled native measurements, nem
 
 The [asymmetric control](engine/patches/2.7.1/m5-asym.patch) ports the earlier Mistral 5 split to 2.7.1. Apply to QEngine `6c62e6df`, build with `NG=2 ARCHS=86 M5_TP0_ROWS=2432 bash src/models/mistral5/build.sh`, and order the ×16 card first. This changes both routed and shared projections from 2048 + 2048 rows to 2432 + 1664. It changes the grouping of floating-point sums. Keep it out of serving profiles.
 
+[Mixed CLI results](results/workloads/nemochonk-split-271.csv) with the ×16 card first, one process per arm, after warm-up. Both used 524,288 context, split KV, 8,192-token chunks, INT8 GDP, MTP 5, lookup and sampling at temperature 0.6, top-p 0.95, top-k 20, min-p 0, seed 42. `M5_COLD_KEEP_GB=2.5 QE_RESERVE_GB=1.25,0.75 M5_COLD_FOLLOW=1 QE_P2P=1 QE_DECODE_COMM=auto`. The measured mix was three rounds of narrative, code and Russian prompts at 512 output tokens each, then an 11,646-token review with 384 generated tokens. Count all generated IDs over the sum of engine decode times. Exclude warm-up and arithmetic from the rate but include both in the output check.
+
+The split moved the slow card from 152 to 61 host partitions per layer. Decode rose from **131.46 to 228.86 tok/s (+74.1%)**, but zero of the 12 sampled replies matched in full. Generated histories can diverge even within stock runs. Different histories change routing and draft acceptance. This comparison establishes the speed of the historical workload only.
+
 Use [the CLI-only replay patch](engine/patches/2.7.1/m5-tf-rows.patch) on both builds to test verification widths. Stock `--tf` decodes one row at a time. Adding `--rows 2,3,4,5,6,7,8` cycles those widths, commits the same forced tokens and saves each row's logits. The [comparison script](replay/nemochonk_report.py) checks all 262,144 scaled FP32 logits for each of 128 positions on four fixed histories, plus the sampled IDs for all 12 jobs. Give it a reference and one or more candidates as `sample-tag:tf-tag` in the private run directory.
 
 ## Muse Glimmer 1.5 30B on one RTX 3090
