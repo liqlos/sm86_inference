@@ -2,9 +2,31 @@
 
 [Parallel measurements and per-session rates](#parallel-sessions-through-the-main-broker) · [Method](METHOD.md)
 
-The original test environment (Home Lab) used QEngine 2.7.1, fast K=1 on one RTX 3090 (GPU 1), up to eight dynamic sessions and a shared 229,376-token KV pool. On that installation, OpenCode selects **`local`** through the main GPU Broker. K=1 proposes one draft token per session per MTP step. Slots fill as requests arrive. Normal use requires no scripts. [switch_ab.sh](../broker/switch_ab.sh) overwrites the profile and restarts the main broker.
+The original test environment (Home Lab) used QEngine 2.7.1, fast K=1 on one RTX 3090 (GPU 1), up to eight dynamic sessions and a shared 229,376-token KV pool. On that installation, OpenCode selects **`local`** through the main GPU Broker. K=1 proposes one draft token per session per MTP step. Slots fill as requests arrive. Normal use requires no scripts.
 
 The first stage compared generation paths for one request with two slots available. The second submitted 2, 4 and 8 requests with eight slots available. The full logit comparison from the [separate replay without MTP](QENGINE-271.md) does not apply to these runs.
+
+## Local chat profile on GPU 0
+
+On December 29 the main broker switched `local` to the lower RTX 3090 (GPU 0, PCIe 3.0 ×4). It retains QEngine 2.7.1, Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207, K=1, eight dynamic slots, a shared 229,376-token KV pool and a 6 GB host archive. A single active chat still uses the batch path. The other card is outside this model's device list.
+
+The deployed library `ee3a87898cc3` uses the [guarded MTP kernels](P1-DISPATCH.md#dependent-rows-and-916-rows). In addition to the grouped expert changes, it accelerates GDN on dependent rows and attention for wider batches. Keep the native H4 selector. The corresponding experimental shortcut [failed a NaN boundary check](QENGINE-271.md#what-the-early-ports-missed).
+
+For this deployment, use the MTP build and Docker recipe below with the tag `qengine:sm86-271-k1-ee3a8789`. The broker pins the resulting image by digest. Use the existing fast arm through `phu5`, omitting `+pf4096`. The historical [A/B script](../broker/switch_ab.sh) replaces the model file with the earlier GPU 1 experiment and a 2 GB archive. Do not use it to activate the GPU 0 profile.
+
+[Direct comparison on GPU 0](../results/workloads/qwen4/local-k1.csv), job `ce05214781be`. Load order was previous profile, guarded, [A+B+C](../engine/patches/2.7.1/upstream/README.md), stock, guarded, previous profile. One new process per load. Each ran the [fixed-order long replay](#eight-long-histories-with-prefix-reuse), then the short `decode_sync` fixture at 1, 4 and 8 requests, resetting prefixes before each short trial. All paths used `step_batch` with K=1. The 20.8 GB n-gram table was pinned on every load. Initial expert residency varied between builds. Other jobs used the host and GPU 1.
+
+Decode below excludes the first token and uses total decoded tokens divided by total decode time across repetitions. Stock and A+B+C each have one load. Only the two local profiles have repeats. The cached row pools both follow-ups. Each load matched all 18,944 output IDs, draft counts, prefix lengths and step sizes against native references. MTP logits were not compared.
+
+| Workload · aggregate decode tok/s | Stock | A+B+C | Previous local | Deployed | Change vs previous |
+|---|---:|---:|---:|---:|---:|
+| Short, 1 session | 251 | 251 | 308 | 314 | +2.0% |
+| Short, 4 sessions | 669 | 670 | 782 | 794 | +1.6% |
+| Short, 8 sessions | 911 | 976 | 919 | 1,065 | +15.9% |
+| Long, 8 sessions | 763 | 815 | 808 | 954 | +18.1% |
+| Cached follow-ups, 8 sessions | 825 | 869 | 827 | 980 | +18.5% |
+
+Cold prefill across eight long histories was 9,510 → 9,519 tok/s against the previous local profile. The main additional gain is in batched decode. With admission included, the mean cached wave fell from 6.77 to 5.95 s. At one session the difference is small. The earlier 44% decode result used a different baseline and K=0.
 
 ## First stage · one active request
 

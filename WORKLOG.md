@@ -3,9 +3,9 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Deploy verified Qwen4 gains to local inference. Three reviewed branches on liqlos/QEngine. Upstream issue #226, no upstream PRs.
-- **Current action** — Home Lab GPU localcheck 4fd0e796a28c. CPU none.
-- **Next action** — Finish the GPU 0 K1 comparison, then apply the verified config, run broker config check and verify.py, hot-reload and send real local requests. Requeue six unstarted jobs from build/upstream/local-queue.json as background with checkpoints after smoke.
-- **Local evidence** — GPU 0 g145a completed. All 11 builds matched 9,353 output IDs each and read 191,110 new tokens. Full residency. localcheck running. Staged guard image 75ff39f0, previous profile 412a711d. Open Glimmer files are outside this phase.
+- **Current action** — Home Lab GPU none. CPU none.
+- **Next action** — Wait for foreign GPU 0 reservations to clear. Then verify through alias local and check actual image, device and library. Keep experiments on GPU 0 preemptible. Do not start a second copy of a live job.
+- **Local evidence** — verifyk1 ce05214781be passed all 113,664 IDs and draft/cache/step checks. Recomputed 29 timing cells in docs/OPENCODE-MTP.md. Live MCP confirms GPU 0 only. First HTTP smoke timed out waiting on a foreign render reservation. Home Lab model and expected.json pending commit. Open Glimmer files are outside this phase.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 at 6 GB. Prior Home Lab model TOML at 735325d, image qengine:sm86-271-batch. Restore prior library on index 0 and reload if needed.
 
 ## Workstreams
@@ -61,6 +61,24 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-29 00:59 UTC — ce05214781be completed all six K1 loads. Previous to deployed decode rose 15.9% on eight short requests and 18.5% on cached long requests. Recomputed and verified the table from results/workloads/qwen4/local-k1.csv. Shell 40063 timed out on its first HTTP request, with separate skyline-frames GPU 0 reservations shown in admission. No broker model loaded during that wait. Keep the reservation intact and retry through local, never force the GPU.
+
+### 2026-12-29 00:57 UTC — Started the real local request with broker-local/bin/diagnose.py --inference-smoke --require-accept. Output in Home Lab build/upstream/local-k1-diag.json. Shell 40063.
+
+### 2026-12-29 00:53 UTC — The three-branch integration matched all 18,944 IDs in the K1 deployment test. The first guard ran faster than the integrated tree on short and long workloads. Retain guard with native H4 and a larger resident expert set. The pinned alias is active in the config. The first real request is still pending.
+
+### 2026-12-29 00:52 UTC — The live broker accepted container_runtime via gpu config reload with no restart. MCP returned the pinned digest. Cold diagnostics passed. Direct timing controls keep GPU 0 busy for this check. The real-request probe will write local-k1-diag.json and local-broker-*.json under Home Lab build/upstream. Keep other GPU work intact and resubmit the six review jobs in the background after validation.
+
+### 2026-12-29 00:51 UTC — Home Lab staging session 28640 passed gpu config check and broker-local/bin/verify.py. The first old/guard pair matched all 18,944 IDs per arm, step lengths, cache hits and MTP counts after the tuple/list correction. Installed only the two Qwen4 profile files. The service is idle and the active comparison owns GPU 0, so no service restart is required.
+
+### 2026-12-29 00:51 UTC — Prepared config activation on Home Lab in ai/broker-local/models/qwen4-35b-a3b-qengine.toml and ai/broker-local/expected.json. Both target GPU 0, eight sessions and 229376 shared tokens with a 6 GB archive. Validate against the installed digest, then hot-reload without restarting other jobs. On failure restore the two 412a711d files with the old library on GPU 0 and reload. Diagnostics and request outputs stay under build/upstream/local-* on the host.
+
+### 2026-12-29 00:48 UTC — 53f3bb45716e reproduced the list/tuple failure on a fresh engine after all first-wave IDs matched. No timing from either failed job will be used. The corrected comparison ce05214781be runs on GPU 0. Keep unrelated activity on GPU 1 untouched.
+
+### 2026-12-29 00:48 UTC — Correction to the earlier diagnosis. QEngine capi_control.inc:607 resets slots. The replay reader returned a tuple, while JSON loaded a list. Even identical numbers compared unequal. Normalized readback in verify-k1.py and reallong-g0.py. All 48 reference arrays round-trip, an incremented counter fails the test. GPU 0, same six loads, long first and all original assertions. Evidence under build/upstream/verifyk1-*. Job ce05214781be.
+
+### 2026-12-29 00:47 UTC — Previous job 4fd0e796a28c ended on mismatched before/after counters, with matching token IDs, cache and steps. Suspected counters left by the preceding short workloads. This hypothesis was rejected on source inspection. Run build/upstream/fresh-k1.py on GPU 0, long reference first, identical assertions, then the short controlled replays. Save freshk1-* separately. Job 53f3bb45716e.
 
 ### 2026-12-29 00:46 UTC — g145a 53935c600fc4 matched all 102,883 output IDs, one 32-turn window, no pressure warnings. Stock 6,701 prefill and 152.94 decode tok/s, integration 7,941 and 200.26. No draft in this workload. Updated the index to link actual remote branches and rechecked the public tables (183 values) plus reproduction kit. Local chat comparison now running on GPU 0.
 
