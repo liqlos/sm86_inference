@@ -139,6 +139,25 @@ Compare mean duration per call within each of the 48 prompt chunks and 80 decode
 
 The first down screen at 2,048 rows suggested +16.7% and +9.4% for `copy6` on GPUs 0 and 1. The timings varied widely even for stock. On GPU 1, [contiguous launches](results/microbench/glimmer-down.csv) alternated ABBA and BAAB with A as stock. Each alternative lost all 24 comparisons. [Nsight Compute](results/ncu/glimmer-down.csv) measured a median 3.61 million cycles per SM for stock and 3.67–3.72 million for the alternatives, four samples each with clock and cache control disabled. Keep the upstream schedule.
 
+### Glimmer batch dispatch on SM86
+
+Keep the [33–64 row patch](engine/patches/2.7.1/glimmer-batch.patch) experimental. On one RTX 3090 with the assistant, eight concurrent coding histories of 8,192 tokens each gained **0.86% in decode** and **0.79% end to end** in the median paired comparison. This falls below the 1% threshold for deployment. The code checks one active card, compute capability 8.6 and 82 physical and active SMs. It does not identify a board by name. Only RTX 3090s were tested. Rows count the tokens in a step, including speculative verification. A single session can reach these shapes.
+
+| Product | Rows | Stock → candidate | Median µs | Median DRAM throughput, % of peak |
+|---|---:|---|---:|---:|
+| QKV and gate | 33–48 | `k_prefill` → `k_round` | 55.15 → 48.42 | 65.5 → 74.6 |
+| Output | 33–48 | `k_prefill` → `k_round` | 35.79 → 29.98 | 51.3 → 61.0 |
+| Gate/up | 49–64 | `k_prefill` → `k_chunk` | 187.74 → 182.48 | 83.1 → 85.7 |
+| Down | 49–64 | `k_prefill` → `k_chunk` | 117.71 → 109.92 | 70.3 → 75.9 |
+
+[Nsight Compute on GPU 1](results/ncu/glimmer-batch.csv) sampled 12 launches per product and arm on eight 512-token code prompts. Application replay used native clocks and caches. DRAM reads changed by less than 0.3% per product. The round kernel assigns whole tiles to blocks, avoiding global partial sums. The chunk kernel fits a single 64-row tile and redirects unused loads back 32 rows to stay within the input. Both read similar amounts of data in less time. The four shapes accounted for only 18.7% of stock kernel time in [two Nsight Systems pairs](results/nsys/glimmer-batch.csv) on the eight longer histories. That trace used the broader candidate (15) and matches kernel launches to their CPU ranges by correlation ID. Only changed shapes are listed. Total times include every decode kernel.
+
+[Unprofiled results](results/workloads/glimmer-batch.csv) cover three experiments. Each compares stock (0) against a candidate in the same process with separate CUDA graphs for changed shapes, `--pool-gb 2.6` on both sides, one discarded warm-up pair and six alternating AB/BA pairs. Each session reused all but one request token and generated 256 identical tokens. Rates include every session until the last finishes. The medians for candidate 12 on GPU 1 were **836.76 → 844.75 tok/s** for decode and **779.75 → 786.08 tok/s** including admission. Median paired percentages use the six individual ratios.
+
+Candidate 3 changed the 9–16 row QKV and 33–48 row gate/up projections. Its 32K solo decode was 172.06 → 171.81 tok/s. Candidate 15 combined 3 and 12. Its GPU 0 batch ratios varied from −36.6% to +38.4% during host contention. Neither control establishes a throughput gain. Only **12** is in the patch. Its four compiled kernels matched the measured binary instruction for instruction. Eight existing chunk and round kernels also matched the stock binary.
+
+To compare separate builds, apply the [cached CLI patch](engine/patches/2.7.1/glimmer-cached.patch) to both at `6c62e6df`, and the batch patch to the candidate only. Use `git apply` from the QEngine root, then build as above. Use `GM_SUFFIX=1` with `--many 8 --gen 256` for the one-token suffix, or `GM_SUFFIX=128` for the earlier prefix workload. Compare the `GM_OUT` files privately. The single-process arm selector was confined to the measurement build.
+
 ## Inspect the evidence
 
 Run this from the repository root with Python 3.11+ and Bash or Zsh. It reconstructs 18 comparisons from recorded client and engine logs without a GPU, model weights or a running server.

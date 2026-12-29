@@ -1,0 +1,128 @@
+--- a/src/models/glimmer/state.cuh
++++ b/src/models/glimmer/state.cuh
+@@ -138,6 +138,7 @@
+     bool rings() const { return whole || nkv; }               // it has window rings
+     int R = 0;                                               // rows its buffers hold
+     bool several = false;                                    // the engine runs on more than one card
++    bool sm86_batch = false;                                 // single-card shapes measured on an RTX 3090 (82 SMs)
+     cudaStream_t s = nullptr, copies = nullptr;
+     cudaEvent_t step_ev = nullptr, copy_ev = nullptr;
+     char* tables_h[PLAN_SLOTS] = {};
+--- a/src/models/glimmer/engine.cu
++++ b/src/models/glimmer/engine.cu
+@@ -61,6 +61,7 @@
+         GL_CK(cudaGetDeviceProperties(&pr, k.dev));
+         k.sms = pr.multiProcessorCount;
+         if (const char* e = getenv("GLIMMER_TEST_SMS")) { int v[NG_MAX] = {}; sscanf(e, "%d,%d,%d", v, v + 1, v + 2); if (v[k.rank] > 0) k.sms = std::min(k.sms, v[k.rank]); }   // tests: smaller cards, unequal ones
++        k.sm86_batch = !k.several && pr.major == 8 && pr.minor == 6 && pr.multiProcessorCount == 82 && k.sms == 82;
+         GL_CK(cudaStreamCreate(&k.s)), GL_CK(cudaStreamCreate(&k.copies));
+         GL_CK(cudaEventCreateWithFlags(&k.step_ev, cudaEventDisableTiming)), GL_CK(cudaEventCreateWithFlags(&k.copy_ev, cudaEventDisableTiming));
+         load(k);
+--- a/src/models/glimmer/kernels/prefill_chunk.cuh
++++ b/src/models/glimmer/kernels/prefill_chunk.cuh
+@@ -6,7 +6,7 @@
+ //            is hardly ever seen waiting by the tensor cores. The next step's rows are read into the registers that the last products free
+ //   order    of the units: some token tiles stay in L2 while all row blocks pass by (a byte from DRAM costs 8 times the joules of one from L2)
+ //   ending   a block takes one ticket behind the last full round. What is left there is cut into pieces of columns; when all pieces of a unit have left their sums, each adds up and writes a share of the tokens
+-// For more than 64 rows. Reads only rows that are there, but sums (Act::xs) up to the next multiple of 64 tokens. arch: public (kernel benches in tools/glimmer)
++// For more than 64 rows or a single SHORT tile of 49 to 64 rows. Reads only rows that are there, but sums (Act::xs) up to the next multiple of 64 tokens. arch: public (kernel benches in tools/glimmer)
+ #pragma once
+ #include <algorithm>
+ #include "format.cuh"
+@@ -163,7 +163,7 @@
+     {1, 6, 52, 3, 4, 2, 18, 0, 9, 16, 27, 28, 31, {0x00020000u, 0x000A0000u, 0x00020000u, 0x00040000u}, 1},   // gate_up
+     {1, 7, 44, 0, 5, 4, 22, 0, 12, 16, 29, 28, 28, {0x02100010u, 0x00100010u, 0x00100010u, 0x00020010u}, 1}};  // down, qkvg, o
+
+-template <int MR, int NT, int RW, int TW, int EPI, int K>
++template <int MR, int NT, int RW, int TW, int EPI, int K, bool SHORT = false>
+ __global__ void __launch_bounds__(256, 1) k_chunk(const __grid_constant__ Mat m, const __grid_constant__ Act x, void* __restrict__ y, int ldy, const __grid_constant__ ChunkPlan pl, unsigned* __restrict__ ctr, uint4* __restrict__ ws, float* __restrict__ amax_out) {
+     using P = ChunkShape<MR, NT, RW, TW>;
+     constexpr int G = K / GRP, TT = 2 * NT, NW = RW * MR / 8, Q = 2 * MR * NT, ST = P::ST, BAR = 4 * ST, FLG = BAR + 16;   // Q: products of a step
+@@ -229,7 +229,8 @@
+         else if (q.n) { ++lseq; if (tid == 0) { while (*(volatile int*)&s_read[lseq & 3] != READS) spin(); s_read[lseq & 3] = 0; put(lseq, Unit{0, 0, 0, 0, 0, -1}); } }   // its ticket behind the full rounds is used
+         wg = reinterpret_cast<const char*>(m.w + ((size_t)(q.tile + warp) * G + q.gb) * 128 + lane);
+         int row = q.tok + xw * NT * 8 + (xj >> 1) * TT + 2 * xn + (xj & 1);
+-        if (row >= x.T) row -= 64;                           // behind the last row: one of the tile before (T > 64). All of them on the last row would queue at one slice of L2
++        // Spread the unused loads across L2 slices. A single partial tile has no preceding tile to read from.
++        if (row >= x.T) row -= SHORT ? 32 : 64;
+         xg = reinterpret_cast<const char*>(x.q) + (size_t)row * K + q.gb * GRP + t * 16;
+     };
+     constexpr int NC = 2 * (NW + CX);                        // copies of a thread for a place
+@@ -367,10 +368,10 @@
+ constexpr bool chunk_pays(int T) { return T > 112 && !(T > 192 && T <= 224) && !(T > 256 && T <= 288); }
+ #ifndef GL_ON_HOST
+ struct ChunkLaunch { const Mat& m; const Act& x; void* y; int ldy, blocks, dev; unsigned* ctr; uint4* ws; size_t ws_bytes; float* amax_out; cudaStream_t s; };   // dev: a number per card, for what is set once
+-template <int EPI, int K> cudaError_t launch_chunk_of(const ChunkLaunch& a) {
++template <int EPI, int K, bool SHORT = false> cudaError_t launch_chunk_of(const ChunkLaunch& a) {
+     using P = ChunkShape<4, 4, 4, 2>;
+     static bool set[32] = {};                                // one per kernel
+-    auto* k = k_chunk<4, 4, 4, 2, EPI, K>;
++    auto* k = k_chunk<4, 4, 4, 2, EPI, K, SHORT>;
+     const ChunkPlan pl = chunk_plan<4, 4, 4, 2>(a.m.N, K, a.x.T, a.blocks);
+     if (pl.parts > 1 && (size_t)pl.pieces * P::PART * 16 > a.ws_bytes) return cudaErrorInvalidValue;   // cards of more than 384 SMs
+     if (!set[a.dev & 31]) { if (const cudaError_t e = cudaFuncSetAttribute(k, cudaFuncAttributeMaxDynamicSharedMemorySize, P::SMEM)) return e; set[a.dev & 31] = true; }
+--- a/src/models/glimmer/step.cuh
++++ b/src/models/glimmer/step.cuh
+@@ -28,7 +28,12 @@
+     const int T = x.T;
+     if (chunk) {                                             // Tune::chunk
+         cudaError_t e = cudaSuccess;
+-        const bool taken = launch_chunk<EPI>({m, x, y, ldy, c.sms, c.dev, c.ctr, c.ws, WS_BYTES, amax, c.s}, e);
++        const ChunkLaunch a{m, x, y, ldy, c.sms, c.dev, c.ctr, c.ws, WS_BYTES, amax, c.s};
++        if (c.sm86_batch && T > 48 && T <= 64) {
++            if constexpr (EPI == E_GLU) if (m.N == 2 * FFN && m.K == HID) { GL_CK((launch_chunk_of<EPI, HID, true>(a))); return; }
++            if constexpr (EPI == E_BF) if (m.N == HID && m.K == FFN) { GL_CK((launch_chunk_of<EPI, FFN, true>(a))); return; }
++        }
++        const bool taken = launch_chunk<EPI>(a, e);
+         GL_CK(e);
+         if (taken) return;
+     }
+@@ -109,7 +114,7 @@
+     if (!m.N) return;
+     maybe_late(c);
+     note_product(c, m, x, epi, y, ldy, amax);
+-    if (!c.several && round_product(c.s, c.dev, c.sms, m, x, epi, y, ldy, amax)) return;   // one card, 17 to 32 rows: step_round.cu (GLIMMER_ROUND)
++    if (!c.several && round_product(c.s, c.dev, c.sms, m, x, epi, y, ldy, amax, c.sm86_batch)) return;
+     if (epi == E_GLU) run_product<E_GLU>(c, m, x, y, ldy, amax, now.chunk);
+     else if (epi == E_BF) run_product<E_BF>(c, m, x, y, ldy, amax, now.chunk);
+     else if (epi == E_SUM) run_product<E_SUM>(c, m, x, y, ldy, amax, now.chunk);
+--- a/src/models/glimmer/step_round.h
++++ b/src/models/glimmer/step_round.h
+@@ -1,4 +1,4 @@
+-// One card, steps of 17 to 32 rows: products in the forms of kernels/step_round.cuh ([gl15-round-shares]). A translation unit of its own (step_round.cu), so that its kernels have
++// One card, steps of 17 to 48 rows: products in the forms of kernels/step_round.cuh ([gl15-round-shares]). A translation unit of its own (step_round.cu), so that its kernels have
+ // their own assembler options. Same bits as the kernels of step.cuh (tools/glimmer/round_bench.cu).
+ #pragma once
+ #include <cuda_runtime.h>
+@@ -7,6 +7,6 @@
+ struct Mat;
+ struct Act;
+ // GLIMMER_ROUND: bits 1 the first product, 2 o, 4 down at 17 to 24 rows, 8, 16, 32 the same at 25 to 32 rows; default 63 (all); 0: the kernels of step.cuh. Launches the product and returns true, or returns false: then the caller launches
+-// its own kernel. Only whole matrices of the text model, 17 to 32 rows, cards of at least 64 SMs
+-bool round_product(cudaStream_t s, int dev, int sms, const Mat& m, const Act& x, int epi, void* y, int ldy, float* amax);
++// its own kernel. Only whole matrices of the text model on at least 64 SMs. Rows 33 to 48 require sm86_batch and the full mask.
++bool round_product(cudaStream_t s, int dev, int sms, const Mat& m, const Act& x, int epi, void* y, int ldy, float* amax, bool sm86_batch);
+ }  // namespace gl
+--- a/src/models/glimmer/step_round.cu
++++ b/src/models/glimmer/step_round.cu
+@@ -29,12 +29,18 @@
+ }
+ }  // namespace
+
+-bool round_product(cudaStream_t s, int dev, int sms, const Mat& m, const Act& x, int epi, void* y, int ldy, float* amax) {
++bool round_product(cudaStream_t s, int dev, int sms, const Mat& m, const Act& x, int epi, void* y, int ldy, float* amax, bool sm86_batch) {
+     const int T = x.T, on = T <= 24 ? round_bits() : round_bits() >> 3;   // bits 1, 2, 4: 17 to 24 rows; 8, 16, 32: the same products at 25 to 32
+-    if (!on || epi != E_BF || T <= 16 || T > 32 || sms < 64) return false;
++    if (!on || epi != E_BF || T <= 16 || T > 48 || sms < 64) return false;
+     const bool first = m.K == HID && m.N == RAW, o = m.K == 4096 && m.N == HID, down = m.K == FFN && m.N == HID;
+     if (!((first && (on & 1)) || (o && (on & 2)) || (down && (on & 4)))) return false;
+     if (m.N / 16 > 8 * sms) return false;                    // one round of 8 tiles an SM
++    if (T > 32) {
++        if (!sm86_batch || round_bits() != 63 || down) return false;
++        if (first) go<6, 8, 1>(s, dev, sms, m, x, y, ldy, amax);
++        else go<6, 8, 2, true>(s, dev, sms, m, x, y, ldy, amax);
++        return true;
++    }
+     if (first) { if (T <= 24) go<3, 8, 1>(s, dev, sms, m, x, y, ldy, amax); else go<4, 8, 1>(s, dev, sms, m, x, y, ldy, amax); }
+     else if (T <= 24) go<3, 8, 2>(s, dev, sms, m, x, y, ldy, amax);
+     else go<4, 8, 2, true>(s, dev, sms, m, x, y, ldy, amax);   // four row tiles: the warps without a tile copy the rows' bytes (at the engine's clock the form without them loses)

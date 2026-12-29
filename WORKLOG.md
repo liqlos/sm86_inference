@@ -3,9 +3,9 @@
 ## Resume here
 
 - **Phase** — Muse Glimmer 1.5 30B INT4 with assistant on QEngine 2.7.1, main. Optimize SM86 kernels. Either RTX 3090 is available to this project through the broker.
-- **Current action** — GPU jobs none. CPU none.
-- **Next action** — Save the guarded 33–64 row candidate and its paired speed, profile and exact-output evidence. Keep current broker, public issues and PRs unchanged.
-- **Local evidence** — Checkpointing README.md, docs/METHOD.md, WORKLOG.md and six sanitized CSVs. All outstanding GPU jobs finished. No service changes.
+- **Current action** — GPU jobs gm-guard-check 5af466df621b. CPU none.
+- **Next action** — Check 5af466df621b for 35 exact reference cases and a separate warm prefix generation. Resolve any findings from the read-only guard review. Leave the lab patch out of live inference and upstream.
+- **Local evidence** — Checkpointing README.md, WORKLOG.md, engine/patches/2.7.1/glimmer-batch.patch and results/{ncu,nsys,workloads}/glimmer-batch.csv. Status experimental, +0.86% median paired decode. No service or upstream changes.
 - **Recovery** — Home Lab /home/aleksei/Projects/homelab/ai/qengine/state/sm86_low_level/glimmer. Check gpuq and build/ before retrying. Preserve native binaries, weights, raw results and broker settings.
 
 ## Workstreams
@@ -61,6 +61,24 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 active on the two 3090s as independent single-card runs. The L2 hint was rejected. [Native history traces](README.md#glimmer-on-coding-histories) now separate cold admission and resident prefixes. Rejected alternative global attention loaders and instruction schedules. Preserve the measured 33–64 row dispatch as a lab experiment. No new profile for the broker.
 
 ## Journal
+
+### 2026-12-29 03:12 UTC — The cached and guarded patches apply together to 6c62e6df with strict whitespace checks. Verified all 31 local Glimmer links and the sanitized workload, profile and counter tables. GPU 0 and 1 remain allocated to High Steel. Neither allocation has room to share a full-model check at the measured peak of 18,590–18,694 MiB plus the Home Lab margin. No change to either allocation. Independent review of the 33–64 row guard pending.
+
+### 2026-12-29 03:10 UTC — cuobjdump shell 27558 verified all 12 SM86 k_chunk and k_round instruction streams against the measured build. All eight original instances also match clean QEngine. New instances have 3,272 and 3,352 instructions for short chunk and 1,960 and 2,008 for round. This check covers compiled device instructions, not the host chooser or execution. GPU output validation remains queued.
+
+### 2026-12-29 03:10 UTC — Running the offline SM86 instruction comparison in shell 27558.
+
+### 2026-12-29 03:10 UTC — 5af466df621b queued behind two High Steel jobs. The physical guard and disabled switches were checked at source dispatch. Compare the actual sm_86 instructions of the six k_chunk and six k_round instantiations to ensure the minimal lab patch represents the measured kernels. Inspect build/gm-guard-{step_round,engine}.log for names if needed.
+
+### 2026-12-29 03:09 UTC — Check 35 reference arms and a warm-prefix generation at 8,192 tokens per session on the final guarded patch. Compare all 2,048 output IDs against clean 2.7.1. Use build/gm-guard-{bits,replay}-<gpu>.log for recovery. First available individual 3090 via gpuq, job 5af466df621b.
+
+### 2026-12-29 03:09 UTC — Shell 8985 built the exact guarded engine and linked the native 35-case comparison and cached CLI in the ignored Home Lab build tree. The pinned checkout is unchanged. GPU 0 and 1 currently serve High Steel. Submit only the final one-card check through gpuq.
+
+### 2026-12-29 03:09 UTC — The staged source matches the CPU-checked k_chunk token for token apart from comments and whitespace. Local C++ stand-ins executed the original and patched dispatchers for 6,426 combinations, including multi-card, other architectures and SM counts, disabled chunk and round controls, split shapes and boundaries. Only 36 intended routes changed. No GPU claims from the stand-ins. Sanitized 96 NCU launches, 20 changed-shape trace summaries and 60 unprofiled trial rows. Both NCU sides emitted 1,024 matching tokens.
+
+### 2026-12-29 03:06 UTC — Home Lab build started in shell 8985 for build/gm_guard_{bits,run}.
+
+### 2026-12-29 03:06 UTC — Checkpoint d5824d5 pushed to the private lab. engine/patches/2.7.1/glimmer-batch.patch passes git apply --check against 6c62e6df. Restrict automatic dispatch to one physical SM86 with 82 actual and active SMs. No benchmark switches or graph key changes in this patch. Build from the six changed files under Home Lab build/ with the pinned sources for the rest. Preserve existing checkout and service.
 
 ### 2026-12-29 03:05 UTC — 71060b112c3d ended successfully. Nsight Compute sampled both paths with matching generated IDs. Verified all 339 sanitized records in the new instruction, fixed-width, attention and gap tables, including medians, interval totals and no private prompts. Checkpoint these results separately from dispatch.
 
