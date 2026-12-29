@@ -55,7 +55,7 @@ The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed
 
 ### perf(qfn): reduce Qwen4 prefill and block selection traffic on SM86
 
-**What and why** · Related to #226. Long prompts repeatedly read the same KV tiles and scan large score buffers. The first commit stages paired FP8 tiles, reuses index query fragments and fuses expert quantization. The second bounds the index workspace and selects blocks for both prefill and one-row decode. A sampled cutoff reduces the search space. The selector counts the full row, refines the exact threshold and resolves ties in the original order. It rescans the full row if the candidate count falls outside the supported range. A separate final commit uses the existing n-gram pool on Linux to prefault large pageable archive writes before the first cached follow-up.
+**What and why** · Related to #226. Long prompts repeatedly read the same KV tiles and scan large score buffers. The first commit stages paired FP8 tiles, reuses index query fragments and fuses expert quantization. The second bounds the index workspace and selects blocks for both prefill and one-row decode. A sampled cutoff reduces the search space. The selector counts the full row, refines the exact threshold and resolves ties in the original order. It rescans the full row if the candidate count falls outside the supported range. The last commit uses the n-gram pool to prefault large pageable archive writes on Linux. It can be omitted independently when reviewing the CUDA changes.
 
 **Type** · Speed
 
@@ -80,7 +80,7 @@ Nsight Compute measured 657 → 134 MB of DRAM reads for a 320-row selector laun
 | 8 conversations, K=1 total decode (tok/s) | 1 × 3090 | 937.7 | 937.4 | 937.5 | 3 of 3 |
 | Prefill, 10,238 tokens, K=0 (s) | 1 × 3090 | 0.986 | 0.985 | 0.870 | 3 of 3 |
 
-On the 10,238-token prompt, prefill throughput improved by 13.4% at K=0. With K=1, prefill took 1.014 → 1.016 → 0.902 s. The one-slot memory changes stay off in this configuration.
+On the 10,238-token prompt, prefill throughput improved by 13.4% at K=0. With K=1, prefill took 1.014 → 1.016 → 0.902 s. The one-slot memory changes stay off with K=1.
 
 **Hardware** · GeForce RTX 3090 24 GB, PCIe 4.0 ×16, 300 W, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `4979e81`.
 
@@ -143,6 +143,8 @@ The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed
 | B · `step_batch` | 766 | 8,957 → 8,961 → 9,514 | 170.9 → 170.8 → 171.5 |
 | B · `step_batch` | 10,238 | 10,379 → 10,392 → 11,770 | 162.4 → 162.3 → 164.1 |
 | B · `step` | 10,238 | 10,226 → 10,241 → 11,502 | 169.1 → 169.0 → 170.7 |
+
+The one-slot B runs used a context capacity of 229,376 tokens or 57,344 index blocks, including on the 10,238-token input. QEngine reported 320 scratch rows and enabled in-place selection. The capacity determines eligibility. The number of scores to scan depends on the current position.
 
 On the 766-token request, A improved batch decode by 24.1% and scalar decode by 3.8%. B raised 10,238-token batch prefill throughput by 13.4%. The two cards have different PCIe links and expert budgets, so compare each patch with its own baseline.
 
@@ -372,8 +374,8 @@ done
 
 Both probes use six stock/candidate/candidate/stock rounds and report the upper median of 12 unprofiled samples per arm. A graph repeats 32 tile and merge pairs for A, or 16 paired-row launches for B. The NCU table keeps all three runs per arm and each kernel separately. Duration is in ns. Compute Sanitizer reported zero errors on the selected shapes.
 
-* A matched BF16 outputs and split maxima for six positions. Four more graph replays varied the position and base offset and checked the native batched merge and combine path.
-* B matched FP32 partials for eight shapes with 1–512 rows. Its BF16 check uses the same single-split test combine on both sides. Model replay checks the full prefill path, including the production combine.
+* [A](../../../../results/microbench/qwen4-qsa.csv) matched BF16 outputs and split maxima for six positions. Four more graph replays varied the position and base offset and checked the native batched merge and combine path.
+* [B](../../../../results/microbench/qwen4-rowp.csv) matched FP32 partials for eight shapes with 1–512 rows. Its BF16 check uses the same single-split test combine on both sides. Model replay checks the full prefill path, including the production combine.
 
 ### Reproduce the one-slot comparison
 

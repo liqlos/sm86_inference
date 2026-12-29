@@ -3,9 +3,9 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Recover the full single-session gain in two reviewable changes. Third topic is grouped MoE. Only issue #226 is public.
-- **Current action** — Home Lab GPU none. CPU none.
-- **Next action** — Leave the rig idle for GTA startup. Check the game reservation or the owner's reply. After release run g145a, g259a, g410a, g8, gpublic, gcap, then remaining rotations on GPU 0 only. Never resubmit the cancelled jobs.
-- **Local evidence** — C ready locally after two final reviews. A/B public tables checked. No GPU job pending. Lower-only runners staged in Home Lab build/upstream, including history-solo96.py, upstream-g0.py and reallong-g0.py. Open Glimmer files are outside this phase.
+- **Current action** — Home Lab GPU g145a 53935c600fc4, g259a ea66a78a5da8, g410a 4d1d9ec052ef, g8 7d57f3847178, ghttp 003ab9ce3cd2, gpublic 96ab7f5677ea, gcap ace1847b0dfa. CPU none.
+- **Next action** — Check the unshared table, 32 gold turns and per-arm flags on g145a. Follow with ghttp, g259a and g410a, then g8, gpublic, gcap. All GPU 0 only. Inspect gpuq before retries.
+- **Local evidence** — GPU 0 only, PCIe 3.0 ×4. The first load of g145a reports one card. Public A/B/C draft results and two independent reviews passed. Pending archive and timing checks under build/upstream. Open Glimmer files are outside this phase.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
@@ -15,8 +15,8 @@
 | Deliverable | Code and draft | Review and missing evidence |
 |---|---|---|
 | [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Title now identifies faster prefill and decode. RTX 3090-only testing disclosed. GitHub fields verified. PR drafts still local. |
-| A · One-session decode | `perf/qwen4-sm86-step` f789713 + a9cbf3c. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Single-slot decode +24.1% at 766 tokens. All 96 FP32 turns, CPU, CLI and dispatch passed. Pending full timing by commit and final reviews |
-| B · Context and prefill | `perf/qwen4-sm86-context` 99a9598 + 162a535 + 4979e81. Last commit covers Linux archive page faults | Single-slot prefill +13.4% at 10,238 tokens. CPU, CLI, 96 turns of FP32 rows, archive and selector passed. Pending full timing by commit and final reviews |
+| A · One-session decode | `perf/qwen4-sm86-step` f789713 + a9cbf3c. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Single-slot decode +24.1% at 766 tokens. All 96 FP32 turns, CPU, CLI and dispatch passed. Both public reviews passed. Pending timing by commit and its review |
+| B · Context and prefill | `perf/qwen4-sm86-context` 99a9598 + 162a535 + 4979e81. Last commit covers Linux archive page faults | Single-slot prefill +13.4% at 10,238 tokens. CPU, CLI, 96 turns of FP32 rows, archive and selector passed. Both public reviews passed. Pending timing by commit and its review |
 | C · Grouped MoE at 9–16 rows | `perf/qwen4-sm86-grouped` 2e59141. Same code as cefd11d with the hardware note | 8×K1 decode +6.9%, long and cached +6.2%. CPU, CLI, PP/TP guards, NCU and sanitizer checks passed. Sol 6.2 and Terra 6.1 signed off on code, title, final text and evidence. Include the ZIP on submission |
 
 ### Isolation inventory
@@ -61,6 +61,34 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-29 00:24 UTC — NVIDIA 0 live preflight and local HTTP control
+
+The first stock load of g145a pinned the 20.8 GB n-gram table and kept all 40,960 routed groups on GPU 0 with a 6 GB archive. NVIDIA 1 had only desktop processes. Staged the unmodified QEngine app via a temporary Unix socket and public requests in build/upstream/http-archive-g0.py (ce63442b09a5). It is queued as 003ab9ce3cd2 and has not run. The release lane includes the C API archive check requested in src/models/qfn/AGENTS.md.
+
+### 2026-12-29 00:23 UTC — Run all six orders of the stock and joint builds with the native draft cap on the same card. Check the variation in time to first token for a cached prefix. GPU 0 only. Home Lab build/upstream/gcapl*. Job ace1847b0dfa.
+
+### 2026-12-29 00:23 UTC — Run the public 410,477-token prompt, 512 outputs at K=0. Three rotations of stock and A/B/combined, off and on, unshared table, FLASH_PREFIX_GB=0. GPU 0 only. Home Lab build/upstream/gpublicl*. Job 96ab7f5677ea.
+
+### 2026-12-29 00:23 UTC — Single-slot K=0 HTTP server checks including an archived prefix with FLASH_ARCHIVE_PINNED=0 and FLASH_ARCHIVE_CHECK=1 on NVIDIA 0. Record logs ghttp-*.log and public reply digests ghttp-*.json in Home Lab build/upstream only. Job 003ab9ce3cd2.
+
+### 2026-12-29 00:23 UTC — Confirmed gpuq:g145a holds only card 0. Card 1 free. The QFN instructions call for exercising the C API through the HTTP server. Add a public prompt → unrelated prompt → original prompt sequence with a pageable archive and checksums. Use the unmodified server and the final A, B and combined libraries, enabled and disabled, against the release.
+
+### 2026-12-29 00:23 UTC — Run 3 rotations of clean release, C and the integration off/on, each serving the same eight real histories and two cached follow-ups. Check 3 × 4,096 IDs per load vs golden and matching counters. GPU 0 only. Home Lab build/upstream/g8l*. Job 7d57f3847178.
+
+### 2026-12-29 00:23 UTC — Run the original 410k single-slot workload on GPU 0, PCIe 3.0 ×4, unshared table and default system prefix budget, fresh processes. Logs g410al-*.log in build/upstream. Record resident groups, prefixes, IDs and times for each arm. Job 4d1d9ec052ef.
+
+### 2026-12-29 00:23 UTC — Run the original 259k single-slot workload on GPU 0, PCIe 3.0 ×4, unshared table and default system prefix budget, fresh processes. Logs g259al-*.log in build/upstream. Record resident groups, prefixes, IDs and times for each arm. Job ea66a78a5da8.
+
+### 2026-12-29 00:23 UTC — Run the original 145k single-slot workload on GPU 0, PCIe 3.0 ×4, unshared table and default system prefix budget, fresh processes. Logs g145al-*.log in build/upstream. Record resident groups, prefixes, IDs and times for each arm. Job 53935c600fc4.
+
+### 2026-12-29 00:23 UTC — The owner reiterated working on one GPU now. The broker reports compute, no game reservation. Submit through gpuq exclusively on GPU 0, checking PCI 04:00.0 inside jobs. Keep the upper MSI out of every allocation. The system power controller remains authoritative.
+
+### 2026-12-29 00:21 UTC — A and B public review
+
+Sol 6.2 and Terra 6.1 independently rechecked the code and public numbers. No code blockers. Added the original QSA and FP8 probe CSVs to the reproduction archive, explained why the 10k prompt can exercise a selector sized for 57,344 blocks, and marked the independent Linux archive commit. The actual one-slot fsingler1-pr-context1.log confirms 229,376 context and in-place selection. Reverified all 183 values. GPU profile still idle, no game started at this check.
+
+### 2026-12-29 00:19 UTC — Dispatched both A and B public tables, code and supporting files to Sol 6.2 and Terra 6.1 while both GPUs stay free for the owner. Current previews available under build/upstream/pr-{a,b,c}.md. Rebuild after any change from engine/patches/2.7.1/upstream/README.md.
 
 ### 2026-12-29 00:13 UTC — C sign-off and lower-card preflight
 
