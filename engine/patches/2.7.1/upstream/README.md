@@ -210,6 +210,16 @@ The integration initially failed the two Mistral5 1- and 2-card layout tests whi
 
 With `FLASH_DETERMINISTIC=1 FLASH_LOOKUP=0 FLASH_DFLASH=0`, [the K=2 runner](../../../../results/workloads/qwen4/upstream-final-cli.csv) returned identical generated lines across stock and all four builds with flags off and on. The final step emitted 601 IDs for a 600-token request. The [K=0 scalar runner](../../../../results/workloads/qwen4/upstream-final-scalar-cli.csv) also matched all 128 IDs on the 10,238-token prompt for A, B and the integration. Check the batched path separately, since the CLI cannot exercise C.
 
+[HTTP archive check](../../../../results/workloads/qwen4/upstream-http.csv) on GPU 0. The unmodified QEngine server loaded stock, A, B and the integration, each patched library with its flags off and on. Each process served a 23,036-token request, a different request and the original again through `/v1/chat/completions`. All seven processes restored 23,035 tokens from the archive on the third request. All response messages, finish reasons and cache lengths matched stock.
+
+To repeat, use `--max-ctx 229376 --mtp-k 0 --vision 0 --think 0`, the deterministic settings above and `FLASH_MAX_SEQS=1 FLASH_K0_SINGLE=0 FLASH_BATCH_LOOKUP=0 FLASH_KV_POOL_TOKENS=229376 FLASH_KV_ARCHIVE_GB=6 FLASH_ARCHIVE_PINNED=0 FLASH_ARCHIVE_CHECK=1 FLASH_SLOT_LOG=1`. This forces pageable archive writes for B. Send each string as a fresh user message with temperature 0, seed 1234 and a 32-token limit.
+
+```python
+table = "The table maps row IDs to values.\n" + "".join(f"{i:04d} = {7*i}\n" for i in range(2048))
+question = table + "Return the value for row 1200. Write only its decimal digits."
+requests = [question, "Return only the word blue.", question]
+```
+
 On the [private 96-turn replay](../../../../results/workloads/qwen4/upstream-96-logits.csv), stock, A, B and the integration each matched 30,885 output IDs and the recorded cache lengths. Each also matched a separate stock SHA-256 digest for every row of 248,320 FP32 logits returned by `qe_debug_logits`. This covers greedy K=0 on a single slot. Ignore timings in that file because every row was copied to the host.
 
 Each worker used one 3090 and a 6 GB archive. For simultaneous replays the workers shared the pinned INT8 n-gram table and used `FLASH_PREFIX_GB=0` to disable the separate system-prefix reserve. Two concurrent 410k replays had caused archive pressure on the 64 GB host. Pairing 410k with 145k, then reversing the cards, and pairing 259k with 259k removed the pressure warnings in all twelve loads.

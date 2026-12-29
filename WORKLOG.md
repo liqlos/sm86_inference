@@ -3,9 +3,9 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Deploy verified Qwen4 gains to local inference. Three reviewed branches on liqlos/QEngine. Upstream issue #226, no upstream PRs.
-- **Current action** — Home Lab GPU ghttp 04bbd6c3c329, g259a 19dc3dd24ee2, g410a 730f4627a562, g8 df8ad6d1755a, gpublic df29307a4329, gcap 692db006bba1. CPU none.
-- **Next action** — Verify GPU 0 background workloads, then add 96-turn and public controls to the review drafts. Check local again after the queue.
-- **Local evidence** — Live GPU 0 chat verified at Home Lab 8b61ec6 with ee3a87898cc3. 81 responses, 41,472 output tokens. After pressure cleared, 8 cached sessions completed in 6.39 and 5.75 s. Background jobs yield to the broker. Open Glimmer files are outside this phase.
+- **Current action** — Home Lab GPU g259a 19dc3dd24ee2, g410a 730f4627a562, g8 df8ad6d1755a, gpublic df29307a4329, gcap 692db006bba1, g145b f64d69fbc025, g259b 6c18e0767eb3, g410b 0f948feb4fc1, g145c 541f57f8e1c6, g259c fa3418dbd5ce, g410c c218749fed62. CPU none.
+- **Next action** — Check g259a and g410a logs after each window. Prepare the combined totals only once all three windows match native.
+- **Local evidence** — Deployment done, lab cbfc34b. Finish the planned Qwen4 PR evidence only. Commands use GPU 0, respect broker preemption and resume from the last complete load. Open Glimmer files are outside this phase.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 at 6 GB. Prior Home Lab model TOML at 735325d, image qengine:sm86-271-batch. Restore prior library on index 0 and reload if needed.
 
 ## Workstreams
@@ -61,6 +61,26 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-29 01:34 UTC — ghttp 04bbd6c3c329 passed. All 21 responses matched stock, all seven server loads synced twice, then restored 23,035 tokens out of 23,036 with no archive check or pressure errors. Added upstream-http.csv and the exact public prompt to the release checks. g259a is running.
+
+### 2026-12-29 01:28 UTC — The broker released GPU 0 after the idle interval. ghttp is running. Unmodified QEngine synced and restored a 23,036-token request with 23,035 cache hits over its public HTTP API. Initial log and counts in Home Lab build/upstream/ghttp-stock.{log,json}. The broker remains configured for local and can preempt background jobs.
+
+### 2026-12-29 01:22 UTC — Run the original 410k single-slot workload on GPU 0, PCIe 3.0 ×4, unshared table and default system prefix budget, fresh processes. Logs g410cl-*.log in build/upstream. Record resident groups, prefixes, IDs and times for each arm. Background only, GPU 0. Job c218749fed62.
+
+### 2026-12-29 01:22 UTC — Run the original 259k single-slot workload on GPU 0, PCIe 3.0 ×4, unshared table and default system prefix budget, fresh processes. Logs g259cl-*.log in build/upstream. Record resident groups, prefixes, IDs and times for each arm. Background only, GPU 0. Job fa3418dbd5ce.
+
+### 2026-12-29 01:22 UTC — Run the original 145k single-slot workload on GPU 0, PCIe 3.0 ×4, unshared table and default system prefix budget, fresh processes. Logs g145cl-*.log in build/upstream. Record resident groups, prefixes, IDs and times for each arm. Background only, GPU 0. Job 541f57f8e1c6.
+
+### 2026-12-29 01:22 UTC — Run the original 410k single-slot workload on GPU 0, PCIe 3.0 ×4, unshared table and default system prefix budget, fresh processes. Logs g410bl-*.log in build/upstream. Record resident groups, prefixes, IDs and times for each arm. Background only, GPU 0. Job 0f948feb4fc1.
+
+### 2026-12-29 01:22 UTC — Run the original 259k single-slot workload on GPU 0, PCIe 3.0 ×4, unshared table and default system prefix budget, fresh processes. Logs g259bl-*.log in build/upstream. Record resident groups, prefixes, IDs and times for each arm. Background only, GPU 0. Job 6c18e0767eb3.
+
+### 2026-12-29 01:22 UTC — Run the original 145k single-slot workload on GPU 0, PCIe 3.0 ×4, unshared table and default system prefix budget, fresh processes. Logs g145bl-*.log in build/upstream. Record resident groups, prefixes, IDs and times for each arm. Background only, GPU 0. Job f64d69fbc025.
+
+### 2026-12-29 01:22 UTC — Owner requested closeout. No new optimizations, models or GPU 1 work. Finish the two remaining repetitions of the existing 96-turn sequence in rotated order per QEngine's three-run rule. No matching logs or active duplicate jobs. On Home Lab check build/upstream/g{145,259,410}{b,c}l-*.log and gpuq before any retry.
+
+### 2026-12-29 01:20 UTC — Verified all three packaged patches against the published fork trees and all six apply orders against integrated tree 84ed28a98588. The first 11 GPU 0 timing loads had no pressure warnings. Broker idle timer started at 01:17 after live checks. Await GPU 0 background jobs. Inspect each job in gpuq and its build/upstream logs on Home Lab before retrying.
 
 ### 2026-12-29 01:17 UTC — Shell 54090 passed after host memory pressure cleared. Saw 8 simultaneous broker requests, 0 queued, then 8 free slots. Each follow-up reused the prior input and had 232 fresh tokens across all sessions. Across three series, 81 requests completed with 512 tokens each. Added results/workloads/qwen4/local-broker.csv. The pressure series is retained because 6 GB of archive plus the separate 8 GB system prefix budget can pin up to 14 GB. No change to host protections.
 
