@@ -3,9 +3,9 @@
 ## Resume here
 
 - **Phase** — QEngine 2.7.1 SM86 on main. Deploy verified Qwen4 gains to local inference. Three reviewed branches on liqlos/QEngine. Upstream issue #226, no upstream PRs.
-- **Current action** — Home Lab GPU none. CPU none.
-- **Next action** — Wait for foreign GPU 0 reservations to clear. Then verify through alias local and check actual image, device and library. Keep experiments on GPU 0 preemptible. Do not start a second copy of a live job.
-- **Local evidence** — verifyk1 ce05214781be passed all 113,664 IDs and draft/cache/step checks. Recomputed 29 timing cells in docs/OPENCODE-MTP.md. Live MCP confirms GPU 0 only. First HTTP smoke timed out waiting on a foreign render reservation. Home Lab model and expected.json pending commit. Open Glimmer files are outside this phase.
+- **Current action** — Home Lab GPU ghttp 04bbd6c3c329, g259a 19dc3dd24ee2, g410a 730f4627a562, g8 df8ad6d1755a, gpublic df29307a4329, gcap 692db006bba1. CPU none.
+- **Next action** — Verify GPU 0 background workloads, then add 96-turn and public controls to the review drafts. Check local again after the queue.
+- **Local evidence** — Live GPU 0 chat verified at Home Lab 8b61ec6 with ee3a87898cc3. 81 responses, 41,472 output tokens. After pressure cleared, 8 cached sessions completed in 6.39 and 5.75 s. Background jobs yield to the broker. Open Glimmer files are outside this phase.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 at 6 GB. Prior Home Lab model TOML at 735325d, image qengine:sm86-271-batch. Restore prior library on index 0 and reload if needed.
 
 ## Workstreams
@@ -61,6 +61,38 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-29 01:17 UTC — Shell 54090 passed after host memory pressure cleared. Saw 8 simultaneous broker requests, 0 queued, then 8 free slots. Each follow-up reused the prior input and had 232 fresh tokens across all sessions. Across three series, 81 requests completed with 512 tokens each. Added results/workloads/qwen4/local-broker.csv. The pressure series is retained because 6 GB of archive plus the separate 8 GB system prefix budget can pin up to 14 GB. No change to host protections.
+
+### 2026-12-29 01:16 UTC — Started Home Lab HTTP validation in shell 54090 after pressure returned to zero at 12.32 GB available. Results go to build/upstream/local-ready-*.json.
+
+### 2026-12-29 01:11 UTC — HTTP recheck 27207 finished, all 27 requests returned 512 tokens. Eight-client follow-ups reused no archive while the host was under pressure, taking 25.32 and 25.21 s. Keep the limit and protective policy. Next series will use a fresh prefix and save build/upstream/local-ready-*.json on Home Lab. Recover by inspecting files, /v1/status and /api/stats before repeating.
+
+### 2026-12-29 01:07 UTC — Requeued gcap as background on GPU 0 with checkpoints. Supersedes unstarted ace1847b0dfa. Logs under build/upstream. Job 692db006bba1.
+
+### 2026-12-29 01:07 UTC — Requeued gpublic as background on GPU 0 with checkpoints. Supersedes unstarted 96ab7f5677ea. Logs under build/upstream. Job df29307a4329.
+
+### 2026-12-29 01:07 UTC — Requeued g8 as background on GPU 0 with checkpoints. Supersedes unstarted 7d57f3847178. Logs under build/upstream. Job df8ad6d1755a.
+
+### 2026-12-29 01:07 UTC — Requeued g410a as background on GPU 0 with checkpoints. Supersedes unstarted 4d1d9ec052ef. Logs under build/upstream. Job 730f4627a562.
+
+### 2026-12-29 01:07 UTC — Requeued g259a as background on GPU 0 with checkpoints. Supersedes unstarted ea66a78a5da8. Logs under build/upstream. Job 19dc3dd24ee2.
+
+### 2026-12-29 01:07 UTC — Requeued ghttp as background on GPU 0 with checkpoints. Supersedes unstarted 003ab9ce3cd2. Logs under build/upstream. Job 04bbd6c3c329.
+
+### 2026-12-29 01:07 UTC — Home Lab shell 27207 started the final local requests on port 8096. No shell settings or jobs on the upper card were changed.
+
+### 2026-12-29 01:07 UTC — Exact pool enabled in the paired Home Lab config files, commit 8b61ec6. gpu config check, verify.py, hot reload, diagnose.py --inference-smoke --require-accept all passed. Live model still pinned to GPU 0. The 8 and 1-session HTTP validations now repeat on the final profile with a changed first word to avoid matching the earlier prompts.
+
+### 2026-12-29 01:06 UTC — Live 8/1 client shell 52958 finished. Cache hits were 142,927 and 143,159 on eight histories. The earlier profile omitted exact_context_pool. Explicit false reproduced missing additional_agent_slots and agent_min_context_tokens. Broker docs/CONFIG.md and app.py:2344 prescribe true with the measured pool when part of the expert set resides in RAM. Verify the correction on the running instance before recording final HTTP rates.
+
+### 2026-12-29 01:04 UTC — The client is sending the 8- and 1-session requests to /v1/chat/completions through local. Home Lab shell 52958.
+
+### 2026-12-29 01:04 UTC — After render release, smoke 50476 returned OK as the model finished loading. Docker confirmed only GPU 0, the correct library and sm86 arm enabled. The next request also succeeded. Warm diagnose.py found missing context-grant fields. Verify the live API and pool policy before claiming readiness. Live measurements on Home Lab use build/upstream/live-local.py, results in local-broker-*.json, 8 histories and a separate 18k slice for one session.
+
+### 2026-12-29 01:04 UTC — Started the real local request with broker-local/bin/diagnose.py --inference-smoke --require-accept. Output in Home Lab build/upstream/local-k1-smoke2.json. Shell 50476.
+
+### 2026-12-29 01:00 UTC — Committed the matching model and verification fields to the local Home Lab main branch (79f9bf42fc5e546a3434e892e36e679f9c3c85d1). Other Home Lab changes and unpushed work were left intact. Lab comparison pushed at 3e52327. Keep six unstarted GPU 0 jobs staged in build/upstream/local-queue.json until the real broker smoke test clears.
 
 ### 2026-12-29 00:59 UTC — ce05214781be completed all six K1 loads. Previous to deployed decode rose 15.9% on eight short requests and 18.5% on cached long requests. Recomputed and verified the table from results/workloads/qwen4/local-k1.csv. Shell 40063 timed out on its first HTTP request, with separate skyline-frames GPU 0 reservations shown in admission. No broker model loaded during that wait. Keep the reservation intact and retry through local, never force the GPU.
 

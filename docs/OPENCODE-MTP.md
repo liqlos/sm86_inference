@@ -28,6 +28,19 @@ Decode below excludes the first token and uses total decoded tokens divided by t
 
 Cold prefill across eight long histories was 9,510 → 9,519 tok/s against the previous local profile. The main additional gain is in batched decode. With admission included, the mean cached wave fell from 6.77 to 5.95 s. At one session the difference is small. The earlier 44% decode result used a different baseline and K=0.
 
+[Live broker samples](../results/workloads/qwen4/local-broker.csv) use `/v1/chat/completions` on `local`. Each series sends eight concurrent requests with roughly 18k tokens of history each, then two follow-ups with 29 new tokens each. One client then repeats the sequence using a separate slice ending 51k tokens before the end of the 81k history. Each reply is 512 tokens. The first label in the prompt changes between series to start cold. The engine reports per-request decode and time to first token. Group time starts before creating the client threads and ends after their responses arrive, including admission, queueing and transport. These are service checks with varying prompts and host load. Output identity was checked in the fixed-order replay above.
+
+The initial series (`broker`) preceded the broker's exact shared-pool setting. The final profile uses the engine's measured pool to advertise context grants. This does not require all expert groups to be resident. During `exact`, QEngine reduced the archive under host RAM pressure and neither eight-client follow-up reused any prefix. QEngine can release archive space below its 6 GB limit. Including a separate 8 GB budget for system prefixes, the pool pinned 14 GB on this host. In `ready`, the pressure stage was back at zero, the table remained pinned and all eight requests were observed in flight together.
+
+| Series · group wall time | Cold (s) | First follow-up (s) | Second follow-up (s) | Cached input tokens across clients, first / second |
+|---|---:|---:|---:|---:|
+| broker · 8 clients | 24.26 | 8.57 | 7.39 | 142,927 / 143,159 |
+| exact · 8 clients under pressure | 76.70 | 25.32 | 25.21 | 0 / 0 |
+| ready · 8 clients | 23.81 | 6.39 | 5.75 | 142,927 / 143,159 |
+| ready · 1 client | 3.56 | 2.01 | 1.94 | 17,998 / 18,027 |
+
+Across the eight clients in `ready`, mean engine decode was 118.7 and 119.0 tok/s per session on the two follow-ups. Total output divided by group wall time was 641 and 713 tok/s. For one client, the same two measures were 298.6 and 296.9 tok/s in the engine and 254 and 264 tok/s end to end.
+
 ## First stage · one active request
 
 Home Lab, December 27, 2026. The main GPU Broker ran on port 8096 with the regular alias local, GPU 1, QEngine 2.7.1 and Qwen4-35B-A3B-KF4-DenseINT8-QEngine-mtp1207. Two scheduler slots were available, with one active OpenCode task. Context was up to 224 Ki tokens, without vision, DFlash, lookup or the corpus. K=2 loaded the MTP head. K=0 generated without drafts. Both variants reserved space for the head and did not reuse single-slot buffers. About 39.5k of 40,960 groups fit on the card. Some weights could reside in RAM, so the profile disabled resident_only.
