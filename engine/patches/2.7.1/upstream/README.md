@@ -1,6 +1,6 @@
 # Qwen4 kernel proposals for QEngine 2.7.1
 
-[Issue #226](https://github.com/bpx03/QEngine/issues/226) covers three independent, default-off changes to [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). The code is on the owner's fork. The PR descriptions below are drafts. Each patch applies to the clean release. All six orders produce the same integrated tree `84ed28a98588` at `8661d61`.
+[Issue #226](https://github.com/bpx03/QEngine/issues/226) covers three independent, default-off changes to [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). Each proposal has its own branch on the [QEngine fork](https://github.com/liqlos/QEngine). Each patch applies to the clean release. All six orders produce the same integrated tree `84ed28a98588` at `8661d61`.
 
 | Proposal | Patch | Commits in review order | Activation |
 |---|---|---|---|
@@ -43,11 +43,13 @@ On RTX 3090, Nsight Compute measured 168 → 64 registers per HC down thread and
 
 With 766 input tokens, `step_batch([slot])` gained 24.1% in K=0 decode. The scalar `step` path gained 3.8%. The K=1 results show no material decode gain.
 
+In one separate replay of the first 32 turns from #226 (145k starting context, K=0, 9,353 output tokens), decode reached 152.9 → 153.1 → 188.4 tok/s with stock, flag off and flag on. All 40,960 expert groups fit in VRAM.
+
 **Hardware** · GeForce RTX 3090 24 GB, PCIe 3.0 ×4, 300 W, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `a9cbf3c`.
 
 The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed only on RTX 3090. Both still need validation on other SM86 cards.
 
-**Reproduction** · The public prompts, C API runner, profiler commands and measurements are in `qengine-sm86-repro.zip`. The conversation in #226 is private.
+**Reproduction** · [Reproduction kit](https://github.com/liqlos/QEngine/tree/bench/qwen4-sm86-271#reproduce-the-public-timings) · [Download ZIP](https://github.com/liqlos/QEngine/archive/refs/heads/bench/qwen4-sm86-271.zip). Includes public coding prompts, C API runner, profiler commands and results. The recorded conversation is private.
 
 **Docs** · `docs/advanced.md` and `src/models/qfn/AGENTS.md`.
 
@@ -82,11 +84,13 @@ Nsight Compute measured 657 → 134 MB of DRAM reads for a 320-row selector laun
 
 On the 10,238-token prompt, prefill throughput improved by 13.4% at K=0. With K=1, prefill took 1.014 → 1.016 → 0.902 s. The one-slot memory changes stay off with K=1.
 
+In one separate replay of the first 32 turns from #226 (145k starting context, K=0, 191,110 uncached input tokens), prefill reached 6,701 → 6,733 → 7,522 tok/s with stock, flag off and flag on. This run used an RTX 3090 on PCIe 3.0 ×4. All 40,960 expert groups fit in VRAM.
+
 **Hardware** · GeForce RTX 3090 24 GB, PCIe 4.0 ×16, 300 W, Linux driver 615.71.09, CUDA 13.3.73. QEngine `6c62e6df` → `4979e81`.
 
 The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed only on RTX 3090. Both still need validation on other SM86 cards.
 
-**Reproduction** · The public prompts, C API runner, profiler commands and measurements are in `qengine-sm86-repro.zip`. The conversation in #226 is private.
+**Reproduction** · [Reproduction kit](https://github.com/liqlos/QEngine/tree/bench/qwen4-sm86-271#reproduce-the-public-timings) · [Download ZIP](https://github.com/liqlos/QEngine/archive/refs/heads/bench/qwen4-sm86-271.zip). Includes public coding prompts, C API runner, profiler commands and results. The recorded conversation is private.
 
 **Docs** · `docs/advanced.md` and `src/models/qfn/AGENTS.md`.
 
@@ -127,9 +131,23 @@ With the default cap and eight sessions, a separate three-run comparison gave 87
 
 The GPU check uses CUDA compute capability 8.6 (SM86). I tested output and speed only on RTX 3090. Both still need validation on other SM86 cards.
 
-**Reproduction** · See `qengine-sm86-repro.zip` for the public prompts, C API runner, grouped MoE probe and raw timing tables.
+**Reproduction** · [Reproduction kit](https://github.com/liqlos/QEngine/tree/bench/qwen4-sm86-271#reproduce-the-public-timings) · [Download ZIP](https://github.com/liqlos/QEngine/archive/refs/heads/bench/qwen4-sm86-271.zip). Includes public prompts, the C API runner, grouped MoE probe and timing tables.
 
 **Docs** · `docs/advanced.md`.
+
+## Recorded 32-turn window
+
+[Per-load measurements](../../../../results/workloads/qwen4/upstream-145k-gpu0.csv) on GPU 0, PCIe 3.0 ×4. This is the 144,999-token window from #226, one load per setting, one slot, K=0, no profiler, no other worker sharing the pinned n-gram table. Each load matched all 9,353 output IDs and cache lengths. Prefill counts 191,110 uncached input tokens through the first output of each turn. Decode counts the remaining 9,321 output tokens. All 40,960 routed groups fit on the card throughout this comparison.
+
+| Setting | Prefill (tok/s) | Decode (tok/s) | Engine time (s) |
+|---|---:|---:|---:|
+| Stock | 6,701 | 152.9 | 89.46 |
+| A | 6,750 | 188.4 | 77.78 |
+| B | 7,522 | 153.4 | 86.17 |
+| All flags off | 6,736 | 153.1 | 89.25 |
+| All flags on | 7,941 | 200.3 | 70.61 |
+
+C is inactive here. The CSV also includes intermediate commits of A and B and the earlier lab build. This single window illustrates the workload behind #226. The repeated comparisons below use public prompts.
 
 ## One-slot controls on public prompts
 

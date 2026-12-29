@@ -30,7 +30,7 @@ The current patches select some paths by shape. **Automatic tuning and switching
 
 For local chats, see the [deployed GPU 0 profile and broker measurements](docs/OPENCODE-MTP.md#local-chat-profile-on-gpu-0). They compare the new K=1 kernels with the previous local image and stock QEngine.
 
-The table below covers the full lab build. [QEngine issue #226](https://github.com/bpx03/QEngine/issues/226) discusses the earlier K=0 build on the same 96 turns. The [three review branches and isolated measurements](engine/patches/2.7.1/upstream/README.md) separate single-row decode, long-context prefill and selection, and grouped MoE. Only the grouped path uses the 9–16 row specialization.
+The table below covers the full lab build. [QEngine issue #226](https://github.com/bpx03/QEngine/issues/226) discusses the earlier K=0 build on the same 96 turns. See the [isolated measurements](engine/patches/2.7.1/upstream/README.md) for [single-row decode](https://github.com/bpx03/QEngine/pull/229), [prefill and block selection](https://github.com/bpx03/QEngine/pull/230) and [grouped MoE](https://github.com/bpx03/QEngine/pull/231). Only the grouped path uses the 9–16 row specialization.
 
 Stock QEngine 2.7.1 → guarded SM86 build, tokens/s. Prefill counts uncached input through the first token. Decode excludes the first token per session. Multi-session rates are aggregate, with synchronized decode and no broker queue.
 

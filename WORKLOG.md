@@ -2,26 +2,26 @@
 
 ## Resume here
 
-- **Phase** — QEngine 2.7.1 SM86 on main. Deploy verified Qwen4 gains to local inference. Three reviewed branches on liqlos/QEngine. Upstream issue #226, no upstream PRs.
-- **Current action** — Home Lab GPU g259a 19dc3dd24ee2, g410a 730f4627a562, g8 df8ad6d1755a, gpublic df29307a4329, gcap 692db006bba1, g145b f64d69fbc025, g259b 6c18e0767eb3, g410b 0f948feb4fc1, g145c 541f57f8e1c6, g259c fa3418dbd5ce, g410c c218749fed62. CPU none.
-- **Next action** — Check g259a and g410a logs after each window. Prepare the combined totals only once all three windows match native.
-- **Local evidence** — Deployment done, lab cbfc34b. Finish the planned Qwen4 PR evidence only. Commands use GPU 0, respect broker preemption and resume from the last complete load. Open Glimmer files are outside this phase.
+- **Phase** — QEngine 2.7.1 SM86 on main. Qwen4 deployed. Upstream PRs #229, #230 and #231 opened against bpx03/QEngine main for #226.
+- **Current action** — Home Lab GPU none. CPU none.
+- **Next action** — No active experiment. Address specific upstream feedback when received. Keep GPU 1 out of project runs.
+- **Local evidence** — Sol 6.2 and Terra 6.1 approved all three submissions. GitHub verified the reviewed heads and descriptions. Live local passed on the lower 3090, then the broker yielded to an unrelated render. No outstanding jobs from this work. Open Glimmer files are outside this phase.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 at 6 GB. Prior Home Lab model TOML at 735325d, image qengine:sm86-271-batch. Restore prior library on index 0 and reload if needed.
 
 ## Workstreams
 
-**One upstream discussion, three proposed changes.** A and B target the main 96-turn speedup. Smaller isolates are controls. Sol 6.2 and Terra 6.1 each review the actual diff, title, body and evidence for every proposal, including later changes. Each final diff must earn its own result on clean QEngine before submission. The owner authorized pushes to the fork and lab. Opening upstream PRs is separate. Target [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). The [96-turn result](docs/QENGINE-271.md#single-session-regression-check-after-the-mtp-changes) belongs to the lab build. It includes more resident experts. Do not attribute it to any one row.
+**One upstream discussion, three proposed changes.** A and B target the main 96-turn speedup. Smaller isolates are controls. Sol 6.2 and Terra 6.1 each approved the final code, titles, descriptions and evidence before submission. Target [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). The [96-turn result](docs/QENGINE-271.md#single-session-regression-check-after-the-mtp-changes) belongs to the lab build. It includes more resident experts. Do not attribute it to any one row.
 
-| Deliverable | Code and draft | Review and missing evidence |
+| Deliverable | Code | Evidence |
 |---|---|---|
-| [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Title covers prefill and decode. RTX 3090-only testing disclosed. All three reviewed heads pushed to [liqlos/QEngine](https://github.com/liqlos/QEngine/branches). PR descriptions stay local. |
-| A · One-session decode | `perf/qwen4-sm86-step` f789713 + a9cbf3c. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Single-slot decode +24.1% at 766 tokens. All 96 FP32 turns, CPU, CLI and dispatch passed. Both public reviews passed. Pending timing by commit and its review |
-| B · Context and prefill | `perf/qwen4-sm86-context` 99a9598 + 162a535 + 4979e81. Last commit covers Linux archive page faults | Single-slot prefill +13.4% at 10,238 tokens. CPU, CLI, 96 turns of FP32 rows, archive and selector passed. Both public reviews passed. Pending timing by commit and its review |
-| C · Grouped MoE at 9–16 rows | `perf/qwen4-sm86-grouped` 2e59141. Same code as cefd11d with the hardware note | 8×K1 decode +6.9%, long and cached +6.2%. CPU, CLI, PP/TP guards, NCU and sanitizer checks passed. Sol 6.2 and Terra 6.1 signed off on code, title, final text and evidence. Include the ZIP on submission |
+| [Issue #226](https://github.com/bpx03/QEngine/issues/226) | Published after title, content, rules and duplicate review | Title covers prefill and decode. RTX 3090-only testing disclosed. All three reviewed heads pushed to [liqlos/QEngine](https://github.com/liqlos/QEngine/branches). [Public measurements and reproduction kit](https://github.com/liqlos/QEngine/tree/bench/qwen4-sm86-271). |
+| [#229 · Single-row decode](https://github.com/bpx03/QEngine/pull/229) | `perf/qwen4-sm86-step` f789713 + a9cbf3c. One guarded switch for HC, INT8 projections, GDN, QSA and experts | Single-slot decode +24.1% at 766 tokens. All 96 FP32 turns, CPU, CLI and dispatch passed. [First 32 turns by commit](results/workloads/qwen4/upstream-145k-gpu0.csv) included. |
+| [#230 · Context and prefill](https://github.com/bpx03/QEngine/pull/230) | `perf/qwen4-sm86-context` 99a9598 + 162a535 + 4979e81. Last commit covers Linux archive page faults | Single-slot prefill +13.4% at 10,238 tokens. CPU, CLI, 96 turns of FP32 rows, archive and selector passed. [First 32 turns by commit](results/workloads/qwen4/upstream-145k-gpu0.csv) included. |
+| [#231 · Grouped MoE at 9–16 rows](https://github.com/bpx03/QEngine/pull/231) | `perf/qwen4-sm86-grouped` 2e59141. Same code as cefd11d with the hardware note | 8×K1 decode +6.9%, long and cached +6.2%. CPU, CLI, PP/TP guards, NCU and sanitizer checks passed. |
 
 ### Isolation inventory
 
-Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Tests on the clean 2.7.1 base precede any grouping. A CLI match can cover an inactive path. A positive result needs stock/off/on on the **same** GPU, stable head, placement and accepted outputs. Keep timings separate from NCU and Nsight Systems. Measure single-session and aggregate rates in tok/s. Use the current upstream CPU lane and PP exclusions. For each PR, Sol 6.2 and Terra 6.1 independently review the final diff, title, description and supporting measurements before publication. Both reviewers found no blocker on the final A, B and C heads or their integration. A has two commits, B three and C one. Both reviewers still need to check the final evidence, titles and wording.
+Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Tests on the clean 2.7.1 base precede any grouping. A CLI match can cover an inactive path. A positive result needs stock/off/on on the **same** GPU, stable head, placement and accepted outputs. Keep timings separate from NCU and Nsight Systems. Measure single-session and aggregate rates in tok/s. Use the current upstream CPU lane and PP exclusions. A has two commits, B three and C one.
 
 | Topic | Branch and commit | Purpose | Last verified step |
 |---|---|---|---|
@@ -54,13 +54,25 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 | Control | placement 32a1bce | Index workspace and expert residency | Built. Report separately from compute gains |
 | C | gate c339bbe | Two gate/up tiles | Reviewed. 8×K1 +5.7% aggregate decode |
 | C | down 9d23502 | Compact unused down columns | Reviewed. 8×K1 +2.1% alone. Concentrated routes can lose |
-| C combined | down-after-gate e3a4ad0 | Both changes, shared device check | CLI, CPU and builds passed. Seven-arm series passed. A later CP guard requires final retesting |
+| C combined | down-after-gate e3a4ad0 | Both changes, shared device check | CLI, CPU and builds passed. Seven-arm series passed. Final CP guard validated in #231 |
 
 ### Separate research
 
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-29 01:44 UTC — Opened [#229](https://github.com/bpx03/QEngine/pull/229), [#230](https://github.com/bpx03/QEngine/pull/230) and [#231](https://github.com/bpx03/QEngine/pull/231). GitHub reported all open, ready for review and clean against 6c62e6df. Titles, descriptions and head SHAs exactly match approved submissions. No GitHub check runs were reported. No reviewer requests, following the maintainer’s documented process. Account has no triage permission. Each PR links #226, public measurements and the download. Local profile changes remain local to Home Lab commits 79f9bf4 and 8b61ec6.
+
+### 2026-12-29 01:43 UTC — Fork evidence commit f36f30ba46c5 on bench/qwen4-sm86-271 has only 76 public files. Verified the GitHub ZIP against every file in the local kit and confirmed the README is public. Links point at the fork. Only the three code branches will target upstream.
+
+### 2026-12-29 01:42 UTC — After the cold smoke returned OK, Home Lab build/upstream/local-k1-ready.json passed with 229,376 tokens and eight open seats. A later skyline-frames reservation unloaded the engine normally. Reusing the checked 145k window only, we added 11 timings, verified all 183 public table values and compiled the sanitized kit c54844f01fdd. Sol 6.2 and Terra 6.1 approved each final title, body and attachment. 74 PRs had no outstanding reviewer assignments. Maintainer applies labels. No personal review requests. Only the 76 review-kit files, not lab history, go to the public evidence branch.
+
+### 2026-12-29 01:39 UTC — Started the real local request with broker-local/bin/diagnose.py --inference-smoke --require-accept. Output in Home Lab build/upstream/local-k1-final.json. Shell 5243.
+
+### 2026-12-29 01:39 UTC — All eleven optional timing jobs are confirmed cancelled, ten before starting and g259a during its third load. Retained finished results. No further GPU trials. Owner authorized three upstream PRs and requested a review of publication norms.
+
+### 2026-12-29 01:39 UTC — Owner requested closeout without further testing. Existing three-run public comparisons, all 96-turn logit checks, HTTP replay and live broker verification cover the changes. Stop this session’s optional timing loads on GPU 0 only, keeping all completed results under build/upstream. Warm local with a single inference smoke saved as build/upstream/local-k1-final.json on Home Lab. Check gpuq and /v1/status before retry.
 
 ### 2026-12-29 01:34 UTC — ghttp 04bbd6c3c329 passed. All 21 responses matched stock, all seven server loads synced twice, then restored 23,035 tokens out of 23,036 with no archive check or pressure errors. Added upstream-http.csv and the exact public prompt to the release checks. g259a is running.
 
