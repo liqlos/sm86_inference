@@ -121,6 +121,12 @@ To replay comparable inputs, run [glimmer_history.py](replay/glimmer_history.py)
 
 The [unprofiled trials](results/workloads/glimmer-l2.csv) include the initial pair on GPU 0 and three pairs per length on GPU 1, ordered AB, BA, AB. Each process runs three repetitions at 1, 4 and 8 sessions. At 512 tokens with one session, ratios of within-process median prefill rates varied from −44% to +30% across pairs. Decode varied too, even though the patch never runs in the measured small steps. Short output hashes and lengths matched. Separately, the 512-token `--bits` check against stock passed all 28 arms including 75,363,904 logit comparisons and the overflow case.
 
+**Product shapes.** The [standalone screen](bench/glimmer_products.cu) uses deterministic packed inputs, one block layout at a time and the same weight buffers throughout. Each group compares the complete output and maximum words to the native shape before timing. [Seven shuffled repetitions](results/microbench/glimmer-products.csv) report mean µs per launch within each timed interval. The speedup column compares medians within one screen. These measurements locate candidates. They exclude the model's other operations and do not establish a gain in tokens/s.
+
+At 48 rows, `k_round` cut the output projection from 35.8 to 30.3 µs, but that projection took just 2.9% of decode kernel time for eight 8K prompts. At 64 rows, `k_chunk` gave about 6.5% more throughput on gate/up and down. Its stock loader subtracts 64 when padding a partial tile. Calling it unchanged below 64 rows can read before the row buffer. A separate two-tile `k_round` experiment at 64 rows failed the output comparison and was discarded.
+
+Build with `nvcc -O3 -std=c++20 -use_fast_math -arch=sm_86 -I"$QE/src/models/glimmer" bench/glimmer_products.cu -o build/glimmer-products`. Run once without arguments and once with `extra`. The probe checks for SM86 and 82 SMs. Peak sampled memory for the second run was 616 MiB per `nvidia-smi` on GPU 0. Reserve 680 MiB or more for this standalone binary on the Home Lab.
+
 ## Inspect the evidence
 
 Run this from the repository root with Python 3.11+ and Bash or Zsh. It reconstructs 18 comparisons from recorded client and engine logs without a GPU, model weights or a running server.

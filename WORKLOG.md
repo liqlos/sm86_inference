@@ -3,9 +3,9 @@
 ## Resume here
 
 - **Phase** — Muse Glimmer 1.5 30B INT4 with assistant on QEngine 2.7.1, main. Optimize SM86 kernels. Either RTX 3090 is available to this project through the broker.
-- **Current action** — GPU jobs gm-mixed-1 71ba497f158e, gm-pair-0 48e0c46c2344. CPU order CPU checks shell 16534, short chunk CPU shell 72459, wide build shell 4971.
-- **Next action** — Use queued A/B runs and independent host checks to isolate useful changes.
-- **Local evidence** — L2 rejected in 0f714b9. Native history results checked in results/{nsys,ncu,workloads}. Standalone and kernel candidates still in untracked, ignored builds.
+- **Current action** — GPU jobs gm-mixed-1 71ba497f158e, gm-pair-0 48e0c46c2344, gm-wide-pairs 07b6cae89f80. CPU order CPU shell 16534.
+- **Next action** — Use native AB/BA and attention measurements to confirm whether the microbench winners carry over.
+- **Local evidence** — Pending bench/glimmer_products.cu and results/microbench/glimmer-products.csv. Current native baseline 6ca40c6. Application, model and scheduler settings unchanged.
 - **Recovery** — Home Lab /home/aleksei/Projects/homelab/ai/qengine/state/sm86_low_level/glimmer. Check gpuq and build/ before retrying. Preserve native binaries, weights, raw results and broker settings.
 
 ## Workstreams
@@ -61,6 +61,30 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 active on the two 3090s as independent single-card runs. The L2 hint was rejected. [Native history traces](README.md#glimmer-on-coding-histories) now separate cold admission and resident prefixes. Test product shapes and global attention with assistant and precision fixed.
 
 ## Journal
+
+### 2026-12-29 02:45 UTC — 3977d773f467 passed 110 settings × 7 timings on GPU 0, sampled at 614 MiB. At 9 / 16 rows, specializing K and the CTA split for the two largest products gained at most 0.5%; stop that direction. QKV gained up to 8.7% in isolation but occupies 6.7–7.6% of the single-session kernel duration. See build/gm-fixed-0.csv and build/gmverify.py. Commit reproducible baseline and extended sweep of existing kernels separately.
+
+### 2026-12-29 02:44 UTC — Compare exact and timed fixed K at 9 and 16 rows. First available individual 3090 via gpuq, job 3977d773f467.
+
+### 2026-12-29 02:44 UTC — Shell 45904 compiled bench/glimmer_products.cu. Shell 64847 compiled the fixed-width screen. The prior expanded probe used 616 MiB. Request 680M shareable for the same allocations and smaller binary. Output build/gm-fixed-<gpu>.*. Keep hardware screening separate from the unprofiled engine run.
+
+### 2026-12-29 02:43 UTC — Home Lab compiling fixed-width products in shell 64847.
+
+### 2026-12-29 02:43 UTC — The 98K prefix decode trace puts 34.5% in 9–16-row gate/up and 21.7% in verify_t<2,2>. Try fixed K and warp splits with 1–8 independent adjacent tiles per CTA. The stock runtime block uses eight partial buffers even for one warp; the experiment specializes them and uses the same arithmetic per tile. Compare exact words at 9 and 16 rows. Home Lab build/gm-verify.cu, gm_verify.cuh and gm-verify.log. Stop on any different value.
+
+### 2026-12-29 02:41 UTC — Standalone bench rebuild on Home Lab shell 45904.
+
+### 2026-12-29 02:41 UTC — The standalone source uses the same stock and expanded sets as 213f44f2f1f0 and b4e94f0d55b9. The checked-in version documents the inputs and rejects unknown CLI arguments. Recompile in Home Lab build/glimmer-products, capture build/glimmer-products.log. The 227 combinations each have seven timed samples. Retain the rejected r8m only as a log entry.
+
+### 2026-12-29 02:41 UTC — Extended native check on all four changes first, then paired 8×8K and 1×32K cached sessions. First available individual 3090 via gpuq, job 07b6cae89f80.
+
+### 2026-12-29 02:41 UTC — Shell 11656 completed. Use GPU 0 or GPU 1 as selected by the broker for the next assignment because GPU 0 is reserved. The same physical GPU and the same 5.5 GB CLI pool cap are used across each A/B pair. Write build/gm-ext-bits.log and build/gm-wide-<gpu>-*. Do not proceed on a failed logit or token comparison.
+
+### 2026-12-29 02:41 UTC — Home Lab compiling build/gm_ext_main.cpp and linking to the new engine in shell 11656.
+
+### 2026-12-29 02:41 UTC — Shell 4971 completed the wider build. Native --bits clamps the final step to 48 and omits several boundaries. Extend the existing cases only in the lab executable to 33, 41, 48, 49, 55, 63 and 64 against the stock reference. Use build/gm_ext_bits and build/gm-ext.log.
+
+### 2026-12-29 02:39 UTC — Pushed the lab history checkpoint 6ca40c6. Shell 72459 passed all five host tests, including 49 rows at K=6656 and 63 at K=19968, and three delayed-copy cases at 49, 63 and 64 rows. No out-of-bounds access, value, max or counter mismatch or race (build/gm-wide-check.log). Broker reports a separate reservation on GPU 0 and another project on GPU 1. Respect both.
 
 ### 2026-12-29 02:38 UTC — Verified compiled fixtures and the cached CLI patch against 6c62e6df. Results contain 6 unprofiled rows, 72 native decode counter samples, 13 attention samples and 421 grouped trace rows. The eight history inputs are distinct. Keep prompt text, all token IDs and raw profiler databases on Home Lab. No output mismatch on the 2,560-token history comparison.
 
