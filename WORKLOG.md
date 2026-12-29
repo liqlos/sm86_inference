@@ -3,9 +3,9 @@
 ## Resume here
 
 - **Phase** — Muse Glimmer 1.5 30B INT4 with assistant on QEngine 2.7.1, main. Optimize SM86 kernels. Either RTX 3090 is available to this project through the broker.
-- **Current action** — GPU jobs gm-extra-1 c6c43993b054, gm-extra-0 cf0061329a1d, gm-warm-0 0a1f04399bd6. CPU att variants shell 97613.
-- **Next action** — Check the attention build and wait for broker availability for the remaining two screens.
-- **Local evidence** — L2 evidence ready. Pending results/ncu/glimmer-{attention,decode}.csv. Tile and attention probes in build/upstream and Home Lab build/. Both cards may be scheduled by other broker owners.
+- **Current action** — GPU jobs gm-mixed-1 71ba497f158e, gm-pair-0 48e0c46c2344. CPU order CPU checks shell 16534, short chunk CPU shell 72459, wide build shell 4971.
+- **Next action** — Use queued A/B runs and independent host checks to isolate useful changes.
+- **Local evidence** — L2 rejected in 0f714b9. Native history results checked in results/{nsys,ncu,workloads}. Standalone and kernel candidates still in untracked, ignored builds.
 - **Recovery** — Home Lab /home/aleksei/Projects/homelab/ai/qengine/state/sm86_low_level/glimmer. Check gpuq and build/ before retrying. Preserve native binaries, weights, raw results and broker settings.
 
 ## Workstreams
@@ -58,9 +58,53 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 
 ### Separate research
 
-Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 active on the two 3090s as independent single-card runs. Audit the L2 hint, profile native decode and screen product shapes. Keep assistant, routing and precision fixed.
+Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 active on the two 3090s as independent single-card runs. The L2 hint was rejected. [Native history traces](README.md#glimmer-on-coding-histories) now separate cold admission and resident prefixes. Test product shapes and global attention with assistant and precision fixed.
 
 ## Journal
+
+### 2026-12-29 02:38 UTC — Verified compiled fixtures and the cached CLI patch against 6c62e6df. Results contain 6 unprofiled rows, 72 native decode counter samples, 13 attention samples and 421 grouped trace rows. The eight history inputs are distinct. Keep prompt text, all token IDs and raw profiler databases on Home Lab. No output mismatch on the 2,560-token history comparison.
+
+### 2026-12-29 02:38 UTC — Expanded dispatcher compiling on Home Lab, shell 4971. If it fails, read build/gm_wide_{engine,round}.ptxlog before resuming.
+
+### 2026-12-29 02:37 UTC — Started short-chunk host tests on the Home Lab in shell 72459.
+
+### 2026-12-29 02:37 UTC — Next isolated version covers E_BF QKV and o at 33–48 using the exact T=48 round choices, and 49–64 gate/up and down using a 64-row tile. The original kernel subtracts 64 for padding, invalid below 64. A separate short specialization subtracts 32 for tail loads, keeping every source in range and discarding the same output lanes. Run the upstream host harness with guarded arrays and delayed copies in Home Lab build/gm-wide-check.log. Compile build/gm_wide_* objects separately. Do not run before host checks pass.
+
+### 2026-12-29 02:36 UTC — Use same physical GPU for both concurrency levels, build/gm-pair-0-* with the two previously validated shapes. Verify all generated IDs. GPU 0, job 48e0c46c2344.
+
+### 2026-12-29 02:35 UTC — 762ce3ecbb4c passed 28 bits arms then ran out of memory during double graph warm-up after auto-sizing K/V to 8.32 GB. Cancelled f3fe8b7c24e0 while queued. Stock --pool-gb 5.5 leaves room for two graph sets in this lab process only. b4e94f0d55b9 passed all remaining comparisons and 672 timings. At T=64 k_chunk improves gate and down by ~6.5%, at T=48 k_round improves QKV and o by 8% and 18% in isolation. Inspect actual shape frequency and handle padding before trying them on the model.
+
+### 2026-12-29 02:34 UTC — Run remaining shapes after removing the unsafe standalone exploration. Preserve all timings and the word comparison. GPU 0, job b4e94f0d55b9.
+
+### 2026-12-29 02:34 UTC — 0a1f04399bd6 succeeded. All 2,560 completion IDs match across the separate cold, unprofiled prefix and traced prefix runs. Sanitize timings only to results/workloads/glimmer-history.csv. Rebuilt the standalone screen in shell 58892 without the failing r8m candidate. Output build/gm-retest-0.*. Do not combine previous partial figures with full trials.
+
+### 2026-12-29 02:33 UTC — The rejected form is independent of the changes in gm_trial. Preserve build/gm-extra-0.err and the four completed groups separately.
+
+### 2026-12-29 02:33 UTC — Compiling the standalone screen on the Home Lab in shell 58892. See build/gm-tiles-build.log.
+
+### 2026-12-29 02:33 UTC — cf0061329a1d failed the standalone word comparison (700 differing words, N=39936 K=6656 T=64, experimental r8m). Reject this shape outright, no exposure in the engine. Cancelled our queued duplicate c6c43993b054. Leave raw failing outputs in build/gm-extra-0.*. Recompile only the standalone probe without that arm and two duplicate controls. Schedule binary is built, shell 29833 complete. Host check 16534 still active. Its first two CLI cases use the public dispatcher's default K=6656/19968.
+
+### 2026-12-29 02:31 UTC — Compiling only the two dominant shapes (gate/up and down) for each schedule. Shell 29833 and build/gm_order.log. The CPU check uses the same order table.
+
+### 2026-12-29 02:31 UTC — Home Lab CPU checks are active in shell 16534.
+
+### 2026-12-29 02:31 UTC — Source prefill_chunk.cuh:151–164 points to sensitive ptxas scheduling. With cards allocated to other projects, compile 10 fixed variants plus stock in build/gm_order.cu. Keep products and rounding unchanged. Run tests/glimmer_chunk_host.cpp with the actual header, watcher and delayed copies for each, build/gm-check-*.log. Use low CPU priority. No candidate may run on the GPU before its order passes.
+
+### 2026-12-29 02:28 UTC — Six AB/BA pairs with separate graph captures and a shared loaded model for 8192-8, build/gm-ab-1-*. GPU 1, job f3fe8b7c24e0.
+
+### 2026-12-29 02:28 UTC — Six AB/BA pairs with separate graph captures and a shared loaded model for 32768-1, build/gm-ab-0-*. GPU 0, job 762ce3ecbb4c.
+
+### 2026-12-29 02:28 UTC — CPU shells 41458 and 53620 succeeded, linked Home Lab build/gm_shape_bits and gm_trial. Queue 32K single on GPU 0, 8×8K on GPU 1. Six within-process pairs per workload after a warm-up pair. Gate each benchmark on the native --bits reference and exact text comparisons. Keep build/gm-ab-{0,1}-* raw outputs on host only. Cached CLI patch applies cleanly and re-tokenization script compiles. 421 shape summaries in 12 validated NVTX ranges.
+
+### 2026-12-29 02:26 UTC — Compile Home Lab build/gm_trial.cpp against stock headers to build/gm_trial.o. Shell 53620, see build/gm_trial.log. Each case compares exact output IDs, excludes one warm-up pair and rotates AB / BA on one model.
+
+### 2026-12-29 02:25 UTC — Home Lab engine build active in shell 41458.
+
+### 2026-12-29 02:25 UTC — Because cold processes drifted, pre-record separate graph keys for the two arms on a single model load. Compile Home Lab build/gm_engine.cu and gm_step.cuh to build/gm_engine.o and gm_shape_{bits,run}. See build/gm_engine.ptxlog. Test gate/up only for T=33–48, QKV only at 9–16, both only on the actual 82-SM single-card host. Keep the experiment out of broker builds.
+
+### 2026-12-29 02:24 UTC — Mixed-layer native attention A/B/C/D/E trace after --bits, no inference defaults changed. GPU 1, job 71ba497f158e.
+
+### 2026-12-29 02:24 UTC — Pushed lab checkpoint 0f714b9. Home Lab shell 97613 compiled all four variants. Two loader warps still use 128 registers. Test all four plus stock by assigning successive global layers in a cycle in one process. Compare --bits to existing l2probe.ref, then 98,304 input / 256 output exact private IDs and a node trace in build/gm-mixed-1-98304. Stop before Nsys if bits differ.
 
 ### 2026-12-29 02:23 UTC — fe32a9385aa0 completed all 5 points. Raw cold rates in build/gm-base-0-*.log. Recomputed 75,363,904 comparisons from build/l2probe-hint.log; all 28 arms pass against the same --ref. git apply --check succeeded for both the L2 and cached replay patches at 6c62e6df. Record the rejected hint and its evidence in this private lab.
 

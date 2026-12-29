@@ -99,6 +99,22 @@ These gains come from native speculative decoding on [synthetic prompts](replay/
 
 To reproduce, generate IDs with `python3 replay/glimmer_fixtures.py --source "$QE" --model "$MODEL" --output build/glimmer`. Build with `bash src/models/glimmer/build.sh` in QEngine. Run `glimmer_run --model "$MODEL" --devices 0 --ids "$IDS" --many "$N" --gen 128` with the matching assistant beside the model. Use 1, 4 and 8 conversations and three fresh processes per point. For full timings, apply [the CLI-only patch](engine/patches/2.7.1/glimmer-bench.patch) with `git apply -p0`, rebuild and use `--many 8`. It sweeps all three counts three times per load. Run once with `--drafter off` and once with the assistant. [The parser](replay/glimmer_report.py) reads `kind-length-N-repeat.log` for native runs and `kind-length-off.log` or `kind-length-on.log` with `--ab`.
 
+### Glimmer on coding histories
+
+[One clean run per cell](results/workloads/glimmer-history.csv) on GPU 0. The prompts contain re-tokenized excerpts of a private OpenCode history with the Muse chat template. The eight sessions use distinct excerpts. Each generated 256 tokens with the assistant. A cold group starts with an empty `Sessions` cache. The eight-session group reused 945 template tokens between prompts. The prefix run admits all but the last 128 tokens of each prompt beforehand, releases the slots, then measures the same requests again. All 2,560 output IDs matched across cold, prefix and profiled prefix runs. The host was busy. Use these figures for scale and workload selection.
+
+| Input × sessions | Cold fresh input tok/s | Group admission ms, cold → prefix | Aggregate decode tok/s, cold → prefix |
+|---|---:|---:|---:|
+| 32,768 × 1 | 3,494 | 9,378 → 415 | 168 → 161 |
+| 98,304 × 1 | 3,077 | 31,953 → 156 | 131 → 119 |
+| 8,192 × 8 | 3,635 | 17,769 → 650 | 833 → 805 |
+
+[Per-shape traces](results/nsys/glimmer-history.csv) use NVTX ranges. The `short` rows cover the earlier 512-token source-code prompts. The `cold` rows cover admission only. The `cached` rows use `nsys profile --trace=cuda,nvtx --cuda-graph-trace=node` so the individual decode kernels are visible. At 98,304 tokens, `k_chunk` takes 70.1% of summed cold admission kernel time and global attention takes 20.8%. At eight sessions, the 33–48 row gate/up projection alone takes 13.7% of prefix decode kernel time.
+
+[Nsight Compute on GPU 1](results/ncu/glimmer-attention.csv) sampled the 13 global layers of the final 2,048-token chunk at 32,768 tokens. Medians were 54.6% tensor activity and 29.5% DRAM throughput, at 128 registers per thread. [Short decode on GPU 0](results/ncu/glimmer-decode.csv) sampled another 24 launches each of `k_verify_t`, `k_round` and `k_prefill` for 1, 4 and 8 sessions respectively. One kernel name can cover several projections. For instance, the six `k_verify_t` samples reading over 50 MB reached 89.9% median DRAM throughput.
+
+To replay comparable inputs, run [glimmer_history.py](replay/glimmer_history.py) with `--history` pointing to a replay JSON with an `initial` ID list, `--source-model` to its tokenizer directory, `--model` to the Muse checkpoint and `--output` to a private build directory. Use [the cached CLI patch](engine/patches/2.7.1/glimmer-cached.patch) alone on the pinned revision. Include the CUDA headers in `CPLUS_INCLUDE_PATH` for NVTX. Use `--many N --gen 256`, set `GM_SUFFIX=128` for prefix runs only and compare `GM_OUT` files locally. Keep both prompts and completions private.
+
 ### Glimmer kernel experiments
 
 **Reject the [L2 eviction hint](engine/patches/2.7.1/glimmer-l2.patch).** The change marks only the asynchronous INT4 weight copies in `k_chunk` as `evict_first`, hoping to retain activations. On a 2,048-token input, the same 24 calls read 9.65 → 11.58 GB on [GPU 0](results/ncu/glimmer-l2-gpu0.csv) and 9.67 → 10.90 GB on [GPU 1](results/ncu/glimmer-l2.csv). Their total duration rose by about 0.4% on each card. At 512 tokens the [median tensor-pipe utilization](results/ncu/glimmer-issue.csv) was 85.0% → 84.8% with 255 registers per thread. Nsight Compute used application replay with clock and cache control disabled.

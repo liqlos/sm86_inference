@@ -1,0 +1,66 @@
+--- a/src/models/glimmer/main.cpp
++++ b/src/models/glimmer/main.cpp
+@@ -1,3 +1,4 @@
++#include <nvtx3/nvToolsExt.h>
+ // glimmer_run: the engine on the command line. Tests and measurements; the server uses the library.
+ //   glimmer_run --ids FILE [--model DIR] [--tokens N] [--devices 0,1,2] [--ref FILE] MODE        (the work is done in another thread than the start, as in the server)
+ //     --nll              negative log-likelihood of the text, every row's logits, steps of 64 rows; --from N: of the tokens behind N, the ones before it as a prompt;
+@@ -674,17 +675,40 @@
+         std::string line;
+         std::vector<std::vector<int>> prompt, text(at_once);
+         while (std::getline(f, line)) { std::vector<int> v; const char* p = line.c_str(); char* q; for (long x; (x = strtol(p, &q, 10)), q != p; p = q) v.push_back((int)x); if (v.size() > 1) prompt.push_back(v); }
++        e.warmup();
+         Sessions s(e, c.slots, (size_t)1 << 30);
+         std::vector<int> slot;
++        const char* cached = std::getenv("GM_SUFFIX");
++        const int keep = cached ? atoi(cached) : 0;
++        if (keep > 0) {
++            nvtxRangePushA("prime");
++            std::vector<int> primed;
++            for (int i = 0; i < at_once; i++) {
++                const auto& v = prompt[i % prompt.size()];
++                if ((int)v.size() <= keep) throw std::runtime_error("invalid prefix");
++                int id = s.begin(v.data(), (int)v.size() - keep, 0, {}, smp);
++                if (id < 0 || s.prefill(id, 1 << 30) != 1) throw std::runtime_error("prime failed");
++                primed.push_back(id);
++            }
++            for (int id : primed) s.release(id);
++            nvtxRangePop();
++        }
++        nvtxRangePushA("admission");
++        long reused = 0, inputs = 0;
++        const double t0 = now();
+         for (int i = 0; i < at_once; i++) {
+             const std::vector<int>& v = prompt[i % prompt.size()];
+             Sampling m = smp;
+             m.seed += i / prompt.size();
+             slot.push_back(s.begin(v.data(), (int)v.size(), 0, {}, m));
+             if (slot[i] < 0 || s.prefill(slot[i], 1 << 30) != 1) throw std::runtime_error("no room");
++            reused += s.reused(slot[i]);
++            inputs += v.size();
+             text[i].push_back(s.first(slot[i])), s.set_limit(slot[i], gen - 1);
+         }
+         long tokens = 0, steps = 0, rows = 0;
++        const double prefill_ms = now() - t0;
++        nvtxRangePop(); nvtxRangePushA("decode");
+         const double t1 = now();
+         double all = 0;
+         std::vector<char> over(at_once, 0);
+@@ -703,6 +727,17 @@
+                 if (o[k].empty() || (int)t.size() >= gen || t.back() == END_OF_TEXT || t.back() == END_OF_TURN) { if (left == at_once) all = now() - t1; over[who[k]] = 1, left--; }
+             }
+         }
++        const double decode_ms = now() - t1;
++        nvtxRangePop();
++        long emitted = 0;
++        for (const auto& t : text) emitted += t.size();
++        printf("RESULT input=%ld reused=%ld emitted=%ld prefill_ms=%.4f decode_ms=%.4f\n", inputs, reused, emitted, prefill_ms, decode_ms);
++        if (const char* path = std::getenv("GM_OUT")) {
++            std::ofstream file(path);
++            for (const auto& t : text) { for (int x : t) file << x << " "; file << "\n"; }
++            file.close();
++            if (!file) throw std::runtime_error("output failed");
++        }
+         printf("%d conversations at once: %.1f tok/s together, %.1f each; %.2f tokens and %.1f rows per step of %.2f ms (%ld steps); hashes", at_once, tokens / all * 1e3, tokens / all * 1e3 / at_once, (double)tokens / steps, (double)rows / steps, all / steps, steps);
+         for (const auto& t : text) { uint64_t h = 1; for (int x : t) h = mix64(h * 31 + (uint64_t)x); printf(" %06x", (unsigned)(h & 0xffffff)); }
+         printf("\nhost in a step: %.3f ms from the drafts to the step's launch, %.3f ms from its tokens to the drafts' launch (%.0f steps)\n", s.host_s[0] / s.host_s[2] * 1e3, s.host_s[1] / s.host_s[2] * 1e3, s.host_s[2]);
