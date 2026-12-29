@@ -3,9 +3,9 @@
 ## Resume here
 
 - **Phase** — Muse Glimmer 1.5 30B INT4 with assistant on QEngine 2.7.1, main. Optimize SM86 kernels. Either RTX 3090 is available to this project through the broker.
-- **Current action** — GPU jobs gm-mixed-1 71ba497f158e, gm-pair-0 48e0c46c2344, gm-wide-pairs 07b6cae89f80. CPU order CPU shell 16534.
-- **Next action** — Use native AB/BA and attention measurements to confirm whether the microbench winners carry over.
-- **Local evidence** — Pending bench/glimmer_products.cu and results/microbench/glimmer-products.csv. Current native baseline 6ca40c6. Application, model and scheduler settings unchanged.
+- **Current action** — GPU jobs none. CPU none.
+- **Next action** — Save the guarded 33–64 row candidate and its paired speed, profile and exact-output evidence. Keep current broker, public issues and PRs unchanged.
+- **Local evidence** — Checkpointing README.md, docs/METHOD.md, WORKLOG.md and six sanitized CSVs. All outstanding GPU jobs finished. No service changes.
 - **Recovery** — Home Lab /home/aleksei/Projects/homelab/ai/qengine/state/sm86_low_level/glimmer. Check gpuq and build/ before retrying. Preserve native binaries, weights, raw results and broker settings.
 
 ## Workstreams
@@ -58,9 +58,63 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 
 ### Separate research
 
-Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 active on the two 3090s as independent single-card runs. The L2 hint was rejected. [Native history traces](README.md#glimmer-on-coding-histories) now separate cold admission and resident prefixes. Test product shapes and global attention with assistant and precision fixed.
+Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 active on the two 3090s as independent single-card runs. The L2 hint was rejected. [Native history traces](README.md#glimmer-on-coding-histories) now separate cold admission and resident prefixes. Rejected alternative global attention loaders and instruction schedules. Preserve the measured 33–64 row dispatch as a lab experiment. No new profile for the broker.
 
 ## Journal
+
+### 2026-12-29 03:05 UTC — 71060b112c3d ended successfully. Nsight Compute sampled both paths with matching generated IDs. Verified all 339 sanitized records in the new instruction, fixed-width, attention and gap tables, including medians, interval totals and no private prompts. Checkpoint these results separately from dispatch.
+
+### 2026-12-29 03:04 UTC — 43b19af7a205 passed 14 exact generations on GPU 1 for arm 12. Eight 8192-token histories, 65,528 positions reused. Decode 836.76 → 844.75 tok/s across the six measured pairs, median ratio +0.86%, all positive. End to end +0.79%. Below the user's threshold. 5d99b72d8534 passed a separate contiguous run of 384 launches. Each of the four schedule alternatives lost 24/24 blocks to stock. NCU confirmed more cycles in each case. Store public counters and timings, no token logs.
+
+### 2026-12-29 03:01 UTC — Profile matched old and new shapes on the real model, NCU application replay in build/gm-focus{0,12}-<gpu>.csv. Compare all generated IDs in the same allocation. First available individual 3090 via gpuq, job 71060b112c3d.
+
+### 2026-12-29 03:01 UTC — f4a1a9500734 passed all 12 exact generations on GPU 1. The 32K fully repeated history reaches 33–48 rows twice, unlike the earlier 128-token suffix case. All four changes together cut total kernel time there by just 0.22–0.26%. Do not equate rows to session count. Use the same compiled engine, model and 512×8 fixture for NCU with and without arm 12, both in one GPU allocation.
+
+### 2026-12-29 03:00 UTC — Run build/gm-down, 24 symmetric four-launch blocks per variant, then separate NCU kernel replay for per-SM cycles at 2048 rows. Outputs build/gm-down-<gpu>.csv and .ncu.csv. First available individual 3090 via gpuq, job 5d99b72d8534.
+
+### 2026-12-29 03:00 UTC — Measure the two winning projections plus short chunks without touching 1–32 rows. Six within-process cached AB/BA pairs on GPU 1 in build/gm-batch12-1-8192-8.log. GPU 1, job 43b19af7a205.
+
+### 2026-12-29 03:00 UTC — On GPU 1, parsing by the CUDA launch API's correlationId fixes a boundary mismatch from asynchronous admission. Both 8×8K ABBA pairs have 43,539 decode calls per run. In build/upstream/gm-profile8.csv, changing the gate at 33–48 loses 0.5–0.9% on that kernel; the QKV and output round choices win 10–21% there. Short chunks at 49–64 win 4–8%. Combined kernel duration fell by about 1.4% in both pairs. Cancelled only unstarted arm 13 (6590083423cd), which includes the slower gate. Down-only probe shell 72868 completed.
+
+### 2026-12-29 02:59 UTC — 25818 missed the kernels include path for format.cuh. Added the same include directory as the earlier standalone build and restarted in shell 72868. Restored mode 0600 on the raw Nsight exports.
+
+### 2026-12-29 02:59 UTC — Compiling the existing four down orders plus native in build/gm-down.cu in shell 25818.
+
+### 2026-12-29 02:58 UTC — 9124abf5ae39 ended with 28 exact runs on GPU 1, eight-session decode 797.1 → 810.1 median tok/s, but a few extreme outliers in the pairs. c38f60ffabb5 completed 308 timings, 614 MiB peak on GPU 1. Stock wins both 512-row cases and 2048-row gate on this card. At 2048 rows the down copy shift apparently wins on both cards, +16.7% and +9.4%. Stock alternates between 2.27 and 2.61 ms on GPU 1. Resolve it with contiguous interleaved launch timings plus SM cycles in Nsight Compute. Use the same validated orders, no new arithmetic.
+
+### 2026-12-29 02:57 UTC — Test only 33–64 rows on GPU 1 under lower CPU pressure in build/gm-batch13-1-8192-8.log. Keep the references and --pool-gb identical to the first trials. GPU 1, job 6590083423cd.
+
+### 2026-12-29 02:57 UTC — 9124abf5ae39 completed 1×32768 with 14 exact generations on GPU 1. Six paired trials gave 172.06 → 171.81 tok/s, median paired −0.15%. Drop the 9–16 QKV reroute, which did not buy a model gain. The cached native 32K trace contains no k_rope with gridX over 32. Exclude this reroute from the batch candidate and preserve short steps exactly. Evidence build/upstream/gm-joint-solo.csv.
+
+### 2026-12-29 02:56 UTC — 71ba497f158e passed all 28 arms and matched 256/256 IDs at 98,304 tokens. build/gm-mixed-1-98304.sqlite has 48 chunks and 80 decode steps. Admission layer 12 averages just 22 µs versus 11.8 ms for full queries in stock. Excluding that special layer turns an apparent −30.1% into +4.7% for A_JG=2. Other changes cost +1.1% to +8.5% on admission. None improves decode. Keep all 13 layers for decode and archive only aggregates. 9124abf5ae39 runs on GPU 1.
+
+### 2026-12-29 02:56 UTC — 71ba497f158e passed the 28-arm mixed attention check on GPU 1 and entered build/gm-mixed-1-98304.log. High Steel took the lower card for another job. Restore the original 7-minute control timeout as the short scheduling window no longer applies. The prior single-session k_prefill<2,2,8,1,1> profile reaches 91.1% DRAM. Down reads 68.56 MB versus approximately 68.53 MB of packed weights and scales per launch. No new standalone weight tiling justified by this evidence.
+
+### 2026-12-29 02:54 UTC — 80f6d6c770c1 completed in 216 s, 28/28 runs matched baseline output IDs across 8×8192 and 1×32768. Measured cache hits 65,528 and 32,767. See private build/gm-wide-fit-0-*.log and sanitized build/upstream/gm-wide-initial.csv. Solo paired changes −13.0% to +11.6%, no stable result. Reduce only the control wall limit to fit the next >4 minute window on GPU 0 as CPU pressure falls.
+
+### 2026-12-29 02:53 UTC — CLI shell 39239 linked. Run the identical arms, one warm pair and two measured pairs, with Nsight Systems per-node capture. Check IDs then summarize only timings in build/gm-abba-*.sqlite. First available individual 3090 via gpuq, job f4a1a9500734.
+
+### 2026-12-29 02:53 UTC — Home Lab shortened CLI compile in shell 39239.
+
+### 2026-12-29 02:53 UTC — First 8×8192 result for 80f6d6c770c1 passed 14/14 IDs with 65,528 positions reused in the measured passes. Paired decode changes −36.6% to +38.4% under host contention. build/gm-gaps.csv confirms more than 740 ms of ≥1 ms CUDA gaps for the older 8× prefix node trace, with <2 ms memcpy time in decode. Reject a wall-time claim from noisy trials. The lab-only profile run uses the same GPU code and a shorter ABBA loop. Keep all raw captures on Home Lab.
+
+### 2026-12-29 02:51 UTC — Home Lab 80f6d6c770c1 started on GPU 0. The 2.6 GB limit gives 115,712 positions after 16 rings, enough for all private histories in the comparison. Use existing build/gm-{cache,marks}-1-*.sqlite to classify CUDA idle time. Read-only reviews check the long attention loop and short-row weight reads.
+
+### 2026-12-29 02:50 UTC — Set a 7-minute limit on each fit job so the broker can place a single-card trial in the current gap. At 45 s per load and 14 decodes per input the pair of workloads normally takes under four minutes. No change to job priorities, reservations or the original samples.
+
+### 2026-12-29 02:50 UTC — Corrected an invalid submit argument (no job created). Isolate the suspicious 2048-row down result from GPU 0. Use build/gm-orders-1.csv and compare 512 and 2048 via shuffled positions. GPU 1, job c38f60ffabb5.
+
+### 2026-12-29 02:50 UTC — fc90721fe677 passed 308 timings and full words on GPU 0, peak sampled allocation 614 MiB. build/gm-orders-0.csv shows down at T=2048 fluctuating from 2.48 to 3.12 ms in stock, with ten dissimilar schedules apparently much faster. Check in isolation on GPU 1 before treating this as an improvement. At 512 both stock schedules won. No stock local load or store opcode in the IMMA span in build/gm-sass.csv.
+
+### 2026-12-29 02:49 UTC — Measure only gate and QKV rerouting against stock in the same wide binary in build/gm-pair-fit-*.log, same 2.6 GB pool. First available individual 3090 via gpuq, job 9124abf5ae39.
+
+### 2026-12-29 02:49 UTC — Short timing of 11 k_chunk instruction schedules after official delayed-copy and race checks. First available individual 3090 via gpuq, job fc90721fe677.
+
+### 2026-12-29 02:49 UTC — Time all four dispatch changes with 2.6 GB --pool-gb in build/gm-wide-fit-*.log; check exact IDs in every run. First available individual 3090 via gpuq, job 80f6d6c770c1.
+
+### 2026-12-29 02:49 UTC — Cancelled only unstarted 48e0c46c2344 with oversized pool. CPU 16534 passed 22/22 two-case checks (44 zero-race and zero-error comparisons) for 11 instruction schedules in build/gm-check-*.log. Use build/gm_order on Home Lab, compare build/gm-orders-<gpu>.csv and build/gm-order.sass; rerun only if the output is incomplete.
+
+### 2026-12-29 02:49 UTC — Glimmer shape trial 07b6cae89f80 on GPU 0 passed all 35 --bits arms including 49–64 rows, then failed before timing in graph warmup (build/gm-wide-0-8192-8.log). The process saw only a 3.96 GB pool after driver clipping. Unity holds 4.4 GiB. Replace our queued 5.5 GB comparison with 2.6 GB for each side, enough for 16 window rings and 65,536 inputs. Leave the original references and service configuration alone.
 
 ### 2026-12-29 02:45 UTC — 3977d773f467 passed 110 settings × 7 timings on GPU 0, sampled at 614 MiB. At 9 / 16 rows, specializing K and the CTA split for the two largest products gained at most 0.5%; stop that direction. QKV gained up to 8.7% in isolation but occupies 6.7–7.6% of the single-session kernel duration. See build/gm-fixed-0.csv and build/gmverify.py. Commit reproducible baseline and extended sweep of existing kernels separately.
 
