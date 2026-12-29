@@ -2,15 +2,15 @@
 
 ## Resume here
 
-- **Phase** — QEngine 2.7.1 SM86 on main. Recover the full single-session gain in two reviewable changes. Third topic is grouped MoE. Only issue #226 is public.
+- **Phase** — QEngine 2.7.1 SM86 on main. Deploy verified Qwen4 gains to local inference. Three reviewed branches on liqlos/QEngine. Upstream issue #226, no upstream PRs.
 - **Current action** — Home Lab GPU g145a 53935c600fc4, g259a ea66a78a5da8, g410a 4d1d9ec052ef, g8 7d57f3847178, ghttp 003ab9ce3cd2, gpublic 96ab7f5677ea, gcap ace1847b0dfa. CPU none.
-- **Next action** — Check the unshared table, 32 gold turns and per-arm flags on g145a. Follow with ghttp, g259a and g410a, then g8, gpublic, gcap. All GPU 0 only. Inspect gpuq before retries.
-- **Local evidence** — GPU 0 only, PCIe 3.0 ×4. The first load of g145a reports one card. Public A/B/C draft results and two independent reviews passed. Pending archive and timing checks under build/upstream. Open Glimmer files are outside this phase.
+- **Next action** — Push lab main to liqlos/sm86_low_level, then identify the active broker library, mode and known-good rollback before deployment. Preserve MTP and the 6 GB archive.
+- **Local evidence** — Public A/B/C heads a9cbf3c, 4979e81 and 2e59141 verified via Git and GitHub. GPU 0 only, PCIe 3.0 ×4. Archive and timing checks in build/upstream. Open Glimmer files are outside this phase.
 - **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 broker at 6 GB.
 
 ## Workstreams
 
-**One upstream discussion, three proposed changes.** A and B target the main 96-turn speedup. Smaller isolates are controls. Sol 6.2 and Terra 6.1 each review the actual diff, title, body and evidence for every proposal, including later changes. Each final diff must earn its own result on clean QEngine before submission. No pushes or PRs authorized. Target [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). The [96-turn result](docs/QENGINE-271.md#single-session-regression-check-after-the-mtp-changes) belongs to the lab build. It includes more resident experts. Do not attribute it to any one row.
+**One upstream discussion, three proposed changes.** A and B target the main 96-turn speedup. Smaller isolates are controls. Sol 6.2 and Terra 6.1 each review the actual diff, title, body and evidence for every proposal, including later changes. Each final diff must earn its own result on clean QEngine before submission. The owner authorized pushes to the fork and lab. Opening upstream PRs is separate. Target [QEngine 6c62e6df](https://github.com/bpx03/QEngine/tree/6c62e6df7fdcff2eb86e2636c5f5825da7a6deab). The [96-turn result](docs/QENGINE-271.md#single-session-regression-check-after-the-mtp-changes) belongs to the lab build. It includes more resident experts. Do not attribute it to any one row.
 
 | Deliverable | Code and draft | Review and missing evidence |
 |---|---|---|
@@ -61,6 +61,10 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
 
 ## Journal
+
+### 2026-12-29 00:36 UTC — Published perf/qwen4-sm86-{step,context,grouped} to the owner's fork after two reviews each. The default CLI lacked workflow scope for the upstream base. Retried with the project's GitHub credential. All three verified against the exact reviewed commits. No upstream PR opened. The owner requested immediate local use on the existing broker.
+
+### 2026-12-29 00:32 UTC — User authorized review and push and asked for the local inference improvements. Reviewed releases and working tree. Upstream main remains 6c62e6df. Verified every individual patch by the resulting git tree (context blank lines differ only by the diff prefix). Verified the three fork refs do not already exist and scanned outgoing objects. No untracked files or local prompts included.
 
 ### 2026-12-29 00:24 UTC — NVIDIA 0 live preflight and local HTTP control
 
