@@ -2,10 +2,10 @@
 
 ## Resume here
 
-- **Phase** — Muse Glimmer 1.5 30B INT4 with assistant on QEngine 2.7.1, main. Optimize SM86 kernels. Either RTX 3090 is available to this project through the broker.
-- **Current action** — GPU jobs gm-guard-check 5af466df621b. CPU none.
-- **Next action** — Check 5af466df621b for 35 exact reference cases and a separate warm prefix generation. Resolve any findings from the read-only guard review. Leave the lab patch out of live inference and upstream.
-- **Local evidence** — Checkpointing README.md, WORKLOG.md, engine/patches/2.7.1/glimmer-batch.patch and results/{ncu,nsys,workloads}/glimmer-batch.csv. Status experimental, +0.86% median paired decode. No service or upstream changes.
+- **Phase** — Completed the Muse Glimmer 1.5 30B INT4 kernel screen on QEngine 2.7.1 with its assistant, branch main. Tested on each RTX 3090 separately.
+- **Current action** — No active lab jobs or reservations. Both cards returned to the broker.
+- **Next action** — No Glimmer rollout planned. The [paired decode gain](README.md#glimmer-batch-dispatch-on-sm86) was 0.86% at eight sessions. Revisit with a different bottleneck or target.
+- **Local evidence** — Batch patch and measured counters fa46e5d, independent final validation in results/workloads/glimmer-checks.csv. No changes to the active Qwen4 profile, weights, scheduler, public issues or PRs.
 - **Recovery** — Home Lab /home/aleksei/Projects/homelab/ai/qengine/state/sm86_low_level/glimmer. Check gpuq and build/ before retrying. Preserve native binaries, weights, raw results and broker settings.
 
 ## Workstreams
@@ -58,9 +58,15 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 
 ### Separate research
 
-Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 active on the two 3090s as independent single-card runs. The L2 hint was rejected. [Native history traces](README.md#glimmer-on-coding-histories) now separate cold admission and resident prefixes. Rejected alternative global attention loaders and instruction schedules. Preserve the measured 33–64 row dispatch as a lab experiment. No new profile for the broker.
+Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 evaluated as independent single-card runs on both RTX 3090s. The L2 hint was rejected. [Native history traces](README.md#glimmer-on-coding-histories) now separate cold admission and resident prefixes. Rejected alternative global attention loaders and instruction schedules. Preserve the measured 33–64 row dispatch as a lab experiment. No new profile for the broker.
 
 ## Journal
+
+### 2026-12-29 03:23 UTC — 5af466df621b finished on GPU 0 in 66 s, exit 0. build/gm-guard-bits-0.log and build/gm-guard-replay-0.log confirm 34 logit cases (97,993,280 FP32 comparisons), the 16-row overflow check and exact 2,048 output IDs at 8×8192, with 64,512 positions reused. See results/workloads/glimmer-checks.csv. No pending jobs for this study, no GPU holds, no service changes. Keep the +0.86% candidate as a lab reference.
+
+### 2026-12-29 03:13 UTC — Independent source review found no concrete defect in the guarded dispatch, short tile addressing, padding, alignment or round dimensions. The extended --bits list covers both ends of the new ranges, including 33, 48, 49, 63 and 64. The check samples row counts and the warm replay compares token IDs. It is not exhaustive per-layer verification. No additional sweep.
+
+### 2026-12-29 03:12 UTC — Pushed fa46e5d and verified remote HEAD. The guarded patch and measurement tables are available. Waiting only for the separate guard binary checks and independent code review. No new timing runs requested.
 
 ### 2026-12-29 03:12 UTC — The cached and guarded patches apply together to 6c62e6df with strict whitespace checks. Verified all 31 local Glimmer links and the sanitized workload, profile and counter tables. GPU 0 and 1 remain allocated to High Steel. Neither allocation has room to share a full-model check at the measured peak of 18,590–18,694 MiB plus the Home Lab margin. No change to either allocation. Independent review of the 33–64 row guard pending.
 

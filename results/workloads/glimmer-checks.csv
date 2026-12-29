@@ -1,0 +1,37 @@
+case,unit,compared,mismatches
+"chunks of 2,048, last 16 rows as a step",logits,3232768,0
+chunks of 64,logits,3232768,0
+chunks of 600,logits,3232768,0
+"chunks of 2,048",logits,3232768,0
+"chunks of 1,515, last one of 42",logits,3232768,0
+"chunks of 777, last 48 rows beside another conversation",logits,3232768,0
+"last 17 rows as a step, all wanted",logits,3232768,0
+last 24 rows,logits,3232768,0
+last 25 rows,logits,3232768,0
+last 32 rows,logits,3232768,0
+last 40 rows,logits,3232768,0
+last 33 rows,logits,3232768,0
+last 41 rows,logits,3232768,0
+last 48 rows,logits,3232768,0
+last 49 rows,logits,3232768,0
+last 55 rows,logits,3232768,0
+last 63 rows,logits,3232768,0
+last 64 rows,logits,3232768,0
+last row,logits,202048,0
+last 2 rows,logits,404096,0
+last 3 rows,logits,606144,0
+last 5 rows,logits,1010240,0
+last 8 rows,logits,1616384,0
+last 9 rows,logits,1818432,0
+last 10 rows,logits,2020480,0
+last 12 rows,logits,2424576,0
+last 15 rows,logits,3030720,0
+"steered (add), the last  8 of 40 rows as a step",logits,1616384,0
+"steered (out), the last 12 of 40 rows as a step",logits,2424576,0
+"steered (add), the last 16 of 40 rows as a step",logits,3232768,0
+"steered (out), the last 16 of 40 rows as a step",logits,3232768,0
+"steered (add), the last 24 of 40 rows as a step",logits,4849152,0
+"steered (out), the last 24 of 40 rows as a step",logits,4849152,0
+"steered (out), the last 32 of 40 rows as a step",logits,6465536,0
+"8 rows with an overflow beside 8 good ones, reported",rows,16,0
+8 x 8192 with 8064 cached tokens each,output_ids,2048,0

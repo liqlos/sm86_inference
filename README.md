@@ -156,6 +156,8 @@ Keep the [33–64 row patch](engine/patches/2.7.1/glimmer-batch.patch) experimen
 
 Candidate 3 changed the 9–16 row QKV and 33–48 row gate/up projections. Its 32K solo decode was 172.06 → 171.81 tok/s. Candidate 15 combined 3 and 12. Its GPU 0 batch ratios varied from −36.6% to +38.4% during host contention. Neither control establishes a throughput gain. Only **12** is in the patch. Its four compiled kernels matched the measured binary instruction for instruction. Eight existing chunk and round kernels also matched the stock binary.
 
+[Final patch checks on GPU 0](results/workloads/glimmer-checks.csv) passed 35 cases on a 512-token code input, with no differences in 97,993,280 FP32 logit comparisons and the 16-row overflow check. The lab CLI raised the `--bits` tail limit from 48 to 64 and added steps of 33, 41, 48, 49, 55, 63 and 64 rows. A separate run with 8,064 cached tokens and 128 new tokens per conversation reproduced all 2,048 generated IDs from clean QEngine. These checks cover the selected rows and inputs.
+
 To compare separate builds, apply the [cached CLI patch](engine/patches/2.7.1/glimmer-cached.patch) to both at `6c62e6df`, and the batch patch to the candidate only. Use `git apply` from the QEngine root, then build as above. Use `GM_SUFFIX=1` with `--many 8 --gen 256` for the one-token suffix, or `GM_SUFFIX=128` for the earlier prefix workload. Compare the `GM_OUT` files privately. The single-process arm selector was confined to the measurement build.
 
 ## Inspect the evidence
