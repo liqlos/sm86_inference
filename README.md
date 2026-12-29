@@ -99,6 +99,12 @@ These gains come from native speculative decoding on [synthetic prompts](replay/
 
 To reproduce, generate IDs with `python3 replay/glimmer_fixtures.py --source "$QE" --model "$MODEL" --output build/glimmer`. Build with `bash src/models/glimmer/build.sh` in QEngine. Run `glimmer_run --model "$MODEL" --devices 0 --ids "$IDS" --many "$N" --gen 128` with the matching assistant beside the model. Use 1, 4 and 8 conversations and three fresh processes per point. For full timings, apply [the CLI-only patch](engine/patches/2.7.1/glimmer-bench.patch) with `git apply -p0`, rebuild and use `--many 8`. It sweeps all three counts three times per load. Run once with `--drafter off` and once with the assistant. [The parser](replay/glimmer_report.py) reads `kind-length-N-repeat.log` for native runs and `kind-length-off.log` or `kind-length-on.log` with `--ab`.
 
+### Glimmer kernel experiments
+
+**Reject the [L2 eviction hint](engine/patches/2.7.1/glimmer-l2.patch).** The change marks only the asynchronous INT4 weight copies in `k_chunk` as `evict_first`, hoping to retain activations. On a 2,048-token input, the same 24 calls read 9.65 → 11.58 GB on [GPU 0](results/ncu/glimmer-l2-gpu0.csv) and 9.67 → 10.90 GB on [GPU 1](results/ncu/glimmer-l2.csv). Their total duration rose by about 0.4% on each card. At 512 tokens the [median tensor-pipe utilization](results/ncu/glimmer-issue.csv) was 85.0% → 84.8% with 255 registers per thread. Nsight Compute used application replay with clock and cache control disabled.
+
+The [unprofiled trials](results/workloads/glimmer-l2.csv) include the initial pair on GPU 0 and three pairs per length on GPU 1, ordered AB, BA, AB. Each process runs three repetitions at 1, 4 and 8 sessions. At 512 tokens with one session, ratios of within-process median prefill rates varied from −44% to +30% across pairs. Decode varied too, even though the patch never runs in the measured small steps. Short output hashes and lengths matched. Separately, the 512-token `--bits` check against stock passed all 28 arms including 75,363,904 logit comparisons and the overflow case.
+
 ## Inspect the evidence
 
 Run this from the repository root with Python 3.11+ and Bash or Zsh. It reconstructs 18 comparisons from recorded client and engine logs without a GPU, model weights or a running server.

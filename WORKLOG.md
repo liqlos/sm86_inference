@@ -2,11 +2,11 @@
 
 ## Resume here
 
-- **Phase** — QEngine 2.7.1 SM86 on main. Qwen4 deployed. Upstream PRs #229, #230 and #231 opened against bpx03/QEngine main for #226.
-- **Current action** — Home Lab GPU none. CPU none.
-- **Next action** — No active experiment. Address specific upstream feedback when received. Keep GPU 1 out of project runs.
-- **Local evidence** — Sol 6.2 and Terra 6.1 approved all three submissions. GitHub verified the reviewed heads and descriptions. Live local passed on the lower 3090, then the broker yielded to an unrelated render. No outstanding jobs from this work. Open Glimmer files are outside this phase.
-- **Recovery** — Home Lab ~/Projects/homelab/ai/qengine/state/sm86_low_level/mtp-rows. Inspect gpuq and build/upstream* before retry. Glimmer under qengine/state/sm86_low_level/glimmer. Keep Qwen4 at 6 GB. Prior Home Lab model TOML at 735325d, image qengine:sm86-271-batch. Restore prior library on index 0 and reload if needed.
+- **Phase** — Muse Glimmer 1.5 30B INT4 with assistant on QEngine 2.7.1, main. Optimize SM86 kernels. Either RTX 3090 is available to this project through the broker.
+- **Current action** — GPU jobs gm-extra-1 c6c43993b054, gm-extra-0 cf0061329a1d, gm-warm-0 0a1f04399bd6. CPU att variants shell 97613.
+- **Next action** — Check the attention build and wait for broker availability for the remaining two screens.
+- **Local evidence** — L2 evidence ready. Pending results/ncu/glimmer-{attention,decode}.csv. Tile and attention probes in build/upstream and Home Lab build/. Both cards may be scheduled by other broker owners.
+- **Recovery** — Home Lab /home/aleksei/Projects/homelab/ai/qengine/state/sm86_low_level/glimmer. Check gpuq and build/ before retrying. Preserve native binaries, weights, raw results and broker settings.
 
 ## Workstreams
 
@@ -58,9 +58,71 @@ Each name is a local QEngine branch under `perf/q35-` in `build/upstream/`. Test
 
 ### Separate research
 
-Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 `k_chunk` bank-conflict screen complete. Weight-copy eviction hint built. Paused by the owner until all Qwen4 patches, evidence and reviews are ready. No non-Qwen jobs queued.
+Only chip-specific CUDA and SASS on GA102. Check [reference code and probes](docs/METHOD.md#inference-references-for-qengine-271) against actual compiler output. Glimmer INT4 active on the two 3090s as independent single-card runs. Audit the L2 hint, profile native decode and screen product shapes. Keep assistant, routing and precision fixed.
 
 ## Journal
+
+### 2026-12-29 02:23 UTC — fe32a9385aa0 completed all 5 points. Raw cold rates in build/gm-base-0-*.log. Recomputed 75,363,904 comparisons from build/l2probe-hint.log; all 28 arms pass against the same --ref. git apply --check succeeded for both the L2 and cached replay patches at 6c62e6df. Record the rejected hint and its evidence in this private lab.
+
+### 2026-12-29 02:22 UTC — Home Lab build/gm-att.py generated the four header changes. Compiling the attention probes in shell 97613.
+
+### 2026-12-29 02:22 UTC — Compile four local variants on Home Lab into build/gm_att_*.o (see corresponding .ptxlog) and link gm_att_{run,bits}. Test 2 loader warps, two score groups, guarded next-tile prefetch and quad-broadcast maxima. The bench-only dispatch varies by global layer for same-process profile attribution. Verify bits before timing, preserve the stock objects. No release build changes.
+
+### 2026-12-29 02:21 UTC — Stock cold versus resident, same physical GPU with no instrumentation, recorded input count and exact completions. GPU 0, job 0a1f04399bd6.
+
+### 2026-12-29 02:21 UTC — Check enhanced screen on the same GPU as the original, build/gm-extra-0.csv, without waiting for the other card. GPU 0, job cf0061329a1d.
+
+### 2026-12-29 02:21 UTC — All 2,560 long-prompt completion IDs match between unprofiled cold GPU 0 and the separately profiled warm GPU 1 runs (cmp). Native admission for eight prompts shares 945 template tokens even in a new Sessions instance. Measure warm rates without a profiler with GM_SUFFIX=128 on GPU 0, build/gm-warm-0-* and compare complete private outputs. Nsight Compute shows 128 registers, 54.57% tensor activity and 29.48% DRAM. Stock SM86 SASS build/gm-att-core.sass contains stack loads and stores in the main loop 0x6680–0x9730. Test register pressure and loader distribution.
+
+### 2026-12-29 02:19 UTC — Use 676M allocation for extended shape comparisons, build/gm-extra-1.csv. GPU 1, job c6c43993b054.
+
+### 2026-12-29 02:19 UTC — 642c0d7993e5 succeeded, 13 final chunk launches. Shell 3120 compiled the extended screen, reuse the measured 614 MiB peak and run build/gm-tiles extra on GPU 1 as a shared 676M job. Keep matching output requirement.
+
+### 2026-12-29 02:18 UTC — Compiling the standalone screen on the Home Lab in shell 3120. See build/gm-tiles-build.log.
+
+### 2026-12-29 02:18 UTC — da757393cb4a succeeded. The actual reused counts are 64,512 / 65,536, 98,176 / 98,304, 32,640 / 32,768. Roll up node traces on the Home Lab. Extend build/gm-tiles.cu with additional warp splits at T=16 and wider k_round/k_chunk forms. Recompile only this standalone executable; use build/gm-tiles-build.log to diagnose failures.
+
+### 2026-12-29 02:17 UTC — Profile all 13 global layers at 30–32K in native cold admission with Nsight Compute. GPU 1, job 642c0d7993e5.
+
+### 2026-12-29 02:17 UTC — For 98,304 input tokens global attention costs 20.8% of cold admission and 11.5% of cached decode. At 8 × 8,192 the 33–48 row gate/up path accounts for 13.7% of cached decode kernels. Sample 13 global attention launches in the final full 32K chunk on GPU 1, build/gm-att-ncu-1.{csv,log}. Check 13 rows and nonempty metrics. Nsys node traces include decoded graphs, initial aggregate graph traces are used only for cold admission.
+
+### 2026-12-29 02:14 UTC — Unprofiled stock from cold prompts with assistant and fixed 256 output cap, build/gm-base-0-*. GPU 0, job fe32a9385aa0.
+
+### 2026-12-29 02:14 UTC — Per-node Nsight Systems on resident prefixes with 128-token follow-ups, build/gm-cache-1-*. GPU 1, job da757393cb4a.
+
+### 2026-12-29 02:14 UTC — 90b35ec6b604 returned all three reports (24 samples each), 10e4519174bd exported three .sqlite files. Stock cache harness compiled (shell 82013). It records actual Sessions reuse, can prime all slots in parallel logical sessions, and writes private completions only on the host. Next build/gm-cache-1-* and build/gm-base-0-* use the same engine and warmup, independent runs via gpuq. Retain distinct paths on error.
+
+### 2026-12-29 02:14 UTC — Home Lab build/gm_cached.cpp compilation in shell 82013.
+
+### 2026-12-29 02:14 UTC — 41295b415647 completed all 12 processes and 108 runs. Hashes, counts and active steps match per workload. Reject the L2 hint. 512 / one session paired prefill −44%, +30%, +2%; on both GPUs the sampled kernels read more DRAM, no gain. Older and new runs combined in results/workloads/glimmer-l2.csv. Nsight Systems defaults to graph aggregates on this host. Retain initial long admission traces. Use --cuda-graph-trace=node for cache follow-ups and full decode. Build build/gm_cached from stock CLI and original objects on Home Lab, log build/gm-cached-build.log. No service change.
+
+### 2026-12-29 02:11 UTC — Native Nsight Systems for 1×32768, 8×8192, 1×98304 private history slices, gen 256. No profiled rates as benchmark numbers. GPU 1, job 10e4519174bd.
+
+### 2026-12-29 02:11 UTC — All three local-only prompts built with verified token counts, 0600. Queue Home Lab Nsight Systems into build/gm-marks-1-{32768,8192,98304}.{log,nsys-rep,sqlite}. Inspect NVTX ranges before any retry. Focus on the two measured shapes and global attention at length. Skip the drafter head fusion because k_pick_max is under 1% of short decode.
+
+### 2026-12-29 02:11 UTC — Read ../build/history-146000.json only on the Home Lab. Use original tokenizer to decode its initial text and Muse tokenizer + template for the new prompt. Private files stay under ignored build/gm-history-*.ids with mode 0600. Use these to localize time only, not as claims for full conversations.
+
+### 2026-12-29 02:11 UTC — 213f44f2f1f0 succeeded. build/gm-tiles-0.csv contains 917 trials (131 shape/variant combinations × 7), all 28 sets matched BF16 and maximum words. Peak sampled 614 MiB (build/gm-tiles-0.vram), request 676M shared on repeats. Gate/up 48 rows +8.0% and QKV 16 rows +8.6% micro only. No other winner above 1%. Leave k_chunk stay unchanged. Independent static checks of the attention and output paths in progress.
+
+### 2026-12-29 02:10 UTC — Use actual demangled symbols and the decode NVTX range for the stock, assistant-on model. Inspect build/gm-dec-raw-0-{1,4,8}.{csv,log} before retrying. GPU 0, job 90b35ec6b604.
+
+### 2026-12-29 02:10 UTC — Standalone screen for 28 native shapes and exact output/amax words. Sample VRAM for future shared runs. GPU 0, job 213f44f2f1f0.
+
+### 2026-12-29 02:10 UTC — Home Lab build/gm-tiles compiled. 2b9f7fe51b4a returned no samples because the filter omitted (int) casts. build/gm-dec-ncu-0-1.csv lists the actual symbols. Keep the failed report separate. Next single-run screen uses build/gm-tiles-0.csv, .err and .vram. On a mismatch stop and inspect the exact shape.
+
+### 2026-12-29 02:08 UTC — Compiling the standalone screen on the Home Lab in shell 27761. See build/gm-tiles-build.log.
+
+### 2026-12-29 02:08 UTC — Prepare Home Lab build/gm-tiles.cu and build/gm-tiles-build.log. Compare stock shapes with alternative warp and locality settings on the same deterministic data. Stop at any different output or maximum. Recompile this isolated binary on failure.
+
+### 2026-12-29 02:02 UTC — Measure only native Glimmer decode on the three missing shapes using application replay. Keep profiled rates separate. GPU 0, job 2b9f7fe51b4a.
+
+### 2026-12-29 02:02 UTC — Nsys glimmer-marks{1,4,8}.sqlite attributes 128 ms to k_verify_t<2,2> in solo decode and 265 ms to k_round at four sessions. Existing NCU only sampled three k_prefill shapes. Collect 24 launches each of verify, round and the eight-wide prefill specialization via application replay. Outputs build/gm-dec-ncu-0-{1,4,8}.{csv,log}. Recovery via gpuq. No change to the running owner of GPU 0.
+
+### 2026-12-29 02:01 UTC — Source map for this phase. Start from QEngine 6c62e6df Glimmer AGENTS, step, product and chunk code, the stock tools and per-range Nsys results. Use existing SASS and Home Lab ncu with application replay. Test whether memory traffic, register limits or idle launch tails dominate INT4 at decode and admission. Prefer kernel-only changes with a clean --bits match and repeated, same-card end-to-end gains. No new scheduling, cache or drafting policy. Investigate independent kernel paths in parallel.
+
+### 2026-12-29 02:01 UTC — Repeat the L2 hint screen on 512 and 2,048 code tokens, three alternating process pairs, 1/4/8 sessions. Results in build/gm-l2-1-*.log. Keep this separate from GPU 0. GPU 1, job 41295b415647.
+
+### 2026-12-29 02:00 UTC — The owner moved to Muse Glimmer 1.5 and authorized both RTX 3090s. GPU 0 reserved for another project. GPU 1 free. Reuse staging and evidence from 4966db77804b, da564f2a0ffd, 267ebc75d81c and 753a7884e693. Prior 3cce587ac14b was cancelled before starting. Restart only its as-yet-unmeasured comparison, using separate build/gm-l2-* logs on GPU 1.
 
 ### 2026-12-29 01:44 UTC — Opened [#229](https://github.com/bpx03/QEngine/pull/229), [#230](https://github.com/bpx03/QEngine/pull/230) and [#231](https://github.com/bpx03/QEngine/pull/231). GitHub reported all open, ready for review and clean against 6c62e6df. Titles, descriptions and head SHAs exactly match approved submissions. No GitHub check runs were reported. No reviewer requests, following the maintainer’s documented process. Account has no triage permission. Each PR links #226, public measurements and the download. Local profile changes remain local to Home Lab commits 79f9bf4 and 8b61ec6.
 

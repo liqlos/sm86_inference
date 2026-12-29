@@ -1,0 +1,19 @@
+diff --git a/src/models/glimmer/kernels/prefill_chunk.cuh b/src/models/glimmer/kernels/prefill_chunk.cuh
+--- a/src/models/glimmer/kernels/prefill_chunk.cuh
++++ b/src/models/glimmer/kernels/prefill_chunk.cuh
+@@ -236,7 +236,14 @@
+     auto copy = [&](int i, unsigned half, int p) {           // the i-th of them for place p of a half
+         const int h = i / (NW + CX), j = i % (NW + CX);
+         const unsigned d = half + tid * 16 + (2 * p + h) * ST;
+-        if (j < NW) cp16(d + j * 4096, wg + (2 * p + h) * 512 + (size_t)(j * 8) * G * 2048);
++        if (j < NW) {
++            asm volatile(
++                "{ .reg .b64 policy;\n"
++                "  createpolicy.fractional.L2::evict_first.b64 policy, 1.0;\n"
++                "  cp.async.cg.shared.global.L2::cache_hint [%0], [%1], 16, policy;\n"
++                "}\n"
++                :: "r"(d + j * 4096), "l"(wg + (2 * p + h) * 512 + (size_t)(j * 8) * G * 2048) : "memory");
++        }
+         else cp16(d + P::WB + (j - NW) * SPAN * 64, xg + (2 * p + h) * 64 + (size_t)((j - NW) * SPAN) * K);
+     };
+     claim(0);
